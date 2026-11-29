@@ -76,7 +76,13 @@
     #content .weekly-stack dt {font-weight:700}
     .weekly-stack dd {margin:4px 0 0;overflow-wrap:anywhere}
     .weekly-stack .table-wrap {min-width:0}
+    #nav .nav-weekly-short {display:none}
+    .weekly-personal {margin-top:16px}
     @media (max-width:640px) {
+      .sidebar #nav {display:flex;flex-direction:row;align-items:center;overflow-x:auto;overscroll-behavior-inline:contain;scrollbar-width:thin}
+      .sidebar #nav .nav-item {flex:0 0 max(75px,21%);min-width:0;font-size:10px;line-height:1.1;white-space:normal;overflow-wrap:anywhere}
+      #nav .nav-weekly-full {display:none}
+      #nav .nav-weekly-short {display:inline}
       .weekly-overview-toolbar {align-items:stretch}
       .weekly-overview-toolbar .weekly-perimeters {flex:1 1 100%}
       .weekly-overview-toolbar .weekly-perimeters button {flex:1 1 auto;min-height:44px;padding-inline:7px}
@@ -186,6 +192,19 @@
           <td role="cell" data-label="Avancement">${latest?.progress ? `<span class="weekly-status" data-tone="${tone}">${escape(latest.progress)}</span>` : '—'}</td>
           ${canEdit() ? `<td role="cell"><button type="button" class="relation-link" data-weekly-edit-row="${escape(project.id)}" aria-label="Modifier le projet ${escape(project.name)}">Modifier</button></td>` : ''}</tr>`;
       }).join('')}</tbody></table></div></section></div>`;
+  }
+
+  function personalWeeklyTopics() {
+    const name = currentMemberName;
+    const matches = projects().filter(project => roles.some(([key]) => isSamePerson(project[key], name)) ||
+      (project.meetings || []).some(meeting => isSamePerson(meeting.attendees, name) ||
+        [meeting, ...(meeting.additionalProblems || [])].some(problem => isSamePerson(problem.actor, name))));
+    const rows = matches.map(project => {
+      const latest = sortedMeetings(project)[0];
+      const perimeter = perimeters.get(project.perimeter) || 'À classer';
+      return `<button type="button" class="my-related-row" data-weekly-from-dashboard="${escape(project.id)}"><span><b>${escape(perimeter)}</b></span><strong>${escape(project.name)}</strong><span>${latest ? weekLabel(latest.date) : '—'}</span><i>›</i></button>`;
+    }).join('');
+    return `<section class="card my-related-section weekly-personal"><div class="card-head"><h3>Mes sujets hebdomadaires</h3><button type="button" class="link-btn" data-weekly-from-dashboard="">Voir tout →</button></div>${rows || '<div class="my-empty">Aucun sujet associé.</div>'}</section>`;
   }
 
   function exportReport(week) {
@@ -582,9 +601,10 @@
   render = () => {
     renderBase();
     updateButton();
+    if (view === 'dashboard' || view === 'mine') content.insertAdjacentHTML('beforeend', personalWeeklyTopics());
     if (view === 'reports' && selectedMeetingId) loadMeetingPhotos();
   };
-  window.addEventListener('toolmanager-role-ready', () => { if (view === 'reports') render(); });
+  window.addEventListener('toolmanager-role-ready', () => { if (['reports', 'dashboard', 'mine'].includes(view)) render(); });
   window.addEventListener('toolmanager-logged-out', () => {
     if (dialog.open) dialog.close();
     if (view === 'reports') render();
@@ -601,6 +621,15 @@
     if (project) meetingForm(project); else projectForm();
   }, true);
   content.addEventListener('click', event => {
+    const personalLink = event.target.closest('[data-weekly-from-dashboard]');
+    if (personalLink && (view === 'dashboard' || view === 'mine')) {
+      selectedId = personalLink.dataset.weeklyFromDashboard || null;
+      selectedMeetingId = null;
+      activePerimeter = '';
+      view = 'reports';
+      render();
+      return;
+    }
     if (view !== 'reports') return;
     if (event.target.closest('[data-weekly-export]')) { showWeeklyExport(); return; }
     const addPhotos = event.target.closest('[data-weekly-add-photos]');
