@@ -7,7 +7,8 @@
   const roles = [['pilot', 'Pilote'], ['support', 'Support technique'], ['operator', 'Opérateur']];
   const meetingFields = [
     ['issues', 'Problèmes'], ['description', 'Description'], ['progress', 'Avancement'],
-    ['analysis', 'Analyse'], ['solutions', 'Solution'], ['action', 'Action'], ['actor', 'Acteur'], ['dueDate', 'Échéance prévue']
+    ['analysis', 'Analyse'], ['solutions', 'Solution'], ['action', 'Action'], ['actor', 'Acteur'],
+    ['dueDate', 'Échéance prévue'], ['comment', 'Commentaire']
   ];
   const progressOptions = ['Bloqué', 'En cours', 'Terminé'];
   const photoFields = new Map([
@@ -54,14 +55,39 @@
     .weekly-add-photos {display:block;margin-top:8px;text-align:left;white-space:normal}
     .weekly-project-link {text-align:left}
     .weekly-participants {display:grid;gap:4px;overflow-wrap:anywhere}
-    .weekly-perimeters {display:flex;flex-wrap:wrap;gap:8px}
-    .weekly-perimeters button {font:inherit;font-weight:600;padding:8px 14px;border:1px solid #c7d6ce;border-radius:9px;background:white;color:#194e3c;cursor:pointer}
+    .weekly-overview-toolbar {display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap;padding:12px}
+    .weekly-overview-toolbar .weekly-perimeters {display:flex;flex-direction:row;flex-wrap:wrap;gap:4px;padding:4px;border-radius:10px;background:#eff4f1;margin:0;min-width:0}
+    .weekly-perimeters button {font:inherit;font-size:13px;font-weight:600;min-height:38px;padding:6px 12px;border:1px solid transparent;border-radius:7px;background:transparent;color:#194e3c;cursor:pointer}
+    .weekly-perimeters button:hover {border-color:#aac5b6}
     .weekly-perimeters button[aria-pressed=true] {background:#155740;border-color:#155740;color:white}
+    .weekly-export-button {display:inline-flex;align-items:center;justify-content:center;gap:8px;min-height:42px;padding:8px 13px;font:inherit;font-size:13px;font-weight:700;border:1px solid #acc6b7;border-radius:8px;background:white;color:#155740;cursor:pointer}
+    .weekly-export-button:hover {background:#edf6f0}
+    .weekly-export-button span {font-size:10px;border-radius:4px;padding:3px 4px;background:#e0efe6;letter-spacing:.05em}
     .weekly-perimeter-label {display:block;margin-top:4px}
+    .weekly-overview .weekly-subject-card {padding:0;overflow:hidden;min-width:0}
+    .weekly-overview .weekly-subject-table {margin:0;border:0;width:100%}
+    .weekly-overview .weekly-subject-table :is(th,td) {padding:13px 16px}
+    .weekly-subject-table td {overflow-wrap:anywhere}
+    .weekly-subject-table .weekly-project-link {font-size:14px}
+    .weekly-status {display:inline-block;padding:4px 8px;border-radius:12px;background:#edf1ef;color:#44574d;font-weight:650;font-size:12px}
+    .weekly-status[data-tone=blocked] {background:#fbe9e6;color:#962f26}
+    .weekly-status[data-tone=active] {background:#e6effb;color:#234f83}
+    .weekly-status[data-tone=done] {background:#e0f3e6;color:#176044}
     #content .weekly-stack dt {font-weight:700}
     .weekly-stack dd {margin:4px 0 0;overflow-wrap:anywhere}
     .weekly-stack .table-wrap {min-width:0}
     @media (max-width:640px) {
+      .weekly-overview-toolbar {align-items:stretch}
+      .weekly-overview-toolbar .weekly-perimeters {flex:1 1 100%}
+      .weekly-overview-toolbar .weekly-perimeters button {flex:1 1 auto;min-height:44px;padding-inline:7px}
+      .weekly-export-button {min-height:44px;width:100%}
+      .weekly-overview .weekly-subject-card {background:transparent;border:0;box-shadow:none}
+      .weekly-subject-table thead {position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%)}
+      .weekly-subject-table tbody {display:grid;gap:10px}
+      .weekly-subject-table tr {display:grid;grid-template-columns:repeat(2,minmax(0,1fr));border:1px solid #d9e5de;border-radius:10px;background:white}
+      .weekly-overview .weekly-subject-table td {display:block;min-width:0;padding:8px 12px;white-space:normal;border:0}
+      .weekly-subject-table td:first-child {grid-column:1/-1;border-bottom:1px solid #e1ebe5}
+      .weekly-subject-table td[data-label]::before {content:attr(data-label);display:block;margin-bottom:4px;font-size:11px;font-weight:700;color:#52645c}
       .weekly-meeting-table {min-width:0}
       .weekly-meeting-table thead {position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%)}
       .weekly-meeting-table tbody {display:grid;gap:12px}
@@ -143,20 +169,22 @@
     ].join(' ')).includes(query));
     const navigation = `<nav class="weekly-perimeters" aria-label="Filtrer par périmètre">${[['', 'Tous les sujets'], ...perimeters].map(([key, label]) =>
       `<button type="button" data-weekly-perimeter="${key}" aria-pressed="${key === activePerimeter}">${label}</button>`).join('')}</nav>`;
-    const exportButton = '<div class="weekly-actions"><button type="button" class="primary-btn" data-weekly-export>Exporter le compte rendu hebdomadaire</button></div>';
+    const toolbar = `<div class="card weekly-overview-toolbar">${navigation}<button type="button" class="weekly-export-button" data-weekly-export aria-label="Exporter le compte rendu hebdomadaire en PDF"><span aria-hidden="true">PDF</span> Exporter le compte rendu</button></div>`;
     if (!matches.length) {
       const message = query ? 'Aucun sujet ne correspond à la recherche.' : activePerimeter ? 'Aucun sujet dans ce périmètre.' : 'Aucun sujet suivi.';
-      return `<div class="weekly-stack">${exportButton}${navigation}<section class="card"><p class="empty">${message}</p></section></div>`;
+      return `<div class="weekly-stack weekly-overview">${toolbar}<section class="card"><p class="empty">${message}</p></section></div>`;
     }
-    return `<div class="weekly-stack">${exportButton}${navigation}<section class="card"><div class="table-wrap"><table>
+    return `<div class="weekly-stack weekly-overview">${toolbar}<section class="card weekly-subject-card"><div class="table-wrap"><table class="weekly-subject-table" role="table" aria-label="Sujets suivis">
       <thead><tr><th>Sujet</th><th>Intervenants</th><th>Dernière réunion</th><th>Avancement</th>${canEdit() ? '<th>Actions</th>' : ''}</tr></thead>
-      <tbody>${matches.map(({project, number}) => {
+      <tbody role="rowgroup">${matches.map(({project, number}) => {
         const latest = sortedMeetings(project)[0];
+        const tone = new Map([['Bloqué', 'blocked'], ['En cours', 'active'], ['Terminé', 'done']]).get(latest?.progress) || '';
         const participants = [...new Set(roles.map(([key]) => (project[key] || '').trim()).filter(Boolean))];
-        return `<tr><td><button type="button" class="relation-link weekly-project-link" data-weekly-open="${escape(project.id)}">${number}. ${escape(project.name)}</button>${activePerimeter ? '' : `<span class="sub weekly-perimeter-label">${perimeters.get(project.perimeter) || 'À classer'}</span>`}</td>
-          <td><div class="weekly-participants">${participants.map(name => `<span>${escape(name)}</span>`).join('') || '—'}</div></td>
-          <td>${latest ? escape(meetingLabel(latest)) : '—'}</td><td>${escape(latest?.progress || '—')}</td>
-          ${canEdit() ? `<td><button type="button" class="relation-link" data-weekly-edit-row="${escape(project.id)}" aria-label="Modifier le projet ${escape(project.name)}">Modifier</button></td>` : ''}</tr>`;
+        return `<tr role="row"><td role="cell"><button type="button" class="relation-link weekly-project-link" data-weekly-open="${escape(project.id)}">${number}. ${escape(project.name)}</button>${activePerimeter ? '' : `<span class="sub weekly-perimeter-label">${perimeters.get(project.perimeter) || 'À classer'}</span>`}</td>
+          <td role="cell" data-label="Intervenants"><div class="weekly-participants">${participants.map(name => `<span>${escape(name)}</span>`).join('') || '—'}</div></td>
+          <td role="cell" data-label="Dernière réunion">${latest ? escape(meetingLabel(latest)) : '—'}</td>
+          <td role="cell" data-label="Avancement">${latest?.progress ? `<span class="weekly-status" data-tone="${tone}">${escape(latest.progress)}</span>` : '—'}</td>
+          ${canEdit() ? `<td role="cell"><button type="button" class="relation-link" data-weekly-edit-row="${escape(project.id)}" aria-label="Modifier le projet ${escape(project.name)}">Modifier</button></td>` : ''}</tr>`;
       }).join('')}</tbody></table></div></section></div>`;
   }
 
