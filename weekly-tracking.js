@@ -48,6 +48,26 @@
     .weekly-role-summary {padding:12px;border:1px solid #d9e5de;border-radius:10px;background:#f7faf8}
     .weekly-role-summary dl {margin:8px 0 0}
     .weekly-role-summary dd .sub {display:block;margin-top:4px}
+    .weekly-relations {margin:0}
+    .weekly-relations dd {display:flex;flex-wrap:wrap;gap:4px}
+    .weekly-relations .relation-chip {max-width:100%;overflow-wrap:anywhere;text-align:left;white-space:normal}
+    .weekly-expense-list {list-style:none;padding:0;margin:0;display:grid;gap:8px}
+    .weekly-expense-list > li {display:flex;flex-wrap:wrap;justify-content:space-between;align-items:baseline;gap:8px;padding:8px;border-top:1px solid #d9e5de}
+    .weekly-expense-list .relation-chip {white-space:normal;overflow-wrap:anywhere;text-align:left}
+    .weekly-timeline-scroll {overflow-x:auto;max-width:100%;margin-top:12px}
+    .weekly-action-timeline {margin:0;border-collapse:separate;border-spacing:0;width:100%;table-layout:auto}
+    .weekly-action-timeline :is(th,td) {padding:8px 10px;vertical-align:top;white-space:normal}
+    .weekly-action-timeline th[scope=col]:not(:first-child) {min-width:135px;text-align:center;border-bottom:3px solid #155740;color:#11452f}
+    .weekly-action-timeline th[scope=col]:last-child:not(:first-child)::after {content:' →'}
+    .weekly-action-timeline th:first-child {position:sticky;left:0;z-index:1;min-width:110px;max-width:155px;background:#eef5f1;color:#11452f;overflow-wrap:anywhere}
+    .weekly-action-timeline td {text-align:center;border-bottom:1px solid #d9e5de}
+    .weekly-timeline-marker,.weekly-timeline-unplanned {overflow-wrap:anywhere}
+    .weekly-timeline-marker summary {display:list-item;padding:6px 9px;border-radius:6px;background:#d9eee2;color:#11452f;cursor:pointer;font-weight:700}
+    .weekly-timeline-marker .weekly-timeline-tasks {text-align:left}
+    .weekly-timeline-unplanned {margin-top:12px;padding:8px 12px;border:1px solid #d9e5de;border-radius:8px;background:#fff}
+    .weekly-timeline-unplanned summary {cursor:pointer;color:#11452f;font-weight:700}
+    .weekly-timeline-tasks {margin:8px 0 0;padding-left:20px}
+    .weekly-timeline-tasks li {white-space:pre-wrap;overflow-wrap:anywhere}
     .weekly-actor-role {display:block;margin-top:4px}
     .weekly-problem-actions {display:grid;justify-items:start;gap:6px}
     .weekly-problem-actions .weekly-remove-problem {color:#9b352e}
@@ -134,16 +154,30 @@
   `;
   document.head.append(css);
 
-  function linkedRecords(ids, records, action) {
+  function linkedRecords(ids, records, action, labelFor = recordLabel) {
     return (ids || []).map(id => {
       const record = (records || []).find(item => String(item.id) === id);
-      return record ? `<button type="button" class="relation-chip" data-${action}="${escape(id)}">${escape(recordLabel(record))}</button>`
+      return record ? `<button type="button" class="relation-chip" data-${action}="${escape(id)}">${escape(labelFor(record))}</button>`
         : `<span class="sub">${escape(id)} · fiche introuvable</span>`;
     }).join(' ') || '—';
   }
 
   function recordLabel(record) {
     return [record.id, record.articleCode, record.name].filter(Boolean).join(' · ');
+  }
+  const repairLabel = repair => [repair.id, repair.issue].filter(Boolean).join(' · ');
+  const purchaseLabel = purchase => [purchase.id, purchase.requestDescription || purchase.part, purchase.supplier].filter(Boolean).join(' · ');
+
+  function subjectRelations(project, selectedOnly = false) {
+    const groups = [
+      ['Pièces associées', project.parts, data.parts, 'part-link'],
+      ['Moules associés', project.moulds, data.moulds, 'mould-link'],
+      ['Machines associées', project.machines, data.machines, 'machine-detail'],
+      ['Pannes et réparations associées', project.repairs, data.repairs, 'repair-link', repairLabel],
+      ['Achats associés', project.purchases, data.purchases, 'purchase-link', purchaseLabel]
+    ].filter(([, ids]) => !selectedOnly || ids?.length);
+    return groups.length ? `<dl class="weekly-fields weekly-relations">${groups.map(([label, ids, records, action, labelFor]) =>
+      `<div><dt>${label}</dt><dd>${linkedRecords(ids, records, action, labelFor)}</dd></div>`).join('')}</dl>` : '';
   }
 
   const meetingKey = meeting => `${meeting.date}T${meeting.time || ''}`;
@@ -405,15 +439,54 @@
     }, {readOnly: true, submitLabel: 'Télécharger le PDF', success: 'PDF téléchargé'});
   }
 
+  const expenseCurrency = new Intl.NumberFormat('fr-FR', {style: 'currency', currency: 'EUR'});
+  const expenseMoney = cents => expenseCurrency.format(cents / 100);
+
+  function expenseSection(project) {
+    const expenses = project.expenses || [];
+    const total = expenses.reduce((sum, expense) => sum + expense.amountCents, 0);
+    const editable = canEdit();
+    return `<section class="weekly-role-summary" aria-label="Dépenses du projet"><div class="card-head"><div><h4>Dépenses du projet</h4>
+      <span class="sub">Total saisi : <strong>${expenseMoney(total)}</strong> · Hors montants des achats liés</span></div>
+      ${editable ? '<button type="button" class="link-btn" data-weekly-expense>＋ Ajouter une dépense</button>' : ''}</div>
+      ${expenses.length ? `<ul class="weekly-expense-list">${expenses.map(expense => `<li><div><strong>${escape(expense.label || 'Dépense')} · ${expenseMoney(expense.amountCents)}</strong>
+        ${expense.purchases?.length ? `<div>${linkedRecords(expense.purchases, data.purchases, 'purchase-link', purchaseLabel)}</div>` : ''}</div>
+        ${editable ? `<button type="button" class="relation-link" data-weekly-expense="${escape(expense.id)}">Modifier</button>` : ''}</li>`).join('')}</ul>` : '<p class="sub">Aucune dépense enregistrée.</p>'}</section>`;
+  }
+
+  function expenseForm(project, expenseId) {
+    const existing = (project.expenses || []).find(expense => expense.id === expenseId);
+    if (expenseId && !existing) return;
+    showForm(existing ? 'Modifier la dépense' : 'Ajouter une dépense', `
+      <label>Intitulé (facultatif)<input name="label" maxlength="160" value="${escape(existing?.label)}"></label>
+      <label>Montant (€)<input name="amount" type="number" min="0.01" max="999999999.99" step="0.01" required value="${existing ? (existing.amountCents / 100).toFixed(2) : ''}"></label>
+      ${checklist('purchases', 'Achats associés à la dépense', data.purchases, existing?.purchases, purchaseLabel)}`, fields => {
+      const amount = String(fields.get('amount') || '').trim().replace(',', '.');
+      if (!/^\d{1,9}(?:\.\d{1,2})?$/.test(amount) || Number(amount) <= 0) throw new Error('Saisissez un montant positif avec deux décimales au maximum.');
+      const current = findProject(project.id);
+      if (!current) throw new Error('Ce sujet est introuvable.');
+      const previous = current.expenses;
+      const expenses = [...(previous || [])];
+      const index = expenses.findIndex(expense => expense.id === expenseId);
+      if (expenseId && index < 0) throw new Error('Cette dépense est introuvable.');
+      const record = {id: expenseId || newId(), label: String(fields.get('label') || '').trim(),
+        amountCents: Math.round(Number(amount) * 100), purchases: fields.getAll('purchases')};
+      if (index < 0) expenses.push(record);
+      else expenses[index] = record;
+      current.expenses = expenses;
+      try { save(); }
+      catch (error) { current.expenses = previous; throw error; }
+    });
+  }
+
   function detail(project) {
     return `<div class="weekly-stack">
       <div><button type="button" class="back-btn" data-weekly-back>← ${selectedWeek ? 'Retour aux sujets' : 'Retour aux semaines'}</button></div>
       <section class="card"><div class="card-head"><h3>${escape(project.name)}</h3>${canEdit() ? '<button type="button" class="relation-link" data-weekly-edit>Modifier le projet</button>' : ''}</div>
         <p class="sub">${perimeters.get(project.perimeter) || 'Périmètre à renseigner'}</p>
         ${roleSummary(project)}
-        <dl class="weekly-fields"><div><dt>Pièces associées</dt><dd>${linkedRecords(project.parts, data.parts, 'part-link')}</dd></div>
-        <div><dt>Moules associés</dt><dd>${linkedRecords(project.moulds, data.moulds, 'mould-link')}</dd></div>
-        <div><dt>Machines associées</dt><dd>${linkedRecords(project.machines, data.machines, 'machine-detail')}</dd></div></dl>
+        ${subjectRelations(project)}
+        ${expenseSection(project)}
       </section>
       <section class="card weekly-stack"><div class="card-head"><h3>Comptes rendus de réunion</h3>${canEdit() ? '<button type="button" class="primary-btn" data-weekly-add-meeting>＋ Ajouter un compte rendu</button>' : ''}</div>
         ${meetingTable(project)}
@@ -435,13 +508,46 @@
     </table></div>`;
   }
 
+  function actionTimeline(problems) {
+    const weeks = new Map();
+    for (const problem of problems) {
+      for (const action of actionsFor(problem)) {
+        const week = action.targetWeek || '';
+        const actor = action.actor?.trim() || 'Non attribué';
+        if (!weeks.has(week)) weeks.set(week, new Map());
+        const people = weeks.get(week);
+        if (!people.has(actor)) people.set(actor, []);
+        people.get(actor).push([action.text, problem.issues]);
+      }
+    }
+    if (!weeks.size) return '';
+    const orderedWeeks = [...weeks.keys()].filter(Boolean).sort();
+    const actors = [...new Set(orderedWeeks.flatMap(week => [...weeks.get(week).keys()]))];
+    const unplanned = weeks.get('');
+    const taskList = tasks => `<ul class="weekly-timeline-tasks">${tasks.map(([task, issue]) =>
+      `<li>${escape(task || 'Action à préciser')}${issue ? ` <span class="sub">· ${escape(issue)}</span>` : ''}</li>`).join('')}</ul>`;
+    const timeline = orderedWeeks.length ? `<p class="sub">Semaines planifiées, de gauche à droite. Cliquez sur un repère pour afficher les actions.</p>
+      <div class="weekly-timeline-scroll" tabindex="0" role="region" aria-label="Frise des semaines planifiées"><table class="weekly-action-timeline" aria-label="Actions par acteur et semaine">
+      <thead><tr><th scope="col">Acteur</th>${orderedWeeks.map(week => `<th scope="col">${escape(week)}</th>`).join('')}</tr></thead>
+      <tbody>${actors.map(actor => `<tr><th scope="row">${escape(actor)}</th>${orderedWeeks.map(week => {
+        const tasks = weeks.get(week).get(actor);
+        return `<td>${tasks ? `<details class="weekly-timeline-marker"><summary aria-label="${escape(`${actor} · ${week} · ${tasks.length} action(s)`)}">${tasks.length} action${tasks.length > 1 ? 's' : ''}</summary>${taskList(tasks)}</details>` : ''}</td>`;
+      }).join('')}</tr>`).join('')}</tbody></table></div>` : '';
+    return `<section class="weekly-role-summary" aria-label="Planning des actions"><h4>Planning des actions</h4>${timeline}
+      ${unplanned ? `<details class="weekly-timeline-unplanned"><summary>Actions non planifiées</summary>${[...unplanned].map(([actor, tasks]) => `<div><strong>${escape(actor)}</strong>${taskList(tasks)}</div>`).join('')}</details>` : ''}</section>`;
+  }
+
   function meetingDetail(project, meeting) {
     const editable = canEdit();
     const additional = meeting.additionalProblems || [];
     const problems = hasProblemContent(meeting) ? [meeting, ...additional] : additional;
+    const relations = subjectRelations(project, true);
     return `<div class="weekly-stack"><div><button type="button" class="back-btn" data-weekly-back-meetings>← Retour aux sujets</button></div>
       <section class="card weekly-stack"><div class="card-head"><div><h3>${escape(project.name)} · ${weekLabel(meeting.date)}</h3><button type="button" class="link-btn" data-weekly-history>Fiche et historique du sujet →</button></div>${editable ? '<button type="button" class="primary-btn" data-weekly-add-problem>＋ Ajouter un problème</button>' : ''}</div>
       ${roleSummary(project)}
+      ${relations ? `<section class="weekly-role-summary" aria-label="Fiches associées"><h4>Fiches associées</h4>${relations}</section>` : ''}
+      ${actionTimeline(problems)}
+      ${expenseSection(project)}
       ${editable ? '<p class="sub">Double-cliquez sur une cellule ou appuyez sur Entrée pour la modifier.</p>' : ''}
       <div class="table-wrap"><table class="weekly-meeting-table" role="table" aria-label="Comptes rendus de réunion">
         <thead><tr>${meetingColumns.map(([, label]) => `<th scope="col">${label}</th>`).join('')}${editable ? '<th scope="col">Édition</th>' : ''}</tr></thead>
@@ -737,8 +843,8 @@
     return `<label${hidden ? ' hidden' : ''}><input type="checkbox" name="${key}" value="${escape(value)}" ${checked ? 'checked' : ''}>${escape(label)}</label>`;
   }
 
-  function checklist(key, title, records, selected = []) {
-    const options = (records || []).map(record => [String(record.id), recordLabel(record)]);
+  function checklist(key, title, records, selected = [], labelFor = recordLabel) {
+    const options = (records || []).map(record => [String(record.id), labelFor(record)]);
     const existing = new Set(options.map(([id]) => id));
     for (const id of selected) if (!existing.has(id)) options.push([id, `${id} · fiche introuvable`]);
     return `<fieldset><legend>${title}</legend><input type="search" aria-label="Filtrer · ${title}" data-weekly-filter placeholder="Filtrer par référence ou nom">
@@ -755,7 +861,9 @@
       <datalist id="weekly-members"></datalist><div class="weekly-fields">
       ${checklist('parts', 'Pièces associées', data.parts, project?.parts)}
       ${checklist('moulds', 'Moules associés', data.moulds, project?.moulds)}
-      ${checklist('machines', 'Machines associées', data.machines, project?.machines)}</div>`, fields => {
+      ${checklist('machines', 'Machines associées', data.machines, project?.machines)}
+      ${checklist('repairs', 'Pannes et réparations associées', data.repairs, project?.repairs, repairLabel)}
+      ${checklist('purchases', 'Achats associés', data.purchases, project?.purchases, purchaseLabel)}</div>`, fields => {
       const name = fields.get('name').trim();
       if (!name) throw new Error('Renseignez le nom du projet.');
       const perimeter = fields.get('perimeter');
@@ -764,7 +872,8 @@
       if (project && !current) throw new Error('Ce projet est introuvable.');
       const record = current || {id: newId(), meetings: []};
       Object.assign(record, {
-        name, perimeter, parts: fields.getAll('parts'), moulds: fields.getAll('moulds'), machines: fields.getAll('machines')
+        name, perimeter, parts: fields.getAll('parts'), moulds: fields.getAll('moulds'), machines: fields.getAll('machines'),
+        repairs: fields.getAll('repairs'), purchases: fields.getAll('purchases')
       });
       for (const [key] of roles) record[key] = fields.get(key).trim();
       record.roleResponsibilities = Object.fromEntries(roles.map(([key]) => [key, fields.get(`responsibility-${key}`).trim()]).filter(([, work]) => work));
@@ -974,6 +1083,13 @@
     }
     else if (event.target.closest('[data-weekly-back]')) { selectedId = null; render(); }
     else if (project && canEdit()) {
+      const expense = event.target.closest('[data-weekly-expense]');
+      if (expense) {
+        const editor = content.querySelector('.weekly-cell-form [data-weekly-field-input]');
+        if (editor) { editor.focus(); return; }
+        expenseForm(project, expense.dataset.weeklyExpense);
+        return;
+      }
       const actions = event.target.closest('[data-weekly-edit-actions]');
       if (actions) {
         const editor = content.querySelector('.weekly-cell-form [data-weekly-field-input]');

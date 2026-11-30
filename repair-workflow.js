@@ -1,14 +1,16 @@
 (() => {
-  const repairWorkflowStatuses = ['En conception', 'Usinage', 'Mise au point', 'Terminé'];
+  const repairWorkflowStatuses = ['À traiter', 'En cours', 'Terminé'];
+  const legacyProgress = new Map([['En conception', 'À traiter'], ['Usinage', 'En cours'], ['Mise au point', 'En cours']]);
+  const normalizeProgress = status => repairWorkflowStatuses.includes(status) ? status : legacyProgress.get(status);
 
   function ensureRepairTracking(repair) {
     repair.workLogs ||= [];
     repair.stageActors ||= {};
-    if (!repairWorkflowStatuses.includes(repair.workflowStatus)) {
-      repair.workflowStatus = repair.status === 'En réparation' ? 'Usinage' : 'En conception';
-    }
+    repair.workflowStatus = normalizeProgress(repair.workflowStatus) || (
+      repair.status === 'Terminé' ? 'Terminé' : ['En réparation', 'Usinage'].includes(repair.status) ? 'En cours' : 'À traiter'
+    );
     repair.workLogs.forEach(log => {
-      if (!repairWorkflowStatuses.includes(log.status)) log.status = repair.workflowStatus;
+      if (!normalizeProgress(log.status)) log.status = repair.workflowStatus;
       if (!Object.prototype.hasOwnProperty.call(log, 'blocker')) log.blocker = log.notes || '';
       if (!log.blockerStatus) log.blockerStatus = log.blocker ? 'En attente de résolution' : 'Résolu';
     });
@@ -18,18 +20,8 @@
 
   function repairWorkflowSection(repair) {
     ensureRepairTracking(repair);
-    const current = repairWorkflowStatuses.indexOf(repair.workflowStatus);
-    const descriptions = ['Analyse et définition de la solution', 'Fabrication ou remise en état', 'Montage, réglage et essais', 'Réparation clôturée'];
     const stageControl = canEdit() ? `<label class="repair-stage-control"><span>Étape actuelle</span><select class="repair-stage-select" data-repair-workflow-status="${repair.id}">${repairWorkflowStatuses.map(status => `<option ${status === repair.workflowStatus ? 'selected' : ''}>${status}</option>`).join('')}</select></label>` : `<div class="repair-stage-control"><span>Étape actuelle</span><b class="repair-current-stage">${repair.workflowStatus}</b></div>`;
-    return `<section class="card workflow-card repair-workflow-card"><div class="card-head"><div><span class="section-kicker">Processus de réparation</span><h3>Avancement de l’intervention</h3></div>${stageControl}</div><div class="workflow repair-workflow">${repairWorkflowStatuses.map((status, index) => {
-      const completed = index < current || current === repairWorkflowStatuses.length - 1;
-      const state = completed ? 'done' : index === current ? 'active' : '';
-      const actorValue = repair.stageActors[status];
-      const actors = (Array.isArray(actorValue) ? actorValue : actorValue ? [actorValue] : []).filter(Boolean);
-      const actorLabel = `Acteur : ${actors.length ? actors.join(' · ') : 'À définir'}`;
-      const actorControl = canEdit() ? `<button type="button" class="repair-stage-actor" data-repair-stage-actor="${status}" data-repair-id="${repair.id}" title="Double-cliquez pour définir l’acteur">${actorLabel}</button>` : `<small class="repair-stage-actor">${actorLabel}</small>`;
-      return `<div class="workflow-step ${state}"><span class="step-marker">${completed ? '✓' : index + 1}</span><div class="step-body"><h4>${status}</h4><span>${descriptions[index]}</span>${actorControl}</div></div>`;
-    }).join('')}</div></section>`;
+    return `<section class="card workflow-card repair-workflow-card"><div class="card-head" style="margin-bottom:0"><h3>Avancement de l’intervention</h3>${stageControl}</div></section>`;
   }
 
   function repairJournalSection(repair) {
@@ -55,7 +47,7 @@
     $('#entityForm').dataset.type = 'repairLog';
     $('#entityForm').dataset.editId = repair.id;
     $('#entityForm').dataset.logId = log?.id || '';
-    $('#formFields').innerHTML = `<div class="field"><label>Date</label><input name="date" type="date" value="${log?.date || new Date().toISOString().slice(0, 10)}" required></div><div class="field"><label>Étape actuelle</label><select name="status" required>${repairWorkflowStatuses.map(status => `<option ${status === (log?.status || repair.workflowStatus) ? 'selected' : ''}>${status}</option>`).join('')}</select></div><div class="field full"><label>Travail réalisé aujourd’hui</label><textarea name="work" placeholder="Décrivez les opérations effectuées, décisions et résultats..." required>${log?.work || ''}</textarea></div><div class="field"><label>Statut du point bloquant</label><select name="blockerStatus"><option ${log?.blockerStatus !== 'Résolu' ? 'selected' : ''}>En attente de résolution</option><option ${log?.blockerStatus === 'Résolu' ? 'selected' : ''}>Résolu</option></select></div><div class="field full"><label>Point bloquant / problème actuel</label><textarea name="blocker" placeholder="Indiquez ce qui bloque la réparation. Laissez vide s’il n’y a aucun blocage.">${log?.blocker || log?.notes || ''}</textarea></div>`;
+    $('#formFields').innerHTML = `<div class="field"><label>Date</label><input name="date" type="date" value="${log?.date || new Date().toISOString().slice(0, 10)}" required></div><div class="field"><label>Étape actuelle</label><select name="status" required>${repairWorkflowStatuses.map(status => `<option ${status === (normalizeProgress(log?.status) || repair.workflowStatus) ? 'selected' : ''}>${status}</option>`).join('')}</select></div><div class="field full"><label>Travail réalisé aujourd’hui</label><textarea name="work" placeholder="Décrivez les opérations effectuées, décisions et résultats..." required>${log?.work || ''}</textarea></div><div class="field"><label>Statut du point bloquant</label><select name="blockerStatus"><option ${log?.blockerStatus !== 'Résolu' ? 'selected' : ''}>En attente de résolution</option><option ${log?.blockerStatus === 'Résolu' ? 'selected' : ''}>Résolu</option></select></div><div class="field full"><label>Point bloquant / problème actuel</label><textarea name="blocker" placeholder="Indiquez ce qui bloque la réparation. Laissez vide s’il n’y a aucun blocage.">${log?.blocker || log?.notes || ''}</textarea></div>`;
     $('#modalBackdrop .modal').scrollTop = 0;
     $('#modalBackdrop').classList.add('open');
   }
@@ -146,10 +138,15 @@
     if (!repair) return;
     ensureRepairTracking(repair);
     const entry = Object.fromEntries(new FormData(event.target));
+    if (!repairWorkflowStatuses.includes(entry.status)) return;
     const logId = event.target.dataset.logId;
     if (logId) {
       const index = repair.workLogs.findIndex(log => log.id === logId);
-      if (index !== -1) repair.workLogs[index] = {...repair.workLogs[index], ...entry};
+      if (index !== -1) {
+        const previous = repair.workLogs[index];
+        const status = normalizeProgress(previous.status) === entry.status ? previous.status : entry.status;
+        repair.workLogs[index] = {...previous, ...entry, status};
+      }
     } else {
       entry.id = `RLOG-${repair.id}-${Date.now()}`;
       repair.workLogs.unshift(entry);
