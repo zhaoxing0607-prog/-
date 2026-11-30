@@ -7,6 +7,7 @@
   const costLabel = euros => `${number(euros).toLocaleString('fr-FR', {minimumFractionDigits:2, maximumFractionDigits:2})} €`;
   const dimensionLabel = value => number(value) ? `${number(value).toLocaleString('fr-FR', {maximumFractionDigits:3})} mm` : 'À renseigner';
   let editingId = '';
+  let simulationMode = false;
   let materialLineCounter = 0;
   const nextLineKey = () => `material-line-${Date.now()}-${++materialLineCounter}`;
   const expandedMaterialIds = new Set();
@@ -38,6 +39,7 @@
       <section class="modal material-modal">
         <div class="modal-head"><div><span class="eyebrow" id="materialCalculatorEyebrow">NOUVEAU</span><h2 id="materialCalculatorTitle">Nouveau projet matière</h2></div><button class="close-btn" type="button" data-close-material-calculator aria-label="Fermer">×</button></div>
         <form id="materialCalculatorForm">
+          <p class="material-precut-note" id="materialSimulationNote" hidden>Cette simulation n’est pas enregistrée. Exportez le PDF avant de fermer.</p>
           <div class="material-project-fields"><label class="field"><span>Nom du projet / calcul</span><input name="name" required maxlength="160" placeholder="Ex. Série ASTOR KDR 28"></label><label class="field"><span>Date</span><input name="created" type="date" required></label></div>
           <div class="material-lines" id="materialCalculatorLines"></div>
           <button class="secondary material-add-line" type="button" data-add-material-line>＋ Ajouter une pièce</button>
@@ -261,19 +263,25 @@
     const requiredWeight = itemCalculations.reduce((sum,item) => sum + (item.dataFrozen ? item.rawWeight : 0), 0);
     document.getElementById('materialLiveSummary').innerHTML = `<h3>Comparaison des options d’approvisionnement</h3><div class="material-live-totals"><span>Poids nécessaire des pièces : <b>${weightLabel(requiredWeight)}</b></span><span>Pièces calculables : <b>${complete}/${items.length}</b></span><span>Options comparées : <b>${scenarios.length}</b></span></div>${scenarioCardsHtml(scenarios)}`;
   }
-  function openCalculator(record) {
-    if (!canEdit()) { toast('Mode lecture seule · modification interdite'); return; }
+  function openCalculator(record, simulate = false) {
+    if (!simulate && !canEdit()) { toast('Mode lecture seule · modification interdite'); return; }
+    simulationMode = simulate;
     editingId = record?.id || '';
     form.reset(); lines.innerHTML = ''; bandOptionsContainer.innerHTML = '';
     form.elements.name.value = record?.name || '';
     form.elements.created.value = record?.created || new Date().toISOString().slice(0,10);
     (record?.items?.length ? record.items : [{}]).forEach(addLine);
     suppliesFromRecord(record).forEach(addBandOption);
-    document.getElementById('materialCalculatorEyebrow').textContent = record ? 'MODIFICATION' : 'NOUVEAU';
-    document.getElementById('materialCalculatorTitle').textContent = record ? 'Modifier le projet matière' : 'Nouveau projet matière';
+    document.getElementById('materialCalculatorEyebrow').textContent = simulate ? 'SANS ENREGISTREMENT' : record ? 'MODIFICATION' : 'NOUVEAU';
+    document.getElementById('materialCalculatorTitle').textContent = simulate ? 'Simulateur matière' : record ? 'Modifier le projet matière' : 'Nouveau projet matière';
+    document.getElementById('materialSimulationNote').hidden = !simulate;
+    form.elements.name.required = !simulate;
+    form.querySelector('[type="submit"]').textContent = simulate ? 'Exporter le PDF' : 'Enregistrer le calcul';
+    form.querySelector('.modal-actions [data-close-material-calculator]').textContent = simulate ? 'Fermer' : 'Annuler';
     updateLiveSummary(); modal.classList.add('open');
+    form.elements.name.focus();
   }
-  function closeCalculator() { modal.classList.remove('open'); editingId = ''; }
+  function closeCalculator() { modal.classList.remove('open'); editingId = ''; simulationMode = false; }
 
   function resultCards(record) {
     return (record.items || []).map((item,index) => {
@@ -288,6 +296,7 @@
     const report = {
       id: record.id,
       name: record.name,
+      simulation: Boolean(record.simulation),
       created: record.created,
       exportedAt: new Date().toLocaleDateString('fr-FR'),
       options: scenarios.map(scenario => ({
@@ -305,7 +314,7 @@
       })
     };
     const bytes = window.MaterialPdfExport.buildMaterialReportPdf(report);
-    const filename = `Rapport_matiere_${record.id}_${record.name}`.normalize('NFD').replace(/[\u0300-\u036f]/g,'').replace(/[^a-zA-Z0-9_-]+/g,'_').replace(/^_+|_+$/g,'');
+    const filename = (record.simulation ? `Simulation_matiere_${record.name}` : `Rapport_matiere_${record.id}_${record.name}`).normalize('NFD').replace(/[\u0300-\u036f]/g,'').replace(/[^a-zA-Z0-9_-]+/g,'_').replace(/^_+|_+$/g,'');
     window.MaterialPdfExport.download(bytes, `${filename}.pdf`);
     toast('Rapport PDF généré');
   }
@@ -323,7 +332,10 @@
     document.getElementById('pageTitle').textContent = meta[calculatorView][0];
     document.getElementById('pageDesc').textContent = meta[calculatorView][1];
     document.getElementById('mainAddBtn').textContent = meta[calculatorView][2];
-    content.innerHTML = calculatorPage();
+    const simulator = `<section class="card material-simulator-card"><div><h3>Simulateur matière</h3><p>Comparez les options et exportez le résultat en PDF sans enregistrer de projet.</p></div><button type="button" class="primary" data-open-material-simulator>Ouvrir le simulateur</button></section>`;
+    const page = calculatorPage();
+    const introEnd = page.indexOf('</section>') + '</section>'.length;
+    content.innerHTML = page.slice(0, introEnd) + simulator + (canEdit() ? page.slice(introEnd) : '');
     document.querySelectorAll('.nav-item').forEach(button => button.classList.toggle('active', button.dataset.view === calculatorView));
     applyRoleUi();
   };
@@ -333,6 +345,7 @@
     event.preventDefault(); event.stopImmediatePropagation(); openCalculator();
   }, true);
   document.addEventListener('click', event => {
+    if (event.target.closest('[data-open-material-simulator]') && view === calculatorView) openCalculator(null, true);
     if (event.target.closest('[data-close-material-calculator]')) closeCalculator();
     if (event.target.closest('[data-add-material-line]')) { addLine(); updateLiveSummary(); }
     if (event.target.closest('[data-add-band-option]')) { addBandOption(); updateLiveSummary(); }
@@ -357,23 +370,31 @@
   bandOptionsContainer.addEventListener('change', updateLiveSummary);
   bandOptionsContainer.addEventListener('input', updateLiveSummary);
   form.addEventListener('submit', event => {
-    event.preventDefault(); if (!canEdit()) return;
+    event.preventDefault(); if (!simulationMode && !canEdit()) return;
     const items = currentItems();
     if (!items.length || items.some(item => !item.partId || !item.mouldId || number(item.quantity) <= 0)) { toast('Sélectionnez une pièce, sa quantité et son moule pour chaque ligne'); return; }
     if (items.some(item => partById(item.partId)?.validationStatus !== 'Gelé' || mouldById(item.mouldId)?.validationStatus !== 'Gelé')) { toast('Calcul impossible : la pièce et son moule doivent être confirmés Gelé'); return; }
-    ensureStore();
-    const existing = data.materialCalculations.find(record => record.id === editingId), wasEditing = Boolean(existing);
     const bandOptions = currentSupplies().map(option => ({supplyMode:option.supplyMode, sourceWidth:number(option.sourceWidth), unitPrice:number(option.unitPrice), itemKeys:option.itemKeys}));
     if (!bandOptions.length || bandOptions.some(option => option.unitPrice <= 0 || (option.supplyMode === 'slit' && option.sourceWidth <= 0))) { toast('Renseignez une largeur fixe si nécessaire et un prix valide pour chaque option'); return; }
     if (bandOptions.some(option => option.supplyMode === 'precut' ? option.itemKeys.length !== 1 : option.itemKeys.length < 1)) { toast('Sélectionnez une seule pièce pour chaque bande prédécoupée et au moins une pièce pour chaque bande mère'); return; }
     const fixedBands = bandOptions.filter(option => option.supplyMode === 'slit');
     const duplicateWidths = fixedBands.some((option,index) => fixedBands.findIndex(candidate => candidate.sourceWidth === option.sourceWidth) !== index);
     if (duplicateWidths) { toast('Chaque bande candidate doit avoir une largeur différente'); return; }
-    const record = {id: existing?.id || nextCalculationId(), name: form.elements.name.value.trim(), created: form.elements.created.value, bandOptions, items: items.map(item => ({...item, quantity:number(item.quantity)}))};
+    const draft = {name: form.elements.name.value.trim(), created: form.elements.created.value, bandOptions, items: items.map(item => ({...item, quantity:number(item.quantity)}))};
+    if (simulationMode) {
+      if (!compareScenarios(draft.items, bandOptions).some(scenario => scenario.totals.valid)) { toast('Complétez au moins une option calculable avant d’exporter'); return; }
+      exportMaterialReport({...draft, id:'SIMULATION', name:draft.name || 'Calcul matière', simulation:true});
+      return;
+    }
+    ensureStore();
+    const existing = data.materialCalculations.find(record => record.id === editingId), wasEditing = Boolean(existing);
+    const record = {...draft, id: existing?.id || nextCalculationId()};
     if (existing) data.materialCalculations[data.materialCalculations.indexOf(existing)] = record; else data.materialCalculations.unshift(record);
     expandedMaterialIds.add(record.id);
     save(); closeCalculator(); render(); toast(wasEditing ? 'Calcul matière mis à jour' : 'Calcul matière créé');
   });
   modal.addEventListener('click', event => { if (event.target === modal) closeCalculator(); });
+  document.addEventListener('keydown', event => { if (event.key === 'Escape' && modal.classList.contains('open')) closeCalculator(); });
+  window.addEventListener('toolmanager-logged-out', closeCalculator);
   window.addEventListener('moldflow-cloud-ready', ensureStore);
 })();

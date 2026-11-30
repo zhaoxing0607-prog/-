@@ -1,6 +1,7 @@
 (() => {
   const MAX_SIZE = 10 * 1024 * 1024;
   let invoiceLibraryOpen = false;
+  let uploadingInvoices = false;
   const acceptedExtensions = /\.(pdf|jpe?g|png|webp)$/i;
   const escapeHtml = value => String(value ?? '').replace(/[&<>"']/g, character => ({
     '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'
@@ -13,7 +14,16 @@
     const size = Number(bytes) || 0;
     return size >= 1024 * 1024 ? `${(size / 1024 / 1024).toFixed(1)} Mo` : `${Math.max(1, Math.round(size / 1024))} Ko`;
   };
-  const invoiceForPurchase = purchase => ensureInvoices().find(invoice => invoice.id === purchase?.invoiceFileId);
+  const invoiceIdsForPurchase = purchase => [...new Set((Array.isArray(purchase?.invoiceFileIds)
+    ? purchase.invoiceFileIds : [purchase?.invoiceFileId]).filter(Boolean))];
+  const invoicesForPurchase = purchase => {
+    const ids = new Set(invoiceIdsForPurchase(purchase));
+    return ensureInvoices().filter(invoice => ids.has(invoice.id));
+  };
+  const setInvoiceIds = (purchase, ids) => {
+    purchase.invoiceFileIds = ids;
+    purchase.invoiceFileId = ids[0] || '';
+  };
   const nextInvoiceId = () => {
     const highest = ensureInvoices().reduce((max, invoice) => {
       const number = Number(String(invoice.id || '').match(/\d+/)?.[0] || 0);
@@ -21,46 +31,37 @@
     }, 0);
     return `FAC-${String(highest + 1).padStart(4, '0')}`;
   };
-  const assignedPurchases = invoiceId => data.purchases.filter(purchase => purchase.invoiceFileId === invoiceId);
+  const assignedPurchases = invoiceId => data.purchases.filter(purchase => invoiceIdsForPurchase(purchase).includes(invoiceId));
+  const countLinkedPurchases = () => data.purchases.filter(purchase => invoiceIdsForPurchase(purchase).length).length;
 
   ensureInvoices();
   window.addEventListener('moldflow-cloud-ready', () => ensureInvoices());
 
-  const invoiceNumberIndex = fields.purchases.findIndex(field => field[0] === 'invoiceNumber');
-  if (!fields.purchases.some(field => field[0] === 'invoiceFileId')) {
-    fields.purchases.splice(invoiceNumberIndex + 1, 0, ['invoiceFileId', 'Fichier de facture associé', 'select', []]);
-  }
-  const invoiceFileField = fields.purchases.find(field => field[0] === 'invoiceFileId');
   const openModalBeforeInvoices = openModal;
   openModal = (type, record = null) => {
-    if (type === 'purchases') invoiceFileField[3] = ensureInvoices().map(invoice => invoice.id);
     openModalBeforeInvoices(type, record);
     if (type !== 'purchases') return;
-    const select = $('#entityForm').elements.namedItem('invoiceFileId');
-    if (!select) return;
-    [...select.options].forEach(option => {
-      const invoice = ensureInvoices().find(item => item.id === option.value);
-      if (invoice) option.textContent = `${invoice.id} · ${invoice.name || 'Facture'}`;
-    });
-    const none = document.createElement('option');
-    none.value = '';
-    none.textContent = 'Aucun fichier de facture associé';
-    select.prepend(none);
-    select.required = false;
-    select.disabled = !window.MoldCloud?.canManageAttachments();
-    select.value = record?.invoiceFileId || '';
+    const number = $('#entityForm').elements.namedItem('invoiceNumber');
+    if (!number) return;
+    const selected = invoiceIdsForPurchase(record);
+    const editable = window.MoldCloud?.canManageAttachments();
+    const options = editable ? ensureInvoices().map(invoice => `<label style="display:flex;align-items:center;gap:8px;overflow-wrap:anywhere"><input type="checkbox" data-invoice-choice value="${escapeHtml(invoice.id)}" ${selected.includes(invoice.id) ? 'checked' : ''} style="width:auto">${escapeHtml(`${invoice.id} · ${invoice.name || 'Facture'}`)}</label>`).join('') : '';
+    const selectedNames = invoicesForPurchase(record).map(invoice => invoice.name || invoice.id).join(', ');
+    number.closest('.field')?.insertAdjacentHTML('afterend', `<div class="field full"><fieldset style="border:1px solid #dce7e0;border-radius:8px;padding:10px;min-width:0" data-invoice-choices><legend>Factures associées</legend>
+      ${editable ? `<input type="hidden" name="purchaseInvoiceIds" value="${escapeHtml(JSON.stringify(selected))}">` : ''}
+      <div style="display:grid;gap:6px;max-height:170px;overflow:auto">${options || `<span class="sub">${escapeHtml(selectedNames || (editable ? 'Ajoutez d’abord des factures à la bibliothèque.' : 'Aucune facture associée.'))}</span>`}</div></fieldset></div>`);
   };
 
   $('#entityForm').addEventListener('change', event => {
-    if (event.target.name !== 'invoiceFileId' || !event.target.value || !window.MoldCloud?.canManageAttachments()) return;
-    const invoice = ensureInvoices().find(item => item.id === event.target.value);
-    const number = $('#entityForm').elements.namedItem('invoiceNumber');
-    if (invoice && number && !number.value.trim()) number.value = invoice.id;
+    if (!event.target.matches('[data-invoice-choice]') || !window.MoldCloud?.canManageAttachments()) return;
+    const choices = event.target.closest('[data-invoice-choices]');
+    const ids = [...choices.querySelectorAll('[data-invoice-choice]:checked')].map(input => input.value);
+    choices.querySelector('[name="purchaseInvoiceIds"]').value = JSON.stringify(ids);
   });
 
   function invoiceLibrarySection() {
     const invoices = ensureInvoices();
-    const linkedCount = data.purchases.filter(purchase => purchase.invoiceFileId).length;
+    const linkedCount = countLinkedPurchases();
     const cards = invoices.length ? `<div class="invoice-library-grid">${invoices.map(invoice => {
       const linked = assignedPurchases(invoice.id);
       return `<article class="invoice-library-item"><span class="invoice-library-icon">${/\.pdf$/i.test(invoice.name || '') ? 'PDF' : 'IMG'}</span><div class="invoice-library-info"><span>${escapeHtml(invoice.id)}</span><b title="${escapeHtml(invoice.name || 'Facture')}">${escapeHtml(invoice.name || 'Facture')}</b><small>${formatSize(invoice.size)} · Ajoutée le ${escapeHtml(invoice.createdAt || '—')}</small><div class="invoice-purchase-links">${linked.length ? linked.map(purchase => `<button type="button" data-purchase-link="${escapeHtml(purchase.id)}">${escapeHtml(purchase.id)}</button>`).join('') : '<em>Non associée</em>'}</div></div><button type="button" class="invoice-open-button" data-open-invoice="${escapeHtml(invoice.id)}">Lire</button>${window.MoldCloud?.canManageAttachments() ? `<button type="button" class="invoice-delete-button" data-delete-invoice="${escapeHtml(invoice.id)}">Supprimer</button>` : ''}</article>`;
@@ -70,7 +71,7 @@
 
   function invoiceLibraryLauncher() {
     const invoices = ensureInvoices();
-    const linkedCount = data.purchases.filter(purchase => purchase.invoiceFileId).length;
+    const linkedCount = countLinkedPurchases();
     return `<button type="button" class="card invoice-library-launcher" data-open-invoice-library><span class="invoice-library-launcher-icon">FAC</span><span class="invoice-library-launcher-copy"><span class="section-kicker">FACTURES</span><strong>Bibliothèque des factures</strong><small>Ouvrir le dossier, ajouter des factures et consulter les fichiers</small></span><span class="invoice-library-launcher-count"><b>${invoices.length}</b><small>fichier${invoices.length > 1 ? 's' : ''}</small></span><span class="invoice-library-launcher-linked">${linkedCount} achat${linkedCount > 1 ? 's' : ''} lié${linkedCount > 1 ? 's' : ''}</span><span class="invoice-library-launcher-action">Ouvrir</span></button>`;
   }
 
@@ -89,13 +90,14 @@
   };
 
   const purchaseRowBeforeInvoices = defs.purchases.row;
+  const invoiceButtons = (invoices, className) => invoices.map(invoice => `<button type="button" class="${className}" data-open-invoice="${escapeHtml(invoice.id)}" title="Lire ${escapeHtml(invoice.name || invoice.id)}">${escapeHtml(invoice.name || invoice.id)}</button>`).join('');
   defs.purchases.row = purchase => {
     const html = purchaseRowBeforeInvoices(purchase);
-    const invoice = invoiceForPurchase(purchase);
-    if (!invoice) return html;
+    const invoices = invoicesForPurchase(purchase);
+    if (!invoices.length) return html;
     const tone = purchase.invoicePaid === 'Oui' ? 'paid' : 'unpaid';
-    const label = `${purchase.invoicePaid === 'Oui' ? 'Payée' : 'Non payée'} · ${invoice.name || invoice.id}`;
-    const cell = `<td><button type="button" class="invoice-cell-button ${tone}" data-open-invoice="${escapeHtml(invoice.id)}" title="Lire ${escapeHtml(invoice.name || invoice.id)}"><span>${purchase.invoicePaid === 'Oui' ? '✓' : '!'}</span>${escapeHtml(label)}</button></td>`;
+    const status = purchase.invoicePaid === 'Oui' ? 'Payée' : 'Non payée';
+    const cell = `<td><span class="invoice-${tone}">${status} · ${invoices.length} facture${invoices.length > 1 ? 's' : ''}</span><div class="invoice-purchase-links">${invoiceButtons(invoices, `invoice-cell-button ${tone}`)}</div></td>`;
     const lastCell = html.lastIndexOf('<td>');
     return lastCell === -1 ? html : `${html.slice(0, lastCell)}${cell}`;
   };
@@ -104,11 +106,11 @@
   purchaseDashboard = () => {
     const html = purchaseDashboardBeforeInvoices();
     const purchase = data.purchases.find(item => item.id === selectedPurchaseId);
-    const invoice = invoiceForPurchase(purchase);
-    if (!invoice) return html;
+    if (!purchase) return html;
+    const invoices = invoicesForPurchase(purchase);
     const tone = purchase.invoicePaid === 'Oui' ? 'paid' : 'unpaid';
-    const label = `${purchase.invoicePaid === 'Oui' ? 'Payée' : 'Non payée'} · ${invoice.name || invoice.id}`;
-    return html.replace(/<b class="invoice-(?:paid|unpaid)">[\s\S]*?<\/b>/, `<button type="button" class="invoice-detail-button ${tone}" data-open-invoice="${escapeHtml(invoice.id)}">${escapeHtml(label)}</button>`);
+    const add = window.MoldCloud?.canManageAttachments() ? `<button type="button" class="link-btn" data-add-invoices data-invoice-purchase="${escapeHtml(purchase.id)}">＋ Ajouter des factures</button>` : '';
+    return html.replace(/<b class="invoice-(?:paid|unpaid)">[\s\S]*?<\/b>/, status => `${status}<div class="invoice-purchase-links">${invoiceButtons(invoices, `invoice-detail-button ${tone}`)}${add}</div>`);
   };
 
   document.body.insertAdjacentHTML('beforeend', `<input type="file" id="invoiceFileInput" multiple accept=".pdf,.jpg,.jpeg,.png,.webp" hidden><div class="invoice-viewer" id="invoiceViewer" aria-hidden="true"><section class="invoice-viewer-panel" role="dialog" aria-modal="true" aria-labelledby="invoiceViewerTitle"><header><div><span class="section-kicker">LECTURE DE LA FACTURE</span><h3 id="invoiceViewerTitle">Facture</h3></div><div><a id="invoiceViewerExternal" target="_blank" rel="noopener">Ouvrir dans un nouvel onglet</a><button type="button" data-close-invoice-viewer aria-label="Fermer">×</button></div></header><div class="invoice-viewer-content" id="invoiceViewerContent"></div></section></div>`);
@@ -162,8 +164,10 @@
       render();
       return;
     }
-    if (event.target.closest('[data-add-invoices]')) {
-      if (!window.MoldCloud?.canManageAttachments()) return;
+    const add = event.target.closest('[data-add-invoices]');
+    if (add) {
+      if (!window.MoldCloud?.canManageAttachments() || uploadingInvoices) return;
+      input.dataset.purchaseId = add.dataset.invoicePurchase || '';
       input.value = '';
       input.click();
       return;
@@ -190,7 +194,7 @@
     try {
       await window.MoldCloud.removeAchatAttachment(invoice.path);
       data.invoices = ensureInvoices().filter(item => item.id !== invoice.id);
-      linked.forEach(purchase => { purchase.invoiceFileId = ''; });
+      assignedPurchases(invoice.id).forEach(purchase => setInvoiceIds(purchase, invoiceIdsForPurchase(purchase).filter(id => id !== invoice.id)));
       save();
       render();
       toast('Facture supprimée');
@@ -209,15 +213,18 @@
 
   input.addEventListener('change', async () => {
     const files = [...(input.files || [])];
-    if (!files.length || !window.MoldCloud?.canManageAttachments()) return;
+    if (!files.length || !window.MoldCloud?.canManageAttachments() || uploadingInvoices) return;
     if (files.some(file => file.size > MAX_SIZE)) return toast('Chaque facture doit faire au maximum 10 Mo');
     if (files.some(file => !acceptedExtensions.test(file.name))) return toast('Format accepté : PDF, JPG, PNG ou WEBP');
+    const purchaseId = input.dataset.purchaseId;
     const button = document.querySelector('[data-add-invoices]');
+    uploadingInvoices = true;
     if (button) {
       button.disabled = true;
       button.textContent = 'Envoi des factures…';
     }
     const uploaded = [];
+    let purchase, previousIds;
     try {
       for (const file of files) {
         const stored = await window.MoldCloud.uploadAchatAttachment('invoice-library', file);
@@ -225,10 +232,17 @@
         uploaded.push(invoice);
         ensureInvoices().unshift(invoice);
       }
+      if (purchaseId) {
+        purchase = data.purchases.find(item => item.id === purchaseId);
+        if (!purchase) throw new Error('Achat introuvable.');
+        previousIds = invoiceIdsForPurchase(purchase);
+        setInvoiceIds(purchase, [...previousIds, ...uploaded.map(invoice => invoice.id)]);
+      }
       save();
       render();
       toast(`${uploaded.length} facture${uploaded.length > 1 ? 's' : ''} ajoutée${uploaded.length > 1 ? 's' : ''}`);
     } catch (error) {
+      if (purchase && previousIds) setInvoiceIds(purchase, previousIds);
       uploaded.forEach(invoice => { data.invoices = ensureInvoices().filter(item => item.id !== invoice.id); });
       await Promise.all(uploaded.map(invoice => window.MoldCloud.removeAchatAttachment(invoice.path).catch(() => null)));
       if (button) {
@@ -236,6 +250,8 @@
         button.textContent = '＋ Ajouter des factures';
       }
       toast(error.message || 'Impossible d’envoyer les factures');
+    } finally {
+      uploadingInvoices = false;
     }
   });
 })();

@@ -37,7 +37,7 @@
     const line = (x1, top, x2, stroke = color.line) => commands.push(`${stroke} RG 0.7 w ${x1} ${top} m ${x2} ${top} l S`);
     const footer = () => {
       line(MARGIN, 28, PAGE_W - MARGIN);
-      addText('EXPEDIT TOOLMANAGER - Rapport matière', MARGIN, 14, 7, false, color.muted);
+      addText(report.simulation ? 'EXPEDIT TOOLMANAGER - Simulation non enregistrée' : 'EXPEDIT TOOLMANAGER - Rapport matière', MARGIN, 14, 7, false, color.muted);
       addText(`Page ${pages.length + 1}`, PAGE_W - MARGIN - 38, 14, 7, true, color.muted);
     };
     const newPage = (continuation = false) => {
@@ -57,7 +57,7 @@
 
     newPage();
     addText('EXPEDIT TOOLMANAGER', MARGIN, y, 11, true, color.green);
-    addText('RAPPORT DE CALCUL MATIERE', MARGIN, y - 22, 22, true, color.dark);
+    addText(report.simulation ? 'SIMULATION MATIERE' : 'RAPPORT DE CALCUL MATIERE', MARGIN, y - 22, 22, true, color.dark);
     y -= 53;
     rect(MARGIN, y, PAGE_W - MARGIN * 2, 56, color.pale, color.line);
     addText(`${report.id} - ${report.name}`, MARGIN + 15, y - 21, 15, true, color.green);
