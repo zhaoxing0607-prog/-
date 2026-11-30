@@ -89,6 +89,18 @@
     .weekly-actions {display:flex;flex-wrap:wrap;gap:8px;justify-content:flex-end}
     .weekly-meeting-table {min-width:1080px}
     .weekly-meeting-table td {vertical-align:top}
+    .weekly-problem-heading {margin:0;color:#123e2f;font-size:clamp(22px,2.4vw,30px);line-height:1.2}
+    .weekly-problem-section > .sub {margin:4px 0 10px}
+    .weekly-meeting-table td[data-field-label="Problèmes"] {background:#eaf4ee}
+    .weekly-meeting-table td[data-field-label="Problèmes"] > [data-weekly-note-text] {font-size:clamp(17px,1.4vw,21px);line-height:1.3;font-weight:750;color:#123e2f}
+    @media (min-width:761px) { .weekly-meeting-table th:first-child {width:20%;min-width:180px} }
+    .weekly-meeting-support {display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,360px),1fr));gap:10px}
+    .weekly-meeting-support > section {min-width:0;padding:10px}
+    .weekly-meeting-support .card-head {margin:0 0 6px}
+    .weekly-meeting-support h4 {margin:0 0 4px;font-size:14px}
+    .weekly-meeting-support p {margin:4px 0}
+    .weekly-meeting-support .weekly-fields {grid-template-columns:repeat(auto-fit,minmax(min(135px,100%),1fr));gap:8px}
+    .weekly-meeting-support .weekly-action-timeline :is(th,td) {padding:5px 8px}
     .weekly-problem-toggle {display:block;margin-top:6px}
     .weekly-meeting-table td[data-weekly-problem-detail][inert] > * {display:none}
     .weekly-meeting-note {min-width:130px;white-space:pre-wrap;overflow-wrap:anywhere}
@@ -543,11 +555,9 @@
     const problems = hasProblemContent(meeting) ? [meeting, ...additional] : additional;
     const relations = subjectRelations(project, true);
     return `<div class="weekly-stack"><div><button type="button" class="back-btn" data-weekly-back-meetings>← Retour aux sujets</button></div>
-      <section class="card weekly-stack"><div class="card-head"><div><h3>${escape(project.name)} · ${weekLabel(meeting.date)}</h3><button type="button" class="link-btn" data-weekly-history>Fiche et historique du sujet →</button></div>${editable ? '<button type="button" class="primary-btn" data-weekly-add-problem>＋ Ajouter un problème</button>' : ''}</div>
-      ${roleSummary(project)}
-      ${relations ? `<section class="weekly-role-summary" aria-label="Fiches associées"><h4>Fiches associées</h4>${relations}</section>` : ''}
-      ${actionTimeline(problems)}
-      ${expenseSection(project)}
+      <section class="card weekly-stack"><div class="card-head"><div><h3>${escape(project.name)} · ${weekLabel(meeting.date)}</h3><button type="button" class="link-btn" data-weekly-history>Fiche et historique du sujet →</button></div></div>
+      <section class="weekly-problem-section" aria-labelledby="weekly-problem-heading">
+      <div class="card-head"><h4 class="weekly-problem-heading" id="weekly-problem-heading">Problèmes</h4>${editable ? '<button type="button" class="primary-btn" data-weekly-add-problem>＋ Ajouter un problème</button>' : ''}</div>
       ${editable ? '<p class="sub">Double-cliquez sur une cellule ou appuyez sur Entrée pour la modifier.</p>' : ''}
       <div class="table-wrap"><table class="weekly-meeting-table" role="table" aria-label="Comptes rendus de réunion">
         <thead><tr>${meetingColumns.map(([, label]) => `<th scope="col">${label}</th>`).join('')}${editable ? '<th scope="col">Édition</th>' : ''}</tr></thead>
@@ -559,7 +569,10 @@
             ${meetingColumns.map(([key, label]) => key === 'actions' ? `<td role="cell" data-field-label="${label}"${detail}><div>${actionCell(problem, project, editable)}</div></td>` : `<td role="cell" data-field-label="${label}" class="weekly-meeting-note"${key === 'issues' || key === 'progress' ? '' : detail}${editable ? ` tabindex="0" title="Modifier · ${label}" data-weekly-note="${key}" data-meeting-id="${escape(meeting.id)}"` : ''}><div data-weekly-note-text>${escape(fieldDisplay(problem, key))}</div>${key === 'issues' ? `<button type="button" class="relation-link weekly-problem-toggle" data-weekly-toggle-problem aria-expanded="${!collapsed}">${collapsed ? '▸ Déplier' : '▾ Replier'}</button>` : ''}${photoFields.has(key) ? meetingPhotos(meeting, problem, key) : ''}</td>`).join('')}
             ${editable ? `<td role="cell"${detail}><div class="weekly-problem-actions"><button type="button" class="relation-link" data-weekly-meeting="${escape(meeting.id)}">Modifier</button>${problemId || hasProblemContent(problem) ? '<button type="button" class="relation-link weekly-remove-problem" data-weekly-remove-problem>Supprimer</button>' : ''}</div></td>` : ''}</tr>`;
         }).join('') || `<tr><td colspan="${meetingColumns.length + Number(editable)}">Aucun problème renseigné.${editable ? ` <button type="button" class="link-btn" data-weekly-meeting="${escape(meeting.id)}">Modifier la réunion</button>` : ''}</td></tr>`}</tbody>
-      </table></div></section></div>`;
+      </table></div></section>
+      <div class="weekly-meeting-support">${roleSummary(project)}
+      ${relations ? `<section class="weekly-role-summary" aria-label="Fiches associées"><h4>Fiches associées</h4>${relations}</section>` : ''}
+      ${actionTimeline(problems)}${expenseSection(project)}</div></section></div>`;
   }
 
   const problemIn = (meeting, problemId) => problemId ? meeting?.additionalProblems?.find(problem => problem.id === problemId) : meeting;
