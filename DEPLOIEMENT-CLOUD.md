@@ -26,6 +26,14 @@ Déposez les fichiers du dossier sur un hébergement statique HTTPS. Aucune comp
 
 Après publication, ouvrez l'adresse du site depuis l'ordinateur de l'entreprise et le portable personnel. Créez un compte avec **Créer un compte**, puis utilisez le même compte sur les deux appareils.
 
+## Conversations privées
+
+Sur un projet Supabase existant, exécutez `toolmanager-messages.sql` dans **SQL Editor**, puis publiez les fichiers de l'application. Sur un nouveau projet, exécutez d'abord `supabase-schema.sql`. La migration conserve les messages existants.
+
+Vérifiez avec deux comptes actifs : ouvrez **Conversations** sur les deux comptes, envoyez un message et vérifiez sa réception sans actualiser la page. Un troisième compte ne doit pas voir l'échange. Les comptes en lecture seule peuvent discuter sans pouvoir modifier les fiches métier.
+
+L'indicateur **En direct** signale une connexion Realtime. Si Realtime ou le script CDN n'est pas disponible, la page active récupère les messages automatiquement toutes les 20 secondes. Seul un signal d'actualisation passe par Realtime ; le texte reste dans la table privée.
+
 ## Fonctionnement des sauvegardes
 
 - Chaque modification est d'abord enregistrée dans le navigateur.

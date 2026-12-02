@@ -9,6 +9,7 @@ window.MoldCloud = (() => {
   let session = JSON.parse(localStorage.getItem(sessionKey) || localStorage.getItem(legacySessionKey) || 'null');
   let member = null;
   let pushTimer = null;
+  let sessionRefresh = null;
 
   const auth = $('#authBackdrop');
   const error = $('#authError');
@@ -47,16 +48,24 @@ window.MoldCloud = (() => {
     localStorage.removeItem(legacySessionKey);
   }
 
-  async function refreshSession() {
+  function refreshSession() {
+    if (!sessionRefresh) sessionRefresh = performSessionRefresh().finally(() => { sessionRefresh = null; });
+    return sessionRefresh;
+  }
+
+  async function performSessionRefresh() {
     if (!session?.refresh_token) return false;
+    const previous = session;
     try {
       const refreshed = await rawRequest('/auth/v1/token?grant_type=refresh_token', {
         method: 'POST',
-        body: JSON.stringify({ refresh_token: session.refresh_token })
+        body: JSON.stringify({ refresh_token: previous.refresh_token })
       });
+      if (session !== previous) return false;
       storeSession(refreshed);
       return true;
     } catch {
+      if (session !== previous) return false;
       session = null;
       member = null;
       localStorage.removeItem(sessionKey);
@@ -423,6 +432,57 @@ window.MoldCloud = (() => {
     return request(`/rest/v1/toolmanager_messages?or=(sender_id.eq.${userId},recipient_id.eq.${userId})&select=*&order=created_at.desc`);
   }
 
+  async function listChatConversations() {
+    if (!enabled || !session || !member?.active) return [];
+    return request('/rest/v1/rpc/toolmanager_conversations', {method:'POST', body:'{}'});
+  }
+
+  async function listChatHistory(peerId, {before} = {}) {
+    if (!enabled || !session || !member?.active) return [];
+    const user = session.user.id;
+    if (!/^[\da-f-]{36}$/i.test(peerId) || peerId === user) return [];
+    const params = new URLSearchParams({
+      or: `(and(sender_id.eq.${user},recipient_id.eq.${peerId}),and(sender_id.eq.${peerId},recipient_id.eq.${user}))`,
+      select: '*', order: 'id.desc', limit: '50'
+    });
+    if (before) params.set('id', `lt.${before}`);
+    return request(`/rest/v1/toolmanager_messages?${params}`);
+  }
+
+  async function markChatRead(peerId, throughId) {
+    if (!enabled || !session || !member?.active || !/^[\da-f-]{36}$/i.test(peerId) || !/^\d+$/.test(String(throughId))) return;
+    const params = new URLSearchParams({
+      recipient_id: `eq.${session.user.id}`, sender_id: `eq.${peerId}`, id: `lte.${throughId}`, read_at: 'is.null'
+    });
+    await request(`/rest/v1/toolmanager_messages?${params}`, {
+      method:'PATCH', headers:{Prefer:'return=minimal'}, body:JSON.stringify({read_at:new Date().toISOString()})
+    });
+  }
+
+  function subscribeChat(onMessage, onStatus) {
+    if (!enabled || !session || !member?.active || !window.supabase?.createClient) return null;
+    const user = session.user.id;
+    let closed = false;
+    const client = window.supabase.createClient(config.supabaseUrl, config.supabaseKey, {
+      accessToken: async () => {
+        if (closed || session?.user?.id !== user) return null;
+        if (session.expires_at && session.expires_at * 1000 < Date.now() + 45000) await refreshSession();
+        return !closed && session?.user?.id === user ? session.access_token : null;
+      }
+    });
+    const channel = client.channel(`toolmanager-chat:${user}`, {config:{private:true}});
+    channel.on('broadcast', {event:'message_changed'}, () => {
+      if (!closed && session?.user?.id === user) onMessage();
+    });
+    client.realtime.setAuth().then(() => {
+      if (!closed) channel.subscribe(status => { if (!closed) onStatus(status); });
+    }).catch(() => { if (!closed) onStatus('CHANNEL_ERROR'); });
+    return () => {
+      closed = true;
+      void client.removeChannel(channel);
+    };
+  }
+
   async function sendMessage({ recipientId, recipientName, body, subjectType = '', referenceId = '', referenceLabel = '' }) {
     if (!enabled || !session || !member) throw new Error('Connexion requise');
     const rows = await request('/rest/v1/toolmanager_messages', {
@@ -662,6 +722,10 @@ window.MoldCloud = (() => {
     deletePressProjectTicket,
     listActiveMembers,
     listMessages,
+    listChatConversations,
+    listChatHistory,
+    markChatRead,
+    subscribeChat,
     sendMessage,
     markMessageRead,
     deleteMessage,

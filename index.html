@@ -10,6 +10,7 @@
   <link rel="stylesheet" href="mould-bom.css?v=20261125-bom-lists" />
   <link rel="stylesheet" href="machine-module.css?v=20261125-machine-preview" />
   <link rel="stylesheet" href="material-calculator.css?v=material-simulator" />
+  <link rel="stylesheet" href="inbox-center.css?v=20261202-chat" />
   <script type="importmap">{"imports":{"three":"https://cdn.jsdelivr.net/npm/three@0.160.1/build/three.module.js","three/addons/":"https://cdn.jsdelivr.net/npm/three@0.160.1/examples/jsm/"}}</script>
   <script src="https://cdn.jsdelivr.net/npm/occt-import-js@0.0.23/dist/occt-import-js.js"></script>
   <script src="https://cdn.jsdelivr.net/npm/tus-js-client@4/dist/tus.min.js"></script>
@@ -21,6 +22,7 @@
     <nav id="nav">
       <button class="nav-item active" data-view="dashboard"><i>⌁</i>Tableau de bord</button>
       <button class="nav-item" data-view="reports" aria-label="Suivi hebdomadaire"><i>▤</i><span class="nav-weekly-full">Suivi hebdomadaire</span><span class="nav-weekly-short" aria-hidden="true">Suivi hebdo</span></button>
+      <button class="nav-item" data-view="messages" aria-label="Conversations"><i aria-hidden="true">◫</i>Conversations</button>
       <button class="nav-item" data-view="notes" hidden aria-hidden="true"><i>✎</i>Mémo quotidien</button>
       <button class="nav-item" data-view="parts"><i>⚙</i>Catalogue de pièces</button>
       <button class="nav-item" data-view="moulds"><i>⬡</i>Parc de moules</button>
@@ -51,7 +53,8 @@
     <section class="modal ticket-modal"><div class="modal-head"><div><span class="eyebrow" id="pressProjectTicketEyebrow">DEMANDE DE PROJET</span><h2 id="pressProjectTicketTitle">Créer un ticket projet</h2></div><button class="close-btn" id="closePressProjectTicketModal" type="button" title="Fermer" aria-label="Fermer la fenêtre">×</button></div><form id="pressProjectTicketForm"><div class="form-grid"><div class="field full"><label>Nom du projet</label><input name="projectName" required maxlength="160" placeholder="Ex. Nouvel outillage ou équipement"></div><div class="field"><label>Client</label><input name="customer" maxlength="120" placeholder="Facultatif"></div><div class="field"><label>Priorité</label><select name="priority" required><option>Normal</option><option>Élevé</option><option>Urgent</option></select></div><div class="field full"><label>Description / besoin</label><textarea name="description" required maxlength="3000" placeholder="Décrivez le besoin, les travaux attendus et les contraintes…"></textarea></div><div class="field full"><label>Demandeur</label><input id="pressProjectTicketRequester" readonly></div><div class="ticket-form-error full" id="pressProjectTicketFormError" role="alert"></div></div><div class="modal-actions"><button type="button" class="secondary" id="cancelPressProjectTicketModal">Annuler</button><button type="submit" class="primary" id="pressProjectTicketSubmit">Envoyer la demande</button></div></form></section>
   </div>
   <div id="syncStatus" class="sync-status">Mode local</div><div id="toast"></div>
-  <script src="cloud.js?v=20261126-dwg"></script>
+  <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2" async></script>
+  <script src="cloud.js?v=20261202-chat"></script>
   <script src="nomenclature-export.js?v=20261105-tool-parameters"></script>
   <script src="app.js?v=20261130-factures-multiples"></script>
   <script src="repair-list-cleanup.js?v=20260811-repair-list-no-cost"></script>
@@ -80,5 +83,6 @@
   <script src="machine-module.js?v=20261125-attachment-access"></script>
   <script src="weekly-report-pdf.js?v=20261129"></script>
   <script src="weekly-tracking.js?v=20261130-problemes-prioritaires"></script>
+  <script src="inbox-center.js?v=20261202-chat"></script>
 </body>
 </html>
