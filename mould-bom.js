@@ -30,7 +30,11 @@
   const collapseState = new Map();
   const renderBomTable = (record, listId = '') => {
     const components = bomFor(record);
+    const selectable = listId !== null && components.length > 0;
+    const selectAll = selectable ? '<th class="bom-select-column"><input type="checkbox" data-bom-select-all aria-label="Sélectionner tous les composants de ce BOM"></th>' : '';
+    const exportControls = selectable ? '<span data-bom-selection-count aria-live="polite">0 sélectionné(s)</span><button type="button" class="secondary" data-export-bom disabled>Exporter le BOM Excel</button>' : '';
     const rows = components.length ? components.map(component => `<tr>
+      ${selectable ? `<td class="bom-select-column"><input type="checkbox" data-bom-select-component="${escapeHtml(component.id)}" aria-label="Sélectionner ${escapeHtml(component.name || component.id)}"></td>` : ''}
       <td><span class="bom-component-id">${escapeHtml(component.id)}</span><b class="bom-component-name">${escapeHtml(component.name || 'Composant')}</b>${component.isStandard ? `<span class="bom-standard-summary"><strong>Standard</strong>${component.supplier ? `<small>Fournisseur : ${escapeHtml(component.supplier)}</small>` : ''}${component.modelReference ? `<small>Modèle / réf. : ${escapeHtml(component.modelReference)}</small>` : ''}</span>` : ''}</td>
       <td>${escapeHtml(component.material || '—')}</td>
       <td>${component.heatTreated ? '<span class="bom-heat yes">Oui</span>' : '<span class="bom-heat">Non</span>'}</td>
@@ -40,7 +44,7 @@
       <td class="bom-comment">${escapeHtml(component.comment || '—')}</td>
       <td>${canEdit() ? `<div class="bom-row-actions"><button type="button" data-edit-bom-component="${escapeHtml(component.id)}">Modifier</button><button type="button" class="danger" data-delete-bom-component="${escapeHtml(component.id)}">Supprimer</button></div>` : ''}</td>
     </tr>`).join('') : '<tr><td colspan="8"><div class="bom-empty">Aucun composant dans la nomenclature de cet équipement.</div></td></tr>';
-    return `<div class="bom-head-actions"><span>${components.length} composant(s)</span>${canEdit() ? '<button type="button" class="primary" data-add-bom-component>＋ Ajouter un composant</button>' : ''}${canEdit() && listId !== null ? '<button type="button" class="secondary" data-rename-bom-list>Renommer le BOM</button>' : ''}</div><div class="bom-table-wrap"><table class="bom-table"><thead><tr><th>Composant</th><th>Matière</th><th>Traitement thermique</th><th>Dureté</th><th>Plan 2D</th><th>Fichier 3D</th><th>Commentaire</th><th>Actions</th></tr></thead><tbody>${rows}</tbody></table></div>`;
+    return `<div data-bom-export-scope><div class="bom-head-actions"><span>${components.length} composant(s)</span>${canEdit() ? '<button type="button" class="primary" data-add-bom-component>＋ Ajouter un composant</button>' : ''}${canEdit() && listId !== null ? '<button type="button" class="secondary" data-rename-bom-list>Renommer le BOM</button>' : ''}${exportControls}</div><div class="bom-table-wrap"><table class="bom-table"><thead><tr>${selectAll}<th>Composant</th><th>Matière</th><th>Traitement thermique</th><th>Dureté</th><th>Plan 2D</th><th>Fichier 3D</th><th>Commentaire</th><th>Actions</th></tr></thead><tbody>${rows}</tbody></table></div></div>`;
   };
   const renderBom = (owner, isMachine = false) => {
     if (!isMachine) return `<section class="card mould-bom-card"><span class="section-kicker">NOMENCLATURE OUTILLAGE</span><h3>BOM · Composants du moule</h3>${renderBomTable(owner, null)}</section>`;
@@ -48,7 +52,9 @@
     const lists = [...legacy, ...machineBoms(owner).map(list => ({id:list.id,name:list.name,record:list}))];
     const panels = lists.map(({id,name,record}) => {
       const key = JSON.stringify([owner.id, id]);
-      return `<details class="machine-bom-list" data-bom-list="${escapeHtml(id)}" data-bom-collapse-key="${escapeHtml(key)}" ${(collapseState.get(key) ?? !id) ? 'open' : ''}><summary><strong>${escapeHtml(name)}</strong> <span>${bomFor(record).length} composant(s)</span></summary><div class="machine-bom-body">${renderBomTable(record,id)}</div></details>`;
+      const count = bomFor(record).length;
+      const remove = canEdit() && count === 0 ? `<button type="button" class="bom-list-delete" data-delete-bom-list aria-label="Supprimer le BOM ${escapeHtml(name)}">Supprimer le BOM</button>` : '';
+      return `<details class="machine-bom-list" data-bom-list="${escapeHtml(id)}" data-bom-collapse-key="${escapeHtml(key)}" ${(collapseState.get(key) ?? !id) ? 'open' : ''}><summary><strong>${escapeHtml(name)}</strong> <span>${count} composant(s)</span>${remove}</summary><div class="machine-bom-body">${renderBomTable(record,id)}</div></details>`;
     }).join('');
     return `<section class="card mould-bom-card"><div class="card-head"><div><span class="section-kicker">NOMENCLATURE MACHINE</span><h3>BOM de la machine</h3></div>${canEdit() ? '<button type="button" class="primary" data-create-bom-list>＋ Nouveau BOM</button>' : ''}</div>${panels || '<p class="bom-empty">Aucun BOM associé à cette machine.</p>'}</section>`;
   };
@@ -128,8 +134,65 @@
     const panel = event.target;
     if (panel.isConnected && panel.dataset?.bomCollapseKey) collapseState.set(panel.dataset.bomCollapseKey, panel.open);
   }, true);
+  document.addEventListener('change', event => {
+    if (!event.target.matches('[data-bom-select-component], [data-bom-select-all]')) return;
+    const scope = event.target.closest('[data-bom-export-scope]');
+    if (!scope) return;
+    const boxes = [...scope.querySelectorAll('[data-bom-select-component]')];
+    const selectAll = scope.querySelector('[data-bom-select-all]');
+    if (event.target === selectAll) boxes.forEach(box => { box.checked = selectAll.checked; });
+    const count = boxes.filter(box => box.checked).length;
+    selectAll.checked = count === boxes.length;
+    selectAll.indeterminate = count > 0 && count < boxes.length;
+    scope.querySelector('[data-bom-selection-count]').textContent = `${count} sélectionné(s)`;
+    scope.querySelector('[data-export-bom]').disabled = count === 0;
+  });
   document.addEventListener('click', async event => {
-    const listId = event.target.closest('[data-bom-list]')?.dataset.bomList || '';
+    const panel = event.target.closest('[data-bom-list]');
+    const listId = panel?.dataset.bomList || '';
+    const exportButton = event.target.closest('[data-export-bom]');
+    if (exportButton) {
+      if (!panel || view !== 'machineDetail') return;
+      const machine = activeOwner();
+      const list = machine && bomRecord(machine, listId);
+      if (!list) return;
+      const selected = new Set([...panel.querySelectorAll('[data-bom-select-component]:checked')].map(box => box.dataset.bomSelectComponent));
+      const rows = bomFor(list).filter(component => selected.has(String(component.id))).map(component => ({
+        id:component.id, name:component.name, material:component.material,
+        heatTreatment:component.heatTreated ? 'Oui' : 'Non', hardness:component.heatTreated ? component.hardness : '',
+        drawingName:component.drawing2d?.name, modelName:component.model3d?.name, comment:component.comment
+      }));
+      if (!rows.length) return toast('Sélectionnez au moins un composant.');
+      const listName = (listId ? list.name : machine.bomName) || 'BOM principal';
+      const equipment = [machine.id, machine.name].filter(Boolean).join(' · ');
+      const base = `${machine.id}-${listName}`.replace(/[<>:"/\\|?*\x00-\x1F]/g,'-').trim().slice(0,120);
+      try {
+        const exporter = window.NomenclatureXlsx;
+        if (!exporter?.downloadBom) throw new Error('Export Excel indisponible · rechargez la page.');
+        exporter.downloadBom(rows,equipment,listName,`BOM-${base}.xlsx`);
+        toast('BOM Excel exporté');
+      } catch (error) { toast(error.message); }
+      return;
+    }
+    if (event.target.closest('[data-delete-bom-list]')) {
+      event.preventDefault();
+      if (!panel || view !== 'machineDetail' || !canEdit() || saving || backdrop.classList.contains('open')) return;
+      const machine = activeOwner();
+      const list = machine && bomRecord(machine, listId);
+      if (!list || (!listId && !machine.bomName)) return;
+      if (bomFor(list).length) { toast('Seul un BOM vide peut être supprimé.'); return; }
+      const name = listId ? list.name : machine.bomName;
+      if (!window.confirm(`Supprimer le BOM vide « ${name} » ?`)) return;
+      const field = listId ? 'bomLists' : 'bomName';
+      const previous = machine[field];
+      machine[field] = listId ? previous.filter(item => item !== list) : '';
+      try { save(); }
+      catch (error) { machine[field] = previous; toast(error.message); return; }
+      collapseState.delete(panel.dataset.bomCollapseKey);
+      render();
+      toast('BOM supprimé');
+      return;
+    }
     const createList = event.target.closest('[data-create-bom-list]');
     const renameList = event.target.closest('[data-rename-bom-list]');
     if (createList || renameList) {

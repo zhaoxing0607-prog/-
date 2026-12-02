@@ -55,12 +55,15 @@
   const viewer3dHelp = document.querySelector('#part3dHelp');
   let targetPartId = '';
   let destroyModelViewer = () => {};
+  let destroyImageViewer = () => {};
 
   const closeViewer = () => {
     viewer.classList.remove('open');
     viewer.setAttribute('aria-hidden', 'true');
     destroyModelViewer();
     destroyModelViewer = () => {};
+    destroyImageViewer();
+    destroyImageViewer = () => {};
     viewerContent.replaceChildren();
     viewerExternal.removeAttribute('href');
     viewerDownload.removeAttribute('href');
@@ -256,6 +259,44 @@
       host.textContent = (error.message || 'Aperçu TIFF indisponible.') + ' Ouvrez le fichier original.';
     }
   };
+  const showImageViewer = (url, file) => {
+    const host = document.createElement('div');
+    host.className = 'part-image-preview';
+    host.innerHTML = '<div class="part-image-tools"><button type="button" data-zoom-out aria-label="Réduire">−</button><button type="button" data-zoom-reset>Adapter à la fenêtre</button><button type="button" data-zoom-in aria-label="Agrandir">＋</button><output aria-live="polite"></output></div><div class="part-image-scroll" tabindex="0" role="region" aria-label="Image agrandie"><div class="part-image-surface"></div></div>';
+    viewerContent.appendChild(host);
+    const scroll = host.querySelector('.part-image-scroll');
+    const image = document.createElement('img');
+    image.alt = file.name || 'Image associée';
+    host.querySelector('.part-image-surface').appendChild(image);
+    const zoomOut = host.querySelector('[data-zoom-out]'), zoomIn = host.querySelector('[data-zoom-in]'), reset = host.querySelector('[data-zoom-reset]');
+    const output = host.querySelector('output');
+    let zoom = 1;
+    const refresh = (center = false) => {
+      const ready = Boolean(image.naturalWidth && image.naturalHeight);
+      zoomOut.disabled = !ready || zoom <= .5;
+      zoomIn.disabled = !ready || zoom >= 4;
+      reset.disabled = !ready || zoom === 1;
+      if (!ready) return;
+      const fitWidth = Math.max(1, Math.min(scroll.clientWidth - 24, (scroll.clientHeight - 24) * image.naturalWidth / image.naturalHeight));
+      image.style.width = `${Math.round(fitWidth * zoom)}px`;
+      output.textContent = `${Math.round(zoom * 100)} %`;
+      if (center) {
+        scroll.scrollLeft = (scroll.scrollWidth - scroll.clientWidth) / 2;
+        scroll.scrollTop = (scroll.scrollHeight - scroll.clientHeight) / 2;
+      }
+    };
+    const setZoom = value => { zoom = Math.min(4, Math.max(.5, value)); refresh(true); };
+    zoomOut.onclick = () => setZoom(zoom / 1.25);
+    zoomIn.onclick = () => setZoom(zoom * 1.25);
+    reset.onclick = () => setZoom(1);
+    image.onload = () => refresh(true);
+    image.onerror = () => { output.textContent = 'Image indisponible'; };
+    const resize = () => refresh();
+    window.addEventListener('resize', resize);
+    destroyImageViewer = () => { window.removeEventListener('resize', resize); image.onload = null; image.onerror = null; };
+    refresh();
+    image.src = url;
+  };
   const showViewer = async (url, file) => {
     viewerTitle.textContent = file.name || 'Document associé';
     const icon = fileIcon(file);
@@ -278,10 +319,7 @@
     if (isTiff(file)) {
       void showTiff(url, file);
     } else if (icon === 'IMG') {
-      const image = document.createElement('img');
-      image.src = url;
-      image.alt = file.name || 'Image associée à la pièce';
-      viewerContent.appendChild(image);
+      showImageViewer(url, file);
     } else if (icon === 'PDF') {
       const frame = document.createElement('iframe');
       frame.src = url;

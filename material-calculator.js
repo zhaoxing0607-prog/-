@@ -302,6 +302,7 @@
       options: scenarios.map(scenario => ({
         title: `${supplyTitle(scenario)} - ${costLabel(scenario.supply.unitPrice)}/kg`,
         valid: scenario.totals.valid,
+        quantity: scenario.totals.calculations.reduce((sum, calc) => sum + calc.quantity, 0),
         purchaseWeight: scenario.totals.valid ? weightLabel(scenario.totals.purchaseWeight) : 'Non calculable',
         leftoverWeight: scenario.totals.valid ? weightLabel(scenario.totals.leftoverWeight) : '-',
         utilization: scenario.totals.valid ? `${scenario.utilization.toLocaleString('fr-FR',{maximumFractionDigits:2})} %` : '-',

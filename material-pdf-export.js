@@ -71,8 +71,8 @@
       rect(MARGIN, y, PAGE_W - MARGIN * 2, height, option.valid ? '0.97 0.99 0.98' : '1 0.96 0.95', option.valid ? color.line : '0.91 0.65 0.60');
       addText(`OPTION ${index + 1}`, MARGIN + 13, y - 18, 8, true, color.muted);
       addText(option.title, MARGIN + 13, y - 35, 12, true, color.green);
-      const metricY = y - 57, metricW = (PAGE_W - MARGIN * 2 - 26) / 4;
-      [['Poids à acheter', option.purchaseWeight], ['Reste', option.leftoverWeight], ['Utilisation', option.utilization], ['Prix total', option.totalCost]].forEach((metric, metricIndex) => {
+      const metricY = y - 57, metricW = (PAGE_W - MARGIN * 2 - 26) / 5;
+      [['Quantité de pièces', option.quantity == null ? '-' : fmt(option.quantity)], ['Poids à acheter', option.purchaseWeight], ['Reste', option.leftoverWeight], ['Utilisation', option.utilization], ['Prix total', option.totalCost]].forEach((metric, metricIndex) => {
         const x = MARGIN + 13 + metricIndex * metricW;
         addText(metric[0], x, metricY, 7, false, color.muted);
         addText(metric[1], x, metricY - 14, 10, true, color.dark);
@@ -88,7 +88,7 @@
       rect(MARGIN, y, PAGE_W - MARGIN * 2, cardHeight, index % 2 ? '0.97 0.98 0.97' : color.white, color.line);
       addText(`PIECE N° ${index + 1}`, MARGIN + 12, y - 17, 7, true, color.muted);
       wrap(`${item.id} - ${item.name}`, 31).slice(0,2).forEach((entry,lineIndex) => addText(entry, MARGIN + 12, y - 35 - lineIndex * 13, 10, true, color.green));
-      addText(`Quantité : ${item.quantity}`, MARGIN + 215, y - 20, 8, false, color.muted);
+      addText(`Quantité : ${item.quantity ?? '-'} pièces`, MARGIN + 215, y - 20, 9, true, color.green);
       wrap(`Moule : ${item.mould}`, 38).slice(0,2).forEach((entry,lineIndex) => addText(entry, MARGIN + 215, y - 39 - lineIndex * 11, 8, true));
       addText(`Matière : ${item.material}`, MARGIN + 410, y - 20, 8, false, color.muted);
       addText(`Largeur x épaisseur : ${item.width} x ${item.thickness}`, MARGIN + 410, y - 39, 8, true);
