@@ -29,9 +29,9 @@
     materialField.value = record.material;
   };
 
-  const reportsButton = document.querySelector('#nav [data-view="reports"]');
-  if (reportsButton && !document.querySelector(`#nav [data-view="${calculatorView}"]`)) {
-    reportsButton.insertAdjacentHTML('beforebegin', `<button class="nav-item" data-view="${calculatorView}"><i>▧</i>Calcul matière</button>`);
+  const nav = document.querySelector('#nav');
+  if (nav && !nav.querySelector(`[data-view="${calculatorView}"]`)) {
+    nav.insertAdjacentHTML('beforeend', `<button class="nav-item" data-view="${calculatorView}"><i>▧</i>Calcul matière</button>`);
   }
 
   document.body.insertAdjacentHTML('beforeend', `

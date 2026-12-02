@@ -32,6 +32,7 @@
   const hasProblemContent = problem => problemKeys.some(key => key !== 'startedOn' &&
     (key === 'problemState' ? problemStateLabel(problem[key]) !== problemStates[0] : Array.isArray(problem[key]) ? problem[key].length > 0 : Boolean(problem[key])));
   const pendingPhotoUploads = new Set();
+  const pendingProjectReportDeletes = new Set();
   const photoTypes = ['image/jpeg', 'image/png', 'image/webp'];
   const weeklyDocumentExtensions = ['pdf', 'doc', 'docx', 'xls', 'xlsx', 'ppt', 'pptx', 'txt', 'csv', 'zip', 'dwg'];
   const projectReportExtensions = ['pdf', 'doc', 'docx', 'xls', 'xlsx', 'ppt', 'pptx', 'txt', 'csv', 'jpg', 'jpeg', 'png', 'webp', 'tif', 'tiff'];
@@ -131,6 +132,8 @@
     .weekly-report-files {list-style:none;padding:0;margin:0;display:grid;gap:6px}
     .weekly-report-files li {display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap;padding:6px 0;border-top:1px solid #dce7e0}
     .weekly-report-files li > :first-child {min-width:0;overflow-wrap:anywhere;text-align:left}
+    .weekly-report-file-actions {display:flex;align-items:center;flex-wrap:wrap;gap:12px}
+    .weekly-report-file-actions .weekly-report-delete {color:#9b352e!important}
     .weekly-report-preview {display:flex;align-items:center;gap:8px;flex-wrap:wrap}
     .weekly-week-filter {display:flex;align-items:center;gap:6px;color:#42574d;font-size:12px;font-weight:700}
     .weekly-week-filter select {min-height:36px;padding:4px 8px;border:1px solid #acc6b7;border-radius:8px;background:#fff;color:#155740;font:inherit}
@@ -159,6 +162,8 @@
     .weekly-cell-form input,.weekly-cell-form select {width:100%;font:inherit;padding:6px}
     .weekly-photos {display:flex;flex-wrap:wrap;gap:8px;margin-top:8px;white-space:normal}
     .weekly-photos a {color:inherit;font-size:12px;overflow-wrap:anywhere}
+    .weekly-photo-item {display:grid;justify-items:start;gap:4px;max-width:100%}
+    .weekly-photos .weekly-photo-remove {color:#9b352e!important;font-size:12px}
     .weekly-photos .weekly-document-link {display:inline-flex;gap:4px;padding:5px 7px;border-radius:6px;background:#e8f2ec;color:#155740}
     .weekly-document-link:not([href]) {opacity:.65}
     .weekly-photos img {display:block;width:88px;height:66px;object-fit:contain;border-radius:6px;background:#eef6f1}
@@ -496,9 +501,36 @@
         const filename = previewable
           ? `<button type="button" class="relation-link weekly-report-preview" data-weekly-preview-report="${path}" aria-label="Prévisualiser ${name}">${name}<small>Aperçu</small></button>`
           : `<span>${name}</span>`;
-        return `<li>${filename}<a class="weekly-document-link" data-weekly-document="${path}" data-weekly-document-name="${name}" target="_blank" rel="noopener noreferrer" aria-label="Télécharger ${name}">Télécharger</a></li>`;
+        const deleting = pendingProjectReportDeletes.has(file.path);
+        const remove = canManageProjectReports() ? `<button type="button" class="relation-link weekly-report-delete" data-weekly-delete-report="${path}" aria-label="Supprimer ${name}"${deleting ? ' disabled' : ''}>${deleting ? 'Suppression…' : 'Supprimer'}</button>` : '';
+        return `<li>${filename}<div class="weekly-report-file-actions"><a class="weekly-document-link" data-weekly-document="${path}" data-weekly-document-name="${name}" target="_blank" rel="noopener noreferrer" aria-label="Télécharger ${name}">Télécharger</a>${remove}</div></li>`;
       }).join('')}</ul>` : '<p class="sub">Aucun rapport ajouté à ce projet.</p>'}
     </section>`;
+  }
+
+  async function deleteProjectReport(projectId, path, button) {
+    if (!canManageProjectReports() || pendingProjectReportDeletes.has(path)) return;
+    const file = findProject(projectId)?.reportDocuments?.find(item => item.path === path);
+    if (!file || !confirm(`Supprimer définitivement « ${file.name || 'Document'} » des rapports du projet ?`)) return;
+    pendingProjectReportDeletes.add(path);
+    button.disabled = true;
+    let removed = false;
+    try {
+      removed = await window.MoldCloud.removeAchatAttachment(path);
+      if (!removed) throw new Error('Impossible de supprimer le fichier.');
+      const current = findProject(projectId);
+      if (current?.reportDocuments?.some(item => item.path === path)) {
+        current.reportDocuments = current.reportDocuments.filter(item => item.path !== path);
+        save();
+      }
+      toast('Rapport supprimé.');
+    } catch (error) {
+      toast(removed ? 'Fichier supprimé, mais la liste n’a pas pu être enregistrée.' : (error.message || 'Impossible de supprimer le rapport.'));
+    } finally {
+      pendingProjectReportDeletes.delete(path);
+      button.disabled = false;
+      if (view === 'reports' && selectedId === projectId) render();
+    }
   }
 
   function addProjectReports(projectId) {
@@ -926,14 +958,31 @@
 
   function meetingPhotos(meeting, problem, key) {
     const busy = pendingPhotoUploads.has(meeting.id);
+    const editable = canEdit() && window.MoldCloud?.canManageAttachments?.();
     const attachments = (problem[photoFields.get(key)] || []).filter(photo => photo.path);
     return `${attachments.length ? `<div class="weekly-photos">${attachments.map(file => {
       const name = escape(file.name || (isWeeklyDocument(file) ? 'Document' : 'Photo'));
       return isWeeklyDocument(file)
         ? `<a class="weekly-document-link" data-weekly-document="${escape(file.path)}" data-weekly-document-name="${name}" target="_blank" rel="noopener noreferrer" aria-label="Télécharger ${name}"><span aria-hidden="true">↓</span>${name}</a>`
-        : `<a data-weekly-photo="${escape(file.path)}" target="_blank" rel="noopener noreferrer" aria-label="Ouvrir ${name}"><span>${name}</span></a>`;
+        : `<div class="weekly-photo-item"><a data-weekly-photo="${escape(file.path)}" target="_blank" rel="noopener noreferrer" aria-label="Ouvrir ${name}"><span>${name}</span></a>${editable ? `<button type="button" class="relation-link weekly-photo-remove" data-weekly-remove-photo="${escape(file.path)}" data-weekly-photo-field="${key}" aria-label="Supprimer ${name}"${busy ? ' disabled' : ''}>Supprimer</button>` : ''}</div>`;
     }).join('')}</div>` : ''}
-      ${canEdit() && window.MoldCloud?.canManageAttachments?.() ? `<button type="button" class="relation-link weekly-add-photos" data-weekly-add-photos ${busy ? 'disabled' : ''}>${busy ? 'Importation…' : '＋ Ajouter des fichiers'}</button><input type="file" data-weekly-photo-input="${key}" accept="${[...photoTypes, ...weeklyDocumentExtensions.map(ext => '.' + ext)].join(',')}" multiple hidden>` : ''}`;
+      ${editable ? `<button type="button" class="relation-link weekly-add-photos" data-weekly-add-photos ${busy ? 'disabled' : ''}>${busy ? 'Importation…' : '＋ Ajouter des fichiers'}</button><input type="file" data-weekly-photo-input="${key}" accept="${[...photoTypes, ...weeklyDocumentExtensions.map(ext => '.' + ext)].join(',')}" multiple hidden>` : ''}`;
+  }
+
+  function removeMeetingPhoto(key, path, problemId) {
+    if (!canEdit() || !window.MoldCloud?.canManageAttachments?.() || pendingPhotoUploads.has(selectedMeetingId)) return;
+    const field = photoFields.get(key);
+    const meeting = findProject(selectedId)?.meetings?.find(item => item.id === selectedMeetingId);
+    const problem = problemIn(meeting, problemId);
+    const previous = field && problem?.[field];
+    const index = previous ? previous.findIndex(file => file?.path === path && !isWeeklyDocument(file)) : -1;
+    if (index < 0 || !confirm(`Supprimer « ${previous[index].name || 'Photo'} » de ce compte rendu ? Les autres comptes rendus ne seront pas modifiés.`)) return;
+    // Weekly copies may share the same storage object. Remove only this reference.
+    problem[field] = previous.filter((_, position) => position !== index);
+    try { save(); }
+    catch (error) { problem[field] = previous; toast(error.message || 'Impossible de supprimer la photo.'); return; }
+    render();
+    toast('Photo retirée du compte rendu.');
   }
 
   function loadWeeklyAttachments() {
@@ -1272,6 +1321,14 @@
     const weekEdit = event.target.closest('[data-weekly-edit-week]');
     if (weekEdit) { if (canEdit()) editWeek(weekEdit.dataset.weeklyEditWeek); return; }
     const addPhotos = event.target.closest('[data-weekly-add-photos]');
+    const removePhoto = event.target.closest('[data-weekly-remove-photo]');
+    if (removePhoto) {
+      const row = removePhoto.closest('[data-weekly-problem]');
+      const editor = content.querySelector('.weekly-cell-form [data-weekly-field-input]');
+      if (editor) { editor.focus(); return; }
+      if (row) removeMeetingPhoto(removePhoto.dataset.weeklyPhotoField, removePhoto.dataset.weeklyRemovePhoto, row.dataset.weeklyProblem);
+      return;
+    }
     if (addPhotos) {
       const editor = content.querySelector('.weekly-cell-form [data-weekly-field-input]');
       if (editor) { editor.focus(); return; }
@@ -1280,6 +1337,11 @@
     }
     const project = findProject(selectedId);
     const previewReport = event.target.closest('[data-weekly-preview-report]');
+    const deleteReport = event.target.closest('[data-weekly-delete-report]');
+    if (deleteReport) {
+      if (project) void deleteProjectReport(project.id, deleteReport.dataset.weeklyDeleteReport, deleteReport);
+      return;
+    }
     if (previewReport) {
       const file = project?.reportDocuments?.find(item => item.path === previewReport.dataset.weeklyPreviewReport);
       if (!file) return;
