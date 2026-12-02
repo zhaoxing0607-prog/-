@@ -97,7 +97,7 @@
         <div class="chat-photo-draft" data-chat-photo-draft hidden><span data-chat-photo-name></span><button type="button" class="link-btn" data-chat-clear-photo>Retirer la photo</button></div>
         <input type="file" data-chat-photo-input accept="image/jpeg,image/png,image/webp" hidden>
         <button type="button" class="secondary chat-photo-pick" data-chat-pick-photo aria-label="Ajouter une photo" title="JPG, PNG ou WebP · 5 Mo maximum">📎</button>
-        <label class="chat-sr" for="chatBody">Votre message</label><textarea id="chatBody" name="body" maxlength="2000" rows="2" placeholder="Écrivez un message…">${escape(drafts.get(peer.id) || '')}</textarea>
+        <label class="chat-sr" for="chatBody">Votre message</label><textarea id="chatBody" name="body" maxlength="2000" rows="2" placeholder="Écrivez un message…" title="Entrée pour envoyer · Maj + Entrée pour revenir à la ligne">${escape(drafts.get(peer.id) || '')}</textarea>
         <button type="submit" class="primary"${sending ? ' disabled' : ''}>${sending ? 'Envoi…' : 'Envoyer'}</button>
       </form>`;
     renderPhotoDraft();
@@ -361,6 +361,14 @@
 
   content.addEventListener('input', event => {
     if (isActive() && selected && event.target.id === 'chatBody') drafts.set(selected, event.target.value);
+  });
+
+  content.addEventListener('keydown', event => {
+    if (event.target.id !== 'chatBody' || event.key !== 'Enter' || event.defaultPrevented ||
+      event.shiftKey || event.ctrlKey || event.altKey || event.metaKey ||
+      event.isComposing || event.keyCode === 229 || !isActive()) return;
+    event.preventDefault();
+    if (!event.repeat && !sending) event.target.form.requestSubmit();
   });
 
   content.addEventListener('change', event => {
