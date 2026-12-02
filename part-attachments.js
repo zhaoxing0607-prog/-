@@ -13,13 +13,14 @@
   };
   const fileIcon = file => {
     const type = String(file?.type || '').toLowerCase();
-    const name = String(file?.name || '');
+    const name = String(file?.name || file?.path || '');
     if (modelExtensions.test(name) || modelExtensions.test(file?.path || '')) return '3D';
     if (isTiff(file) || type.startsWith('image/') || /\.(jpe?g|png|webp|gif)$/i.test(name)) return 'IMG';
     if (type.includes('pdf') || /\.pdf$/i.test(name)) return 'PDF';
     if (/\.dwg$/i.test(name) || /\.dwg$/i.test(file?.path || '')) return 'DWG';
     if (/\.pptx$/i.test(name) || type === 'application/vnd.openxmlformats-officedocument.presentationml.presentation') return 'PPTX';
-    if (/\.docx?$/i.test(name)) return 'DOC';
+    if (/\.docx$/i.test(name) || type === 'application/vnd.openxmlformats-officedocument.wordprocessingml.document') return 'DOCX';
+    if (/\.doc$/i.test(name)) return 'DOC';
     if (/\.xlsx?$/i.test(name)) return 'XLS';
     if (/\.zip$/i.test(name)) return 'ZIP';
     return 'FILE';
@@ -56,6 +57,7 @@
   let targetPartId = '';
   let destroyModelViewer = () => {};
   let destroyImageViewer = () => {};
+  let releasePdf = () => {};
 
   const closeViewer = () => {
     viewer.classList.remove('open');
@@ -65,6 +67,8 @@
     destroyImageViewer();
     destroyImageViewer = () => {};
     viewerContent.replaceChildren();
+    releasePdf();
+    releasePdf = () => {};
     viewerExternal.removeAttribute('href');
     viewerDownload.removeAttribute('href');
     viewerDownload.hidden = true;
@@ -297,6 +301,23 @@
     refresh();
     image.src = url;
   };
+  const showPdf = async (host, url, file) => {
+    const controller = new AbortController();
+    releasePdf = () => controller.abort();
+    const response = await fetch(url, {signal: controller.signal});
+    if (!response.ok) throw new Error('Impossible de charger le PDF.');
+    const blob = await response.blob();
+    if (!host.isConnected) return;
+    const signature = await blob.slice(0, 5).text();
+    if (!host.isConnected) return;
+    if (signature !== '%PDF-') throw new Error('Ce fichier ne contient pas de PDF lisible.');
+    const pdfUrl = URL.createObjectURL(blob.slice(0, blob.size, 'application/pdf'));
+    releasePdf = () => URL.revokeObjectURL(pdfUrl);
+    const frame = document.createElement('iframe');
+    frame.src = pdfUrl;
+    frame.title = file.name || 'Document PDF associé';
+    host.replaceChildren(frame);
+  };
   const showViewer = async (url, file) => {
     viewerTitle.textContent = file.name || 'Document associé';
     const icon = fileIcon(file);
@@ -320,18 +341,16 @@
       void showTiff(url, file);
     } else if (icon === 'IMG') {
       showImageViewer(url, file);
-    } else if (icon === 'PDF') {
-      const frame = document.createElement('iframe');
-      frame.src = url;
-      frame.title = file.name || 'Document PDF associé';
-      viewerContent.appendChild(frame);
-    } else if (icon === 'PPTX') {
+    } else if (['PDF', 'PPTX', 'DOCX'].includes(icon)) {
       const host = document.createElement('div');
-      host.className = 'presentation-preview';
-      host.textContent = 'Chargement de la présentation…';
+      host.className = icon === 'PDF' ? 'pdf-preview' : 'office-preview';
+      host.textContent = 'Chargement du document…';
       viewerContent.appendChild(host);
-      window.ToolPresentationPreview.display(host, url).catch(error => {
-        host.textContent = (error.message || 'Aperçu PPTX indisponible.') + ' Ouvrez le fichier original.';
+      const renderPreview = icon === 'PDF' ? showPdf
+        : icon === 'PPTX' ? window.ToolPresentationPreview.display
+        : window.ToolPresentationPreview.displayWord;
+      renderPreview(host, url, file).catch(error => {
+        if (host.isConnected) host.textContent = (error.message || 'Aperçu indisponible.') + ' Téléchargez le fichier original.';
       });
     } else if (icon === '3D') {
       await showModelViewer(url, file);
@@ -350,7 +369,7 @@
       await showViewer(url, file);
     },
     fileIcon,
-    canPreview: file => ['IMG','PDF','3D','PPTX'].includes(fileIcon(file))
+    canPreview: file => ['IMG','PDF','3D','PPTX','DOCX'].includes(fileIcon(file))
   };
 
   document.addEventListener('click', async event => {

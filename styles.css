@@ -188,3 +188,14 @@ h1{font-family:inherit;font-size:22px;letter-spacing:-.5px}.search{width:min(280
 .part-image-scroll{overflow:auto;min-width:0;min-height:0}
 .part-image-surface{display:grid;place-items:center;width:max-content;min-width:100%;min-height:100%;padding:12px;box-sizing:border-box}
 .part-document-viewer-content .part-image-surface img{max-width:none;max-height:none;height:auto}
+.pdf-preview{display:grid;place-items:center;width:100%;height:100%;min-height:0}
+.office-preview{align-self:start;width:min(100%,850px);padding:16px;box-sizing:border-box;overflow-wrap:anywhere}
+.office-preview select{margin-bottom:12px}
+.office-preview article{background:#fff;padding:clamp(12px,4vw,36px);border:1px solid var(--line);border-radius:8px;overflow-x:auto}
+.office-preview article p{white-space:pre-wrap}
+.office-preview article img{max-height:70vh;margin:12px 0}
+.office-preview td{border:1px solid var(--line);padding:6px 10px}
+@media(max-width:720px){
+  .part-document-viewer-panel header>div:first-child{min-width:0}
+  .part-document-viewer-panel header #partDocumentViewerDownload:not([hidden]){display:inline-block}
+}

@@ -130,7 +130,8 @@
     .weekly-project-heading-actions {display:flex;align-items:center;gap:10px;flex-wrap:wrap}
     .weekly-report-files {list-style:none;padding:0;margin:0;display:grid;gap:6px}
     .weekly-report-files li {display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap;padding:6px 0;border-top:1px solid #dce7e0}
-    .weekly-report-files li > span {min-width:0;overflow-wrap:anywhere}
+    .weekly-report-files li > :first-child {min-width:0;overflow-wrap:anywhere;text-align:left}
+    .weekly-report-preview {display:flex;align-items:center;gap:8px;flex-wrap:wrap}
     .weekly-week-filter {display:flex;align-items:center;gap:6px;color:#42574d;font-size:12px;font-weight:700}
     .weekly-week-filter select {min-height:36px;padding:4px 8px;border:1px solid #acc6b7;border-radius:8px;background:#fff;color:#155740;font:inherit}
     @media (min-width:761px) { .weekly-meeting-table th:first-child {width:20%;min-width:180px} }
@@ -490,7 +491,12 @@
       <div class="card-head weekly-project-heading"><h4>Rapports du projet</h4>${canManageProjectReports() ? '<button type="button" class="weekly-export-button" data-weekly-add-project-report>＋ Ajouter des documents</button>' : ''}</div>
       ${files.length ? `<ul class="weekly-report-files">${files.map(file => {
         const name = escape(file.name || 'Document');
-        return `<li><span>${name}</span><a class="weekly-document-link" data-weekly-document="${escape(file.path)}" data-weekly-document-name="${name}" target="_blank" rel="noopener noreferrer" aria-label="Télécharger ${name}">Télécharger</a></li>`;
+        const path = escape(file.path);
+        const previewable = ['PDF', 'PPTX', 'DOCX'].includes(window.ToolDocumentViewer?.fileIcon(file));
+        const filename = previewable
+          ? `<button type="button" class="relation-link weekly-report-preview" data-weekly-preview-report="${path}" aria-label="Prévisualiser ${name}">${name}<small>Aperçu</small></button>`
+          : `<span>${name}</span>`;
+        return `<li>${filename}<a class="weekly-document-link" data-weekly-document="${path}" data-weekly-document-name="${name}" target="_blank" rel="noopener noreferrer" aria-label="Télécharger ${name}">Télécharger</a></li>`;
       }).join('')}</ul>` : '<p class="sub">Aucun rapport ajouté à ce projet.</p>'}
     </section>`;
   }
@@ -1273,6 +1279,25 @@
       return;
     }
     const project = findProject(selectedId);
+    const previewReport = event.target.closest('[data-weekly-preview-report]');
+    if (previewReport) {
+      const file = project?.reportDocuments?.find(item => item.path === previewReport.dataset.weeklyPreviewReport);
+      if (!file) return;
+      previewReport.disabled = true;
+      (async () => {
+        try {
+          const url = await window.MoldCloud?.achatAttachmentUrl(file.path);
+          if (!previewReport.isConnected) return;
+          if (!url) throw new Error('Document introuvable.');
+          await window.ToolDocumentViewer.open(url, file);
+        } catch (error) {
+          if (previewReport.isConnected) toast(error.message || 'Impossible d’ouvrir le document.');
+        } finally {
+          previewReport.disabled = false;
+        }
+      })();
+      return;
+    }
     if (event.target.closest('[data-weekly-add-project-report]')) { if (project) addProjectReports(project.id); return; }
     const openMeeting = event.target.closest('[data-weekly-open-meeting]');
     if (openMeeting && project?.meetings?.some(meeting => meeting.id === openMeeting.dataset.weeklyOpenMeeting)) {
