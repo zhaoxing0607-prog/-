@@ -11,7 +11,9 @@
   let userId, selected, members = [], summaries = [], stream, summaryTimer, refreshThread = false, live = false, batchRead = null;
   let generation = 0, selection = 0, hasOlder = false, historyLoading = false, olderLoading = false, sending = false;
   let summaryRequest = 0, readWatermark = 0, initialLoad = false;
-  const messages = new Map(), drafts = new Map();
+  const messages = new Map(), drafts = new Map(), photoDrafts = new Map(), photoUrls = new Map();
+  const photoTypes = ['image/jpeg','image/png','image/webp'];
+  const photoLimit = 5 * 1024 * 1024;
 
   function closeMailbox() {
     generation++;
@@ -32,6 +34,8 @@
     summaries = [];
     messages.clear();
     drafts.clear();
+    photoDrafts.clear();
+    photoUrls.clear();
     batchRead = null;
     sending = false;
     readWatermark = 0;
@@ -89,9 +93,75 @@
       <button type="button" class="link-btn chat-older" data-chat-older hidden>Charger les messages précédents</button>
       <div class="chat-history" data-chat-history role="log" aria-label="Messages de la conversation" aria-live="polite" tabindex="0"></div>
       <p class="message-error" data-chat-error role="alert"></p>
-      <form id="chatForm"${peer.active ? '' : ' hidden'}><label class="chat-sr" for="chatBody">Votre message</label><textarea id="chatBody" name="body" maxlength="2000" rows="2" required placeholder="Écrivez un message…">${escape(drafts.get(peer.id) || '')}</textarea>
-      <button type="submit" class="primary"${sending ? ' disabled' : ''}>Envoyer</button></form>`;
+      <form id="chatForm"${peer.active ? '' : ' hidden'}>
+        <div class="chat-photo-draft" data-chat-photo-draft hidden><span data-chat-photo-name></span><button type="button" class="link-btn" data-chat-clear-photo>Retirer la photo</button></div>
+        <input type="file" data-chat-photo-input accept="image/jpeg,image/png,image/webp" hidden>
+        <button type="button" class="secondary chat-photo-pick" data-chat-pick-photo aria-label="Ajouter une photo" title="JPG, PNG ou WebP · 5 Mo maximum">📎</button>
+        <label class="chat-sr" for="chatBody">Votre message</label><textarea id="chatBody" name="body" maxlength="2000" rows="2" placeholder="Écrivez un message…">${escape(drafts.get(peer.id) || '')}</textarea>
+        <button type="submit" class="primary"${sending ? ' disabled' : ''}>${sending ? 'Envoi…' : 'Envoyer'}</button>
+      </form>`;
+    renderPhotoDraft();
     renderHistory('bottom');
+  }
+
+  function renderPhotoDraft() {
+    const state = content.querySelector('[data-chat-photo-draft]');
+    if (!state) return;
+    const file = photoDrafts.get(selected);
+    state.hidden = !file;
+    setText('[data-chat-photo-name]', file?.name || '');
+  }
+
+  function photoUrl(path) {
+    const cached = photoUrls.get(path);
+    if (cached && cached.until > Date.now()) return cached.promise;
+    const promise = cloud.chatPhotoUrl(path).then(url => {
+      if (!url) throw new Error('Photo indisponible.');
+      return url;
+    }).catch(error => {
+      if (photoUrls.get(path)?.promise === promise) photoUrls.delete(path);
+      throw error;
+    });
+    photoUrls.set(path, {promise, until:Date.now()+240000});
+    return promise;
+  }
+
+  function loadThumbnail(button) {
+    const message = messages.get(button.dataset.chatOpenPhoto);
+    if (!message?.photo_path) return;
+    const state = button.querySelector('span'), img = button.querySelector('img');
+    const unavailable = () => {
+      if (!button.isConnected) return;
+      img.hidden = true;
+      state.hidden = false;
+      state.textContent = 'Photo indisponible · Réessayer';
+    };
+    img.onload = () => {
+      img.hidden = false;
+      state.hidden = true;
+    };
+    img.onerror = unavailable;
+    photoUrl(message.photo_path).then(url => {
+      if (button.isConnected && isActive()) img.src = url;
+    }).catch(unavailable);
+  }
+
+  async function openPhoto(button) {
+    const message = messages.get(button.dataset.chatOpenPhoto), version = generation, peer = selected;
+    if (!message?.photo_path || content.querySelector('[data-chat-photo-preview]')) return;
+    try {
+      const url = await photoUrl(message.photo_path);
+      if (!isActive() || generation !== version || selected !== peer || content.querySelector('[data-chat-photo-preview]')) return;
+      const dialog = document.createElement('dialog');
+      dialog.className = 'chat-photo-preview';
+      dialog.dataset.chatPhotoPreview = '';
+      dialog.setAttribute('aria-label','Photo de la conversation');
+      dialog.innerHTML = '<form method="dialog"><button type="submit" class="secondary">Fermer</button></form><img alt="Photo de la conversation">';
+      dialog.querySelector('img').src = url;
+      dialog.addEventListener('close', () => { dialog.remove(); if (button.isConnected) button.focus(); }, {once:true});
+      content.append(dialog);
+      dialog.showModal();
+    } catch { if (isActive() && generation === version && selected === peer) toast('Photo indisponible. Réessayez.'); }
   }
 
   function renderHistory(position = 'keep') {
@@ -101,7 +171,8 @@
     const bottom = scrollHeight - scrollTop - clientHeight < 60;
     const rows = [...messages.values()].sort((a,b) => Number(a.id) - Number(b.id));
     log.innerHTML = rows.map(message => `<article class="chat-bubble${message.sender_id === userId ? ' sent' : ''}">
-      <p>${escape(message.body)}</p><time datetime="${escape(message.created_at)}">${escape(date(message.created_at))}</time>
+      ${message.photo_path ? `<button class="chat-photo-thumb" type="button" data-chat-open-photo="${escape(message.id)}" aria-label="Agrandir la photo"><img alt="" hidden><span>Chargement de la photo…</span></button>` : ''}
+      ${message.body ? `<p>${escape(message.body)}</p>` : ''}<time datetime="${escape(message.created_at)}">${escape(date(message.created_at))}</time>
       ${message.sender_id === userId && message.read_at ? '<span class="chat-read"> · Lu</span>' : ''}
       ${message.reference_label ? `<span class="chat-reference">${escape(message.reference_label)}</span>` : ''}
     </article>`).join('') || `<p class="empty">${historyLoading ? 'Chargement…' : 'Aucun message dans cette conversation.'}</p>`;
@@ -111,6 +182,7 @@
     const older = content.querySelector('[data-chat-older]');
     older.hidden = !hasOlder;
     older.disabled = olderLoading;
+    log.querySelectorAll('[data-chat-open-photo]').forEach(loadThumbnail);
   }
 
   function merge(rows) {
@@ -264,6 +336,15 @@
 
   content.addEventListener('click', event => {
     if (!isActive()) return;
+    const photo = event.target.closest('[data-chat-open-photo]');
+    if (photo) { void openPhoto(photo); return; }
+    if (event.target.closest('[data-chat-pick-photo]')) { content.querySelector('[data-chat-photo-input]')?.click(); return; }
+    if (selected && event.target.closest('[data-chat-clear-photo]')) {
+      photoDrafts.delete(selected);
+      renderPhotoDraft();
+      content.querySelector('[data-chat-pick-photo]')?.focus();
+      return;
+    }
     const peer = event.target.closest('[data-chat-peer]')?.dataset.chatPeer;
     if (peer && peer !== selected) {
       selected = peer;
@@ -282,38 +363,60 @@
     if (isActive() && selected && event.target.id === 'chatBody') drafts.set(selected, event.target.value);
   });
 
+  content.addEventListener('change', event => {
+    if (!isActive() || !selected || !event.target.matches('[data-chat-photo-input]')) return;
+    const file = event.target.files[0];
+    event.target.value = '';
+    if (!file) return;
+    if (!photoTypes.includes(file.type) || !file.size || file.size > photoLimit) {
+      setText('[data-chat-error]', 'Choisissez une photo JPG, PNG ou WebP de 5 Mo maximum.');
+      return;
+    }
+    setText('[data-chat-error]', '');
+    photoDrafts.set(selected,file);
+    renderPhotoDraft();
+  });
+
   content.addEventListener('submit', async event => {
     const form = event.target;
     if (form.id !== 'chatForm') return;
     event.preventDefault();
     const peer = contacts().find(item => item.id === selected);
     const input = form.elements.body, original = input.value, body = original.trim();
-    if (!isActive() || !peer?.active || !body || sending) return;
+    const file = photoDrafts.get(peer?.id);
+    if (!isActive() || !peer?.active || (!body && !file) || sending) return;
     const sender = userId;
-    const button = form.querySelector('button');
+    const button = form.querySelector('[type=submit]');
     sending = button.disabled = true;
+    button.textContent = 'Envoi…';
     setText('[data-chat-error]', '');
+    let photoPath;
     try {
-      const row = await cloud.sendMessage({recipientId:peer.id, recipientName:peer.name, body});
+      if (file) photoPath = await cloud.uploadChatPhoto(peer.id,file);
+      if (sender !== userId || sender !== me()) return;
+      const row = await cloud.sendMessage({recipientId:peer.id, recipientName:peer.name, body, photoPath});
       if (sender !== userId || sender !== me()) return;
       if (drafts.get(peer.id) === original) drafts.delete(peer.id);
+      if (photoDrafts.get(peer.id) === file) photoDrafts.delete(peer.id);
       if (isActive()) {
         if (selected === peer.id) {
           const currentInput = content.querySelector('#chatBody');
           if (currentInput?.value === original) currentInput.value = '';
+          renderPhotoDraft();
           if (row && merge([row])) renderHistory('bottom');
           currentInput?.focus();
         }
         scheduleSummary();
       }
     } catch (error) {
+      if (photoPath && sender === me()) void cloud.discardChatPhoto(photoPath).catch(() => {});
       if (isActive() && sender === userId && selected === peer.id) setText('[data-chat-error]', error.message || 'Envoi impossible.');
       else if (sender === userId && sender === me()) toast('Message non envoyé.');
     } finally {
       if (sender === userId && sender === me()) {
         sending = false;
-        const activeButton = content.querySelector('#chatForm button');
-        if (activeButton) activeButton.disabled = false;
+        const activeButton = content.querySelector('#chatForm [type=submit]');
+        if (activeButton) { activeButton.disabled = false; activeButton.textContent = 'Envoyer'; }
       }
     }
   });

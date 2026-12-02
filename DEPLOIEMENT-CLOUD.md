@@ -34,6 +34,8 @@ Vérifiez avec deux comptes actifs : ouvrez **Conversations** sur les deux compt
 
 L'indicateur **En direct** signale une connexion Realtime. Si Realtime ou le script CDN n'est pas disponible, la page active récupère les messages automatiquement toutes les 20 secondes. Seul un signal d'actualisation passe par Realtime ; le texte reste dans la table privée.
 
+Pour activer l'envoi de photos, exécutez ensuite `toolmanager-chat-photos.sql` avant de publier le client. Le script crée un stockage privé réservé aux photos JPG, PNG ou WebP de 5 Mo maximum. Testez le chargement avec les deux participants et l'impossibilité d'obtenir un lien pour un troisième compte. Les liens signés expirent après cinq minutes.
+
 ## Fonctionnement des sauvegardes
 
 - Chaque modification est d'abord enregistrée dans le navigateur.

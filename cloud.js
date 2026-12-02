@@ -483,8 +483,56 @@ window.MoldCloud = (() => {
     };
   }
 
-  async function sendMessage({ recipientId, recipientName, body, subjectType = '', referenceId = '', referenceLabel = '' }) {
+  const chatPhotoBucket = 'toolmanager-chat-photos';
+  const chatPhotoExtensions = Object.freeze({'image/jpeg':'jpg', 'image/png':'png', 'image/webp':'webp'});
+  const chatPhotoPath = /^[0-9a-f-]{36}\/[0-9a-f-]{36}\/[0-9a-f]{32}\.(jpg|png|webp)$/;
+  const chatPhotoSize = 5 * 1024 * 1024;
+  const encodeObjectPath = path => path.split('/').map(encodeURIComponent).join('/');
+
+  function requireChatMember() {
+    if (!enabled || !session || !member?.active) throw new Error('Connexion requise');
+    return session.user.id;
+  }
+
+  async function uploadChatPhoto(recipientId, file) {
+    const sender = requireChatMember();
+    const ext = chatPhotoExtensions[file?.type];
+    if (!ext || !file.size || file.size > chatPhotoSize) throw new Error('Choisissez une photo JPG, PNG ou WebP de 5 Mo maximum.');
+    const bytes = new Uint8Array(await file.slice(0,12).arrayBuffer());
+    const starts = (signature, offset = 0) => signature.every((byte,index) => bytes[offset+index] === byte);
+    const valid = ext === 'jpg' ? starts([255,216,255])
+      : ext === 'png' ? starts([137,80,78,71,13,10,26,10])
+      : starts([82,73,70,70]) && starts([87,69,66,80],8);
+    if (!valid) throw new Error('Le contenu de la photo ne correspond pas au format annoncé.');
+    const id = Array.from(crypto.getRandomValues(new Uint8Array(16)), n => n.toString(16).padStart(2,'0')).join('');
+    const path = `${sender}/${recipientId}/${id}.${ext}`;
+    if (requireChatMember() !== sender || !chatPhotoPath.test(path) || sender === recipientId) throw new Error('Destinataire invalide.');
+    await request(`/storage/v1/object/${chatPhotoBucket}/${encodeObjectPath(path)}`, {
+      method:'POST', headers:{'Content-Type':file.type,'x-upsert':'false'}, body:file
+    });
+    return path;
+  }
+
+  async function discardChatPhoto(path) {
+    const sender = requireChatMember();
+    if (!chatPhotoPath.test(path) || !path.startsWith(`${sender}/`)) return;
+    await request(`/storage/v1/object/${chatPhotoBucket}`, {method:'DELETE',body:JSON.stringify({prefixes:[path]})});
+  }
+
+  async function chatPhotoUrl(path) {
+    const memberId = requireChatMember();
+    if (!chatPhotoPath.test(path) || !path.split('/').slice(0,2).includes(memberId)) return '';
+    const signed = await request(`/storage/v1/object/sign/${chatPhotoBucket}/${encodeObjectPath(path)}`, {
+      method:'POST', body:JSON.stringify({expiresIn:300})
+    });
+    return signed?.signedURL ? `${config.supabaseUrl}/storage/v1${signed.signedURL}` : '';
+  }
+
+  async function sendMessage({ recipientId, recipientName, body, photoPath, subjectType = '', referenceId = '', referenceLabel = '' }) {
     if (!enabled || !session || !member) throw new Error('Connexion requise');
+    if (photoPath && (!chatPhotoPath.test(photoPath) || !photoPath.startsWith(`${session.user.id}/${recipientId}/`))) {
+      throw new Error('Photo de conversation invalide.');
+    }
     const rows = await request('/rest/v1/toolmanager_messages', {
       method: 'POST',
       headers: { Prefer: 'return=representation' },
@@ -494,6 +542,7 @@ window.MoldCloud = (() => {
         recipient_id: recipientId,
         recipient_name: recipientName,
         body: String(body || '').trim(),
+        ...(photoPath ? {photo_path:photoPath} : {}),
         subject_type: subjectType || null,
         reference_id: referenceId || null,
         reference_label: referenceLabel || null
@@ -726,6 +775,9 @@ window.MoldCloud = (() => {
     listChatHistory,
     markChatRead,
     subscribeChat,
+    uploadChatPhoto,
+    discardChatPhoto,
+    chatPhotoUrl,
     sendMessage,
     markMessageRead,
     deleteMessage,
