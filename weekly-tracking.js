@@ -115,6 +115,11 @@
     .weekly-add-photos {display:block;margin-top:8px;text-align:left;white-space:normal}
     .weekly-project-link {text-align:left}
     .weekly-participants {display:grid;gap:4px;overflow-wrap:anywhere}
+    .weekly-project-heading-actions {display:flex;align-items:center;gap:10px;flex-wrap:wrap}
+    .weekly-week-filter {display:flex;align-items:center;gap:6px;color:#42574d;font-size:12px;font-weight:700}
+    .weekly-week-filter select {min-height:36px;padding:4px 8px;border:1px solid #acc6b7;border-radius:8px;background:#fff;color:#155740;font:inherit}
+    .weekly-subject-date {display:inline-flex;align-items:center;flex-wrap:wrap;gap:6px}
+    .weekly-subject-week {padding:2px 6px;border-radius:6px;background:#e0efe6;color:#155740;font-size:11px;font-weight:700;white-space:nowrap}
     .weekly-overview-toolbar {display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap;padding:12px}
     .weekly-overview-toolbar .weekly-perimeters {display:flex;flex-direction:row;flex-wrap:wrap;gap:4px;padding:4px;border-radius:10px;background:#eff4f1;margin:0;min-width:0}
     .weekly-perimeters button {font:inherit;font-size:13px;font-weight:600;min-height:38px;padding:6px 12px;border:1px solid transparent;border-radius:7px;background:transparent;color:#194e3c;cursor:pointer}
@@ -295,22 +300,6 @@
     }, {success: 'Date de réunion mise à jour'});
   }
 
-  function addWeek() {
-    showForm('Ajouter une semaine', `<label>Date dans la semaine<input type="date" name="date" required value="${today()}"></label>`, form => {
-      const date = form.get('date');
-      const week = weekLabel(date);
-      if (week === '—') throw new Error('Sélectionnez une date valide.');
-      if (!weekDates().has(week)) {
-        const weeks = data.weeklyTrackingWeeks ||= {};
-        weeks[week] = date;
-        try { save(); }
-        catch (error) { delete weeks[week]; throw error; }
-      }
-      selectedWeek = week;
-      activePerimeter = '';
-    }, {submitLabel: 'Ouvrir la semaine', success: ''});
-  }
-
   function editWeek(week) {
     const initialDate = weekDates().get(week);
     if (!initialDate) return;
@@ -343,6 +332,7 @@
         data.weeklyTrackingWeeks = previousWeeks;
         throw error;
       }
+      if (selectedWeek === week) selectedWeek = targetWeek;
     });
     const input = dialog.querySelector('[name="date"]');
     const preview = dialog.querySelector('[data-weekly-new-week]');
@@ -367,6 +357,10 @@
     }, {submitLabel: 'Continuer', success: '', afterSave: () => next?.()});
   }
 
+  function listedSubjects() {
+    return selectedWeek ? weekSubjects(selectedWeek) : projects().map(project => ({project, meeting: sortedMeetings(project)[0]}));
+  }
+
   function overview() {
     const query = searchText($('#globalSearch').value.trim());
     const matchesProject = project => (!activePerimeter || project.perimeter === activePerimeter) && (searchText(selectedWeek) === query || searchText([
@@ -374,34 +368,36 @@
     ].join(' ')).includes(query));
     const navigation = `<nav class="weekly-perimeters" aria-label="Filtrer par périmètre">${[['', 'Tous les périmètres'], ...perimeters].map(([key, label]) =>
       `<button type="button" data-weekly-perimeter="${key}" aria-pressed="${key === activePerimeter}">${label}</button>`).join('')}</nav>`;
-    const toolbar = `<div class="card weekly-overview-toolbar">${navigation}<button type="button" class="weekly-export-button" data-weekly-export aria-label="Exporter le compte rendu hebdomadaire en PDF"><span aria-hidden="true">PDF</span> Exporter le compte rendu</button></div>`;
-    if (!selectedWeek) {
-      const rows = [...weekDates()].sort(([a], [b]) => b.localeCompare(a)).map(([week, date]) => {
-        const subjects = weekSubjects(week);
-        const matching = subjects.filter(({project}) => matchesProject(project));
-        if ((query || activePerimeter) && !matching.length && (activePerimeter || !searchText(week).includes(query))) return '';
-        const [start, end] = weekBounds(date);
-        return `<tr role="row"><td role="cell"><button type="button" class="relation-link weekly-project-link" data-weekly-open-week="${week}">${week}</button></td><td role="cell" data-label="Du lundi au dimanche">${shortDate(start)} au ${shortDate(end)}</td><td role="cell" data-label="Sujets">${query || activePerimeter ? matching.length : subjects.length}</td>${canEdit() ? `<td role="cell"><button type="button" class="relation-link" data-weekly-edit-week="${week}" aria-label="Modifier la semaine ${week}">Modifier</button></td>` : ''}</tr>`;
-      }).join('');
-      return `<div class="weekly-stack weekly-overview">${toolbar}<section class="card weekly-subject-card">${rows ? `<div class="table-wrap"><table class="weekly-subject-table" role="table" aria-label="Semaines suivies"><thead><tr><th>Semaine</th><th>Du lundi au dimanche</th><th>Sujets</th>${canEdit() ? '<th>Actions</th>' : ''}</tr></thead><tbody role="rowgroup">${rows}</tbody></table></div>` : '<p class="empty">Aucune semaine à afficher.</p>'}</section></div>`;
-    }
-    const matches = weekSubjects(selectedWeek).filter(({project}) => matchesProject(project));
-    const weekHeader = `<div><button type="button" class="back-btn" data-weekly-back-weeks>← Retour aux semaines</button></div><div class="card weekly-overview-toolbar"><h3>Sujets · ${selectedWeek}</h3>${canEdit() ? '<button type="button" class="weekly-export-button" data-weekly-add-subject>＋ Ajouter un sujet</button>' : ''}</div>`;
+    const weeks = [...weekDates().keys()].sort().reverse().map(week =>
+      `<option value="${escape(week)}"${week === selectedWeek ? ' selected' : ''}>${escape(week)}</option>`).join('');
+    const toolbar = `<div class="card weekly-overview-toolbar">${navigation}<div class="weekly-project-heading-actions">
+      <label class="weekly-week-filter">Semaine <select data-weekly-filter-week><option value="">Toutes</option>${weeks}</select></label>
+      ${selectedWeek && canEdit() ? `<button type="button" class="relation-link" data-weekly-edit-week="${escape(selectedWeek)}">Modifier la semaine</button>` : ''}
+      <button type="button" class="weekly-export-button" data-weekly-export aria-label="Exporter le compte rendu hebdomadaire en PDF"><span aria-hidden="true">PDF</span> Exporter le compte rendu</button></div></div>`;
+    const matches = listedSubjects().filter(({project}) => matchesProject(project));
     if (!matches.length) {
-      const message = query ? 'Aucun sujet ne correspond à la recherche.' : activePerimeter ? 'Aucun sujet dans ce périmètre.' : 'Aucun sujet pour cette semaine.';
-      return `<div class="weekly-stack weekly-overview">${weekHeader}${toolbar}<section class="card"><p class="empty">${message}</p></section></div>`;
+      const message = query ? 'Aucun sujet ne correspond à la recherche.' : activePerimeter ? 'Aucun sujet dans ce périmètre.' : selectedWeek ? 'Aucun sujet pour cette semaine.' : 'Aucun sujet enregistré.';
+      return `<div class="weekly-stack weekly-overview">${toolbar}<section class="card"><p class="empty">${message}</p></section></div>`;
     }
-    return `<div class="weekly-stack weekly-overview">${weekHeader}${toolbar}<section class="card weekly-subject-card"><div class="table-wrap"><table class="weekly-subject-table" role="table" aria-label="Sujets suivis">
-      <thead><tr><th>Sujet</th><th>Intervenants</th><th>Réunion</th><th>Avancement</th>${canEdit() ? '<th>Actions</th>' : ''}</tr></thead>
-      <tbody role="rowgroup">${matches.map(({project, meeting: latest, number}) => {
-        const tone = new Map([['Bloqué', 'blocked'], ['En cours', 'active'], ['Terminé', 'done']]).get(latest?.progress) || '';
+    return `<div class="weekly-stack weekly-overview">${toolbar}<section class="card weekly-subject-card"><div class="table-wrap"><table class="weekly-subject-table" role="table" aria-label="Sujets suivis">
+      <thead><tr><th>Sujet</th><th>Intervenants</th><th>${selectedWeek ? 'Réunion' : 'Dernière réunion'}</th>${canEdit() ? '<th>Actions</th>' : ''}</tr></thead>
+      <tbody role="rowgroup">${matches.map(({project, meeting: latest}) => {
         const participants = [...new Set(roles.map(([key]) => (project[key] || '').trim()).filter(Boolean))];
-        return `<tr role="row"><td role="cell"><button type="button" class="relation-link weekly-project-link" data-weekly-open="${escape(project.id)}">${number}. ${escape(project.name)}</button>${activePerimeter ? '' : `<span class="sub weekly-perimeter-label">${perimeters.get(project.perimeter) || 'À classer'}</span>`}</td>
+        return `<tr role="row"><td role="cell"><button type="button" class="relation-link weekly-project-link" data-weekly-open="${escape(project.id)}">${escape(project.name)}</button>${activePerimeter ? '' : `<span class="sub weekly-perimeter-label">${perimeters.get(project.perimeter) || 'À classer'}</span>`}</td>
           <td role="cell" data-label="Intervenants"><div class="weekly-participants">${participants.map(name => `<span>${escape(name)}</span>`).join('') || '—'}</div></td>
-          <td role="cell" data-label="Réunion">${canEdit() ? `<button type="button" class="relation-link" data-weekly-edit-date="${escape(project.id)}" aria-label="Modifier la date de réunion de ${escape(project.name)} (${escape(meetingLabel(latest))})">${escape(meetingLabel(latest))}</button>` : escape(meetingLabel(latest))}</td>
-          <td role="cell" data-label="Avancement">${latest?.progress ? `<span class="weekly-status" data-tone="${tone}">${escape(latest.progress)}</span>` : '—'}</td>
+          <td role="cell" data-label="${selectedWeek ? 'Réunion' : 'Dernière réunion'}">${subjectMeetingDate(project, latest)}</td>
           ${canEdit() ? `<td role="cell"><button type="button" class="relation-link" data-weekly-edit-row="${escape(project.id)}" aria-label="Modifier le projet ${escape(project.name)}">Modifier</button></td>` : ''}</tr>`;
       }).join('')}</tbody></table></div></section></div>`;
+  }
+
+  function subjectMeetingDate(project, meeting) {
+    if (!meeting) return '—';
+    const date = escape(meetingLabel(meeting));
+    const week = weekLabel(meeting.date);
+    const dateMarkup = canEdit()
+      ? `<button type="button" class="relation-link" data-weekly-edit-date="${escape(project.id)}" aria-label="Modifier la date de réunion de ${escape(project.name)} (${date})">${date}</button>`
+      : `<span>${date}</span>`;
+    return `<span class="weekly-subject-date">${dateMarkup}${week === '—' ? '' : `<span class="weekly-subject-week" title="${week}">${week.slice(-3)}</span>`}</span>`;
   }
 
   function personalWeeklyTopics() {
@@ -493,7 +489,7 @@
 
   function detail(project) {
     return `<div class="weekly-stack">
-      <div><button type="button" class="back-btn" data-weekly-back>← ${selectedWeek ? 'Retour aux sujets' : 'Retour aux semaines'}</button></div>
+      <div><button type="button" class="back-btn" data-weekly-back>← Retour aux sujets</button></div>
       <section class="card"><div class="card-head"><h3>${escape(project.name)}</h3>${canEdit() ? '<button type="button" class="relation-link" data-weekly-edit>Modifier le projet</button>' : ''}</div>
         <p class="sub">${perimeters.get(project.perimeter) || 'Périmètre à renseigner'}</p>
         ${roleSummary(project)}
@@ -931,7 +927,6 @@
         catch (error) { meetings.pop(); throw error; }
         if (!weekDate) {
           selectedMeetingId = record.id;
-          selectedWeek = weekLabel(date);
         }
         return;
       }
@@ -941,7 +936,6 @@
       Object.assign(record, {date, attendees: form.getAll('attendees')});
       for (const [key] of meetingFields) currentProblem[key] = form.get(key).trim();
       save();
-      selectedWeek = weekLabel(date);
     });
     if (!meeting) {
       const dateInput = dialog.querySelector('[name="date"]');
@@ -977,7 +971,7 @@
   function updateButton() {
     if (view !== 'reports') return;
     $('#mainAddBtn').hidden = !canEdit() || Boolean(selectedMeetingId);
-    $('#mainAddBtn').textContent = findProject(selectedId) ? '＋ Nouveau compte rendu' : selectedWeek ? '＋ Ajouter un sujet' : '＋ Ajouter une semaine';
+    $('#mainAddBtn').textContent = findProject(selectedId) ? '＋ Nouveau compte rendu' : '＋ Ajouter un sujet';
   }
 
   meta.reports = ['Suivi hebdomadaire des projets', 'Avancement, problèmes et solutions des réunions', ''];
@@ -1010,7 +1004,7 @@
     const project = findProject(selectedId);
     if (project) meetingForm(project);
     else if (selectedWeek) addWeekSubject();
-    else addWeek();
+    else projectForm(null);
   }, true);
   content.addEventListener('click', event => {
     const personalLink = event.target.closest('[data-weekly-from-dashboard]');
@@ -1019,7 +1013,7 @@
       const project = findProject(selectedId);
       const latest = project ? sortedMeetings(project)[0] : null;
       selectedMeetingId = latest?.id || null;
-      selectedWeek = latest ? weekLabel(latest.date) : '';
+      selectedWeek = '';
       activePerimeter = '';
       view = 'reports';
       render();
@@ -1044,10 +1038,6 @@
     }
     const weekEdit = event.target.closest('[data-weekly-edit-week]');
     if (weekEdit) { if (canEdit()) editWeek(weekEdit.dataset.weeklyEditWeek); return; }
-    const openWeek = event.target.closest('[data-weekly-open-week]');
-    if (openWeek) { selectedWeek = openWeek.dataset.weeklyOpenWeek; render(); return; }
-    if (event.target.closest('[data-weekly-back-weeks]')) { selectedWeek = ''; render(); return; }
-    if (event.target.closest('[data-weekly-add-subject]')) { if (canEdit()) addWeekSubject(); return; }
     const addPhotos = event.target.closest('[data-weekly-add-photos]');
     if (addPhotos) {
       const editor = content.querySelector('.weekly-cell-form [data-weekly-field-input]');
@@ -1059,7 +1049,6 @@
     const openMeeting = event.target.closest('[data-weekly-open-meeting]');
     if (openMeeting && project?.meetings?.some(meeting => meeting.id === openMeeting.dataset.weeklyOpenMeeting)) {
       selectedMeetingId = openMeeting.dataset.weeklyOpenMeeting;
-      selectedWeek = weekLabel(project.meetings.find(meeting => meeting.id === selectedMeetingId).date);
       render();
       return;
     }
@@ -1080,8 +1069,8 @@
     const open = event.target.closest('[data-weekly-open]');
     const editDate = event.target.closest('[data-weekly-edit-date]');
     if (editDate) {
-      const subject = weekSubjects(selectedWeek).find(({project}) => project.id === editDate.dataset.weeklyEditDate);
-      if (subject && canEdit()) editSubjectMeetingDate(subject.project, subject.meeting, selectedWeek);
+      const subject = listedSubjects().find(({project}) => project.id === editDate.dataset.weeklyEditDate);
+      if (subject?.meeting && canEdit()) editSubjectMeetingDate(subject.project, subject.meeting, weekLabel(subject.meeting.date));
       return;
     }
     const editRow = event.target.closest('[data-weekly-edit-row]');
@@ -1091,8 +1080,8 @@
       return;
     }
     if (open) {
-      const subject = weekSubjects(selectedWeek).find(({project}) => project.id === open.dataset.weeklyOpen);
-      if (subject) { selectedId = subject.project.id; selectedMeetingId = subject.meeting.id; render(); }
+      const subject = listedSubjects().find(({project}) => project.id === open.dataset.weeklyOpen);
+      if (subject) { selectedId = subject.project.id; selectedMeetingId = subject.meeting?.id || null; render(); }
     }
     else if (event.target.closest('[data-weekly-back]')) { selectedId = null; render(); }
     else if (project && canEdit()) {
@@ -1142,6 +1131,12 @@
     if (cell && !event.target.closest('.weekly-cell-form, .weekly-photos, .weekly-add-photos, [data-weekly-toggle-problem]')) startCellEdit(cell);
   });
   content.addEventListener('change', event => {
+    if (view === 'reports' && event.target.matches('[data-weekly-filter-week]')) {
+      selectedWeek = event.target.value;
+      render();
+      content.querySelector('[data-weekly-filter-week]')?.focus();
+      return;
+    }
     if (view === 'reports' && event.target.matches('[data-weekly-photo-input]')) {
       uploadMeetingPhotos([...event.target.files], event.target.dataset.weeklyPhotoInput, event.target.closest('[data-weekly-problem]')?.dataset.weeklyProblem);
     }
