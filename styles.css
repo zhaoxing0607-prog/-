@@ -201,6 +201,13 @@ h1{font-family:inherit;font-size:22px;letter-spacing:-.5px}.search{width:min(280
 .office-preview article p{white-space:pre-wrap}
 .office-preview article img{max-height:70vh;margin:12px 0}
 .office-preview td{border:1px solid var(--line);padding:6px 10px}
+.excel-preview{align-self:start;display:grid;grid-template-rows:auto minmax(0,1fr);width:100%;height:100%;min-width:0;min-height:0;padding:12px;gap:8px}
+.excel-preview-controls{display:flex;align-items:center;gap:6px;flex-wrap:wrap}
+.excel-preview-controls select{max-width:min(42vw,240px)}
+.excel-preview-grid{min-height:0;min-width:0;overflow:auto}
+.excel-preview-grid table{width:max-content;min-width:100%;overflow:visible}
+.excel-preview-grid :is(th,td){min-width:56px;max-width:320px;padding:5px 8px;border:1px solid var(--line);white-space:pre-wrap;overflow-wrap:anywhere}
+.excel-preview-grid th{background:#edf5ef}
 @media(max-width:720px){
   .part-document-viewer-panel header>div:first-child{min-width:0}
   .part-document-viewer-panel header #partDocumentViewerDownload:not([hidden]){display:inline-block}

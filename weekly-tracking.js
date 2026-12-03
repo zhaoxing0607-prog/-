@@ -68,12 +68,21 @@
     .weekly-role-summary dd .sub {display:block;margin-top:4px}
     .weekly-project-requirements .card-head {margin:0 0 8px;flex-wrap:wrap;gap:8px}
     .weekly-project-requirements h4 {margin:0}
+    .weekly-actual-production h5 {margin:0;font-size:13px;color:#123e2f}
+    .weekly-requirements-assignee {display:block;margin-top:3px;color:#42574d;font-size:11px}
     .weekly-project-targets {list-style:none;padding:0;margin:0;display:grid;grid-template-columns:repeat(auto-fit,minmax(min(210px,100%),1fr));gap:10px;font-size:12px}
     .weekly-project-targets li {display:grid;gap:4px;padding:9px 10px;border:1px solid #e0ebe4;border-radius:8px;background:#fff}
     .weekly-project-targets strong {color:#123e2f;font-size:15px}
     .weekly-project-targets :is([data-weekly-requirement-field],[data-weekly-production-field]) {cursor:text}
     .weekly-project-targets :is([data-weekly-requirement-field],[data-weekly-production-field]):is(:hover,:focus-visible) {background:#eef6f1}
     .weekly-actual-production {margin-top:10px;padding-top:10px;border-top:1px solid #d9e5de}
+    .weekly-production-history {margin-top:10px}
+    .weekly-production-history table {min-width:0}
+    .weekly-production-history :is(th,td) {padding:8px 10px}
+    .weekly-production-inline {display:grid;gap:6px}
+    .weekly-production-inline input {width:100%;min-width:0;padding:5px 7px;border:1px solid #acc6b7;border-radius:6px;font:inherit}
+    .weekly-production-inline-actions {display:flex;gap:6px;flex-wrap:wrap}
+    .weekly-production-inline-error {color:#8f2924}
     .weekly-meeting-roles .weekly-role-summary {padding:12px 16px}
     .weekly-meeting-roles .card-head {margin:0 0 8px;flex-wrap:wrap;gap:8px}
     .weekly-meeting-roles h4 {margin:0}
@@ -135,6 +144,7 @@
     [data-weekly-planning] {border-top:2px solid #9db8aa;padding-top:12px}
     [data-weekly-planning]:empty {display:none}
     .weekly-resolution-marker {display:grid;gap:3px;padding:6px 9px;border-radius:6px;background:#fff0d7;color:#76420c;text-align:left;overflow-wrap:anywhere}
+    .weekly-production-deadline-marker {display:block;padding:6px 9px;border-radius:6px;background:#e8f1fa;color:#24567c;font-weight:700;text-align:left}
     .weekly-resolution-marker + .weekly-resolution-marker {margin-top:5px}
     .weekly-resolution-summary {display:grid;gap:4px;margin-top:6px;color:#42574d;font-size:11px;line-height:1.35}
     .weekly-resolution-summary .is-overdue {color:#962f26}
@@ -745,27 +755,42 @@
     ));
   }
 
-  const productionDateTime = new Intl.DateTimeFormat('fr-FR', {dateStyle: 'short', timeStyle: 'short'});
-
   function actualProductionValues(production) {
-    if (!production) return ['—', '—'];
+    if (!production) return ['—', '—', '—'];
     const recorded = new Date(production.recordedAt);
+    const date = Number.isFinite(recorded.getTime()) ? recorded.toISOString().slice(0, 10) : '';
     return [
+      escape(production.reference || '—'),
       Number(production.quantity).toLocaleString('fr-FR') + ' pièces',
-      Number.isFinite(recorded.getTime()) ? `<time datetime="${recorded.toISOString()}">${productionDateTime.format(recorded)}</time>` : '—'
+      date ? `<time datetime="${date}">${shortDate(date)}</time>` : '—'
     ];
   }
 
+  function productionHistoryMarkup(readings) {
+    if (!readings.length) return '<p class="sub">Aucun relevé de production enregistré.</p>';
+    return `<table aria-label="Historique des relevés de production">
+      <thead><tr><th scope="col">Référence</th><th scope="col">Quantité produite</th><th scope="col">Date du relevé</th></tr></thead>
+      <tbody>${readings.map(reading => {
+        const [reference, quantity, recorded] = actualProductionValues(reading);
+        return `<tr><td>${reference}</td><td>${quantity}</td><td>${recorded}</td></tr>`;
+      }).join('')}</tbody></table>`;
+  }
+
   function actualProductionMarkup(project) {
-    const [quantity, recorded] = actualProductionValues(actualProductionByProject.get(project.id));
+    const readings = actualProductionByProject.get(project.id) || [];
+    const [reference, quantity, recorded] = actualProductionValues(readings[0]);
     const editable = canEditActualProduction(project);
-    const edit = field => editable ? ` data-weekly-production-field="${field}" tabindex="0" title="Double-cliquez ou appuyez sur Entrée pour modifier"` : '';
+    const edit = field => editable ? ` data-weekly-production-field="${field}" tabindex="0" title="Cliquez ou appuyez sur Entrée pour modifier"` : '';
+    const pilot = project.pilot?.trim();
     return `<div class="weekly-actual-production">
-      ${editable ? '<div class="card-head"><button type="button" class="link-btn" data-weekly-edit-production>Modifier la production actuelle</button></div>' : ''}
+      <div class="card-head"><div><h5>Suivi de production</h5><span class="weekly-requirements-assignee">À renseigner par : ${pilot ? escape(pilot) + ' (pilote production)' : 'Pilote production'}</span></div>
+      ${editable ? '<button type="button" class="link-btn" data-weekly-edit-production>＋ Ajouter un relevé</button>' : ''}</div>
       <ul class="weekly-project-targets">
-        <li${edit('actualQuantity')}><span>Production actuelle</span><strong>${quantity}</strong></li>
-        <li${edit('actualRecordedAt')}><span>Date et heure du relevé</span><strong>${recorded}</strong></li>
+        <li${edit('actualReference')}><span>Référence</span><strong>${reference}</strong></li>
+        <li${edit('actualQuantity')}><span>Quantité produite</span><strong>${quantity}</strong></li>
+        <li${edit('actualRecordedAt')}><span>Date du relevé</span><strong>${recorded}</strong></li>
       </ul>
+      <div class="weekly-production-history">${productionHistoryMarkup(readings)}</div>
     </div>`;
   }
 
@@ -780,9 +805,10 @@
   function projectRequirements(project) {
     const [deadline, quantity, amount] = requirementValues(sharedRequirements.get(project.id) || project.productionTargets || {});
     const editable = canEditRequirements(project);
+    const lead = project.projectLead?.trim();
     const edit = field => editable ? ` data-weekly-requirement-field="${field}" tabindex="0" title="Double-cliquez ou appuyez sur Entrée pour modifier"` : '';
     return `<section class="weekly-role-summary weekly-project-requirements" aria-labelledby="weekly-project-requirements-heading">
-    <div class="card-head"><h4 id="weekly-project-requirements-heading">Exigences du projet</h4>
+    <div class="card-head"><div><h4 id="weekly-project-requirements-heading">Exigences du projet</h4><span class="weekly-requirements-assignee">À renseigner par : ${lead ? escape(lead) + ' (chef de projet)' : 'Chef de projet'}</span></div>
       ${editable ? '<button type="button" class="link-btn" data-weekly-edit-requirements>Modifier les exigences</button>' : ''}</div>
     <ul class="weekly-project-targets">
       <li${edit('productionDeadline')}><span>Date limite de production</span><strong>${deadline}</strong></li>
@@ -798,12 +824,15 @@
     const previous = sharedRequirements.get(projectId);
     const targets = await cloud.getWeeklyRequirements(projectId);
     if (cloud.getUserId() !== userId || sharedRequirements.get(projectId) !== previous) return;
+    const project = findProject(projectId);
+    const previousDeadline = (previous || project?.productionTargets)?.deadline;
     if (targets) sharedRequirements.set(projectId, targets);
     if (targets && view === 'reports' && selectedId === projectId) {
       const values = requirementValues(targets);
       content.querySelectorAll('.weekly-project-requirements > .weekly-project-targets li > strong').forEach((value, index) => {
         if (value.innerHTML !== values[index]) value.innerHTML = values[index];
       });
+      if (targets.deadline !== previousDeadline) refreshMeetingPlanning(project);
     }
   }
 
@@ -812,14 +841,16 @@
     const userId = cloud?.getUserId?.();
     if (!cloud?.enabled || !userId || !projectId) return;
     const previous = actualProductionByProject.get(projectId);
-    const production = await cloud.getWeeklyActualProduction(projectId);
+    const readings = await cloud.listWeeklyProductionReadings(projectId);
     if (cloud.getUserId() !== userId || actualProductionByProject.get(projectId) !== previous) return;
-    actualProductionByProject.set(projectId, production);
+    actualProductionByProject.set(projectId, readings);
     if (view === 'reports' && selectedId === projectId) {
-      const values = actualProductionValues(production);
-      content.querySelectorAll('.weekly-actual-production li > strong').forEach((value, index) => {
+      const values = actualProductionValues(readings[0]);
+      content.querySelectorAll('.weekly-actual-production .weekly-project-targets li > strong').forEach((value, index) => {
         if (value.innerHTML !== values[index]) value.innerHTML = values[index];
       });
+      const history = content.querySelector('.weekly-production-history');
+      if (history) history.innerHTML = productionHistoryMarkup(readings);
     }
   }
 
@@ -833,7 +864,7 @@
     </table></div>`;
   }
 
-  function actionTimeline(problems, {title = 'Planning des actions', controls = ''} = {}) {
+  function actionTimeline(problems, {title = 'Planning des actions', controls = '', productionDeadline} = {}) {
     const weeks = new Map();
     const resolutions = new Map();
     for (const problem of problems) {
@@ -854,29 +885,44 @@
         people.get(actor).push([action, problem.issues]);
       }
     }
-    if (!weeks.size && !resolutions.size && !controls) return '';
-    const orderedWeeks = [...new Set([...weeks.keys(), ...resolutions.keys()])].filter(Boolean).sort();
+    const deadlineWeek = /^\d{4}-\d{2}-\d{2}$/.test(productionDeadline || '') ? weekLabel(productionDeadline) : '—';
+    const hasDeadline = deadlineWeek !== '—';
+    if (!weeks.size && !resolutions.size && !controls && !hasDeadline) return '';
+    const orderedWeeks = [...new Set([...weeks.keys(), ...resolutions.keys(), ...(hasDeadline ? [deadlineWeek] : [])])].filter(Boolean).sort();
     const actors = [...new Set(orderedWeeks.flatMap(week => [...(weeks.get(week)?.keys() || [])]))];
     const unplanned = weeks.get('');
     const taskList = tasks => `<ul class="weekly-timeline-tasks">${tasks.map(([action, issue]) =>
       `<li>${escape(action.text || 'Action à préciser')}${issue ? ` <span class="sub">· ${escape(issue)}</span>` : ''} ${actionState(action)}</li>`).join('')}</ul>`;
     const resolutionRow = resolutions.size ? `<tr><th scope="row">Résolutions prévues</th>${orderedWeeks.map(week => `<td>${(resolutions.get(week) || []).slice().sort((a,b) => a.resolutionDueDate.localeCompare(b.resolutionDueDate)).map(problem => `<div class="weekly-resolution-marker"><strong><time datetime="${escape(problem.resolutionDueDate)}">${escape(fieldDisplay(problem, 'resolutionDueDate'))}</time></strong><span>${escape(problem.issues || 'Problème')}</span></div>`).join('')}</td>`).join('')}</tr>` : '';
-    const timeline = orderedWeeks.length ? `<p class="sub">Semaines planifiées, de gauche à droite. Cliquez sur un repère pour afficher les actions.${resolutions.size ? ' Les dates de résolution sont indiquées en orange.' : ''}</p>
-      <div class="weekly-timeline-scroll" tabindex="0" role="region" aria-label="Frise des semaines planifiées"><table class="weekly-action-timeline" aria-label="Planning des actions et des résolutions par semaine">
+    const deadlineRow = hasDeadline ? `<tr><th scope="row">Date limite de production</th>${orderedWeeks.map(week =>
+      `<td>${week === deadlineWeek ? `<time class="weekly-production-deadline-marker" datetime="${escape(productionDeadline)}">${escape(shortDate(productionDeadline))}</time>` : ''}</td>`).join('')}</tr>` : '';
+    const timeline = orderedWeeks.length ? `<p class="sub">Semaines planifiées, de gauche à droite.${actors.length ? ' Cliquez sur un repère pour afficher les actions.' : ''}${resolutions.size ? ' Les dates de résolution sont indiquées en orange.' : ''}</p>
+      <div class="weekly-timeline-scroll" tabindex="0" role="region" aria-label="Frise des semaines planifiées"><table class="weekly-action-timeline" aria-label="Planning des actions et des échéances par semaine">
       <thead><tr><th scope="col">Acteur</th>${orderedWeeks.map(week => `<th scope="col">${escape(week)}</th>`).join('')}</tr></thead>
-      <tbody>${resolutionRow}${actors.map(actor => `<tr><th scope="row">${escape(actor)}</th>${orderedWeeks.map(week => {
+      <tbody>${deadlineRow}${resolutionRow}${actors.map(actor => `<tr><th scope="row">${escape(actor)}</th>${orderedWeeks.map(week => {
         const tasks = weeks.get(week)?.get(actor);
         return `<td>${tasks ? `<details class="weekly-timeline-marker"><summary aria-label="${escape(`${actor} · ${week} · ${tasks.length} action(s)`)}">${tasks.length} action${tasks.length > 1 ? 's' : ''}</summary>${taskList(tasks)}</details>` : ''}</td>`;
       }).join('')}</tr>`).join('')}</tbody></table></div>` : '';
     const heading = controls ? `<div class="card-head"><h4>${title}</h4>${controls}</div>` : `<h4>${title}</h4>`;
     return `<section class="weekly-role-summary weekly-meeting-planning${controls ? ' weekly-dashboard-planning' : ''}" aria-label="${title}">${heading}${timeline}
-      ${!weeks.size && !resolutions.size ? '<p class="sub">Aucune action attribuée.</p>' : ''}
+      ${!weeks.size && !resolutions.size && !hasDeadline ? '<p class="sub">Aucune action attribuée.</p>' : ''}
       ${unplanned ? `<details class="weekly-timeline-unplanned"><summary>Actions non planifiées</summary>${[...unplanned].map(([actor, tasks]) => `<div><strong>${escape(actor)}</strong>${taskList(tasks)}</div>`).join('')}</details>` : ''}</section>`;
   }
 
   const problemsForMeeting = meeting => hasProblemContent(meeting)
     ? [meeting, ...(meeting.additionalProblems || [])]
     : meeting.additionalProblems || [];
+
+  function meetingActionTimeline(project, problems) {
+    const productionDeadline = (sharedRequirements.get(project.id) || project.productionTargets)?.deadline;
+    return actionTimeline(problems, {productionDeadline});
+  }
+
+  function refreshMeetingPlanning(project) {
+    const planning = content.querySelector('[data-weekly-planning]');
+    const meeting = project?.meetings?.find(item => item.id === selectedMeetingId);
+    if (planning && meeting) planning.innerHTML = meetingActionTimeline(project, problemsForMeeting(meeting));
+  }
 
   function meetingDetail(project, meeting) {
     const editable = canEdit();
@@ -918,7 +964,7 @@
             ${editable ? `<td role="cell"${detail}><div class="weekly-problem-actions"><button type="button" class="relation-link" data-weekly-meeting="${escape(meeting.id)}">Modifier</button>${problemId || hasProblemContent(problem) ? '<button type="button" class="relation-link weekly-remove-problem" data-weekly-remove-problem>Supprimer</button>' : ''}</div></td>` : ''}</tr>`;
         }).join('') || `<tr><td colspan="${problemColumns.length + Number(editable)}">Aucun problème renseigné.${editable ? ` <button type="button" class="link-btn" data-weekly-meeting="${escape(meeting.id)}">Modifier la réunion</button>` : ''}</td></tr>`}</tbody>
       </table></div></div></section>
-      <div data-weekly-planning>${actionTimeline(problems)}</div>
+      <div data-weekly-planning>${meetingActionTimeline(project, problems)}</div>
       <div class="weekly-meeting-support">
       ${relations ? `<section class="weekly-role-summary" aria-label="Fiches associées"><h4>Fiches associées</h4>${relations}</section>` : ''}
       ${expenseSection(project)}</div></section></div>`;
@@ -1270,9 +1316,7 @@
       catch (error) { current[key] = previous; toast(error.message); return; }
       finish();
       if (key === 'resolutionDueDate' && selectedMeetingId === meetingId) {
-        const planning = content.querySelector('[data-weekly-planning]');
-        const updatedMeeting = findMeeting();
-        if (planning && updatedMeeting) planning.innerHTML = actionTimeline(problemsForMeeting(updatedMeeting));
+        refreshMeetingPlanning(findProject(selectedId));
       }
       toast('Enregistrement effectué');
     };
@@ -1368,28 +1412,99 @@
     dialog.querySelector('form').elements.namedItem(focusField)?.focus();
   }
 
-  function editActualProduction(projectId, focusField = 'actualQuantity') {
+  function editActualProductionField(card) {
+    const project = findProject(selectedId);
+    if (!canEditActualProduction(project) || dialog.open || card.querySelector('form')) return;
+    const activeEditor = content.querySelector('.weekly-production-inline input');
+    if (activeEditor) { activeEditor.focus(); return; }
+    const reading = actualProductionByProject.get(project.id)?.[0];
+    if (!reading) { addActualProduction(project.id, card.dataset.weeklyProductionField); return; }
+    if (reading.id == null) { toast('Installez la migration des relevés de production avant de modifier ce relevé.'); return; }
+    const settings = {
+      actualReference: {field: 'reference', type: 'text', value: reading.reference || ''},
+      actualQuantity: {field: 'quantity', type: 'number', value: reading.quantity},
+      actualRecordedAt: {field: 'recordedAt', type: 'date', value: new Date(reading.recordedAt).toISOString().slice(0, 10)}
+    }[card.dataset.weeklyProductionField];
+    if (!settings) return;
+    const original = card.querySelector('strong');
+    const form = document.createElement('form');
+    form.className = 'weekly-production-inline';
+    form.innerHTML = `<input type="${settings.type}" value="${escape(settings.value)}">
+      <div class="weekly-production-inline-actions"><button type="submit" class="secondary">Enregistrer</button><button type="button" class="link-btn">Annuler</button></div>
+      <span class="weekly-production-inline-error" role="alert" hidden></span>`;
+    const input = form.querySelector('input');
+    const submit = form.querySelector('[type=submit]');
+    const cancel = form.querySelector('[type=button]');
+    input.setAttribute('aria-label', card.querySelector('span').textContent);
+    input.required = settings.type !== 'text';
+    if (settings.type === 'text') input.maxLength = 120;
+    if (settings.type === 'number') { input.min = '0'; input.max = String(Number.MAX_SAFE_INTEGER); input.step = '1'; }
+    const close = () => { form.remove(); original.hidden = false; card.focus(); };
+    cancel.addEventListener('click', close);
+    form.addEventListener('keydown', event => {
+      if (event.key === 'Escape' && !submit.disabled) { event.stopPropagation(); close(); }
+    });
+    form.addEventListener('submit', async event => {
+      event.preventDefault();
+      if (submit.disabled || !canEditActualProduction(findProject(project.id))) return;
+      const value = input.value.trim();
+      if (value === String(settings.value)) { close(); return; }
+      const normalized = settings.type === 'date' ? value + 'T00:00:00Z' : value;
+      submit.disabled = true;
+      cancel.disabled = true;
+      try {
+        const updated = await window.MoldCloud.updateWeeklyProductionReading(project.id, reading.id, settings.field, normalized);
+        const current = actualProductionByProject.get(project.id) || [];
+        actualProductionByProject.set(project.id, current.map(row => row.id === reading.id ? updated : row)
+          .sort((a, b) => Date.parse(b.recordedAt) - Date.parse(a.recordedAt) || b.id - a.id));
+        if (card.isConnected) {
+          card.closest('.weekly-actual-production').outerHTML = actualProductionMarkup(findProject(project.id) || project);
+          content.querySelector(`[data-weekly-production-field="${card.dataset.weeklyProductionField}"]`)?.focus();
+        }
+        toast('Relevé modifié');
+      } catch (error) {
+        const message = form.querySelector('[role=alert]');
+        message.textContent = ['PGRST202', '42883'].includes(error.code)
+          ? 'Installez la migration Supabase pour modifier les relevés.'
+          : error.code === '23505' ? 'Un relevé identique existe déjà.' : error.message;
+        message.hidden = false;
+        submit.disabled = false;
+        cancel.disabled = false;
+      }
+    });
+    original.hidden = true;
+    card.append(form);
+    input.focus();
+  }
+
+  function addActualProduction(projectId, focusField = 'actualReference') {
     const project = findProject(projectId);
     if (view !== 'reports' || selectedId !== projectId || !canEditActualProduction(project) || dialog.open) return;
-    const production = actualProductionByProject.get(projectId);
-    const date = production ? new Date(production.recordedAt) : new Date();
-    const localDate = new Date(date.getTime() - date.getTimezoneOffset() * 60000).toISOString().slice(0, 16);
     const allowed = () => canEditActualProduction(findProject(projectId));
-    showForm('Modifier la production actuelle', `
-      <label>Production actuelle (pièces)<input name="actualQuantity" type="number" min="0" max="9007199254740991" step="1" value="${escape(production?.quantity)}" required></label>
-      <label>Date et heure du relevé<input name="actualRecordedAt" type="datetime-local" value="${localDate}" required></label>`, async fields => {
+    showForm('Ajouter un relevé de production', `
+      <label>Référence<input name="actualReference" maxlength="120"></label>
+      <label>Quantité produite (pièces)<input name="actualQuantity" type="number" min="0" max="9007199254740991" step="1" required></label>
+      <label>Date du relevé<input name="actualRecordedAt" type="date" value="${today()}" required></label>`, async fields => {
       if (!allowed()) throw new Error('Vous ne pouvez pas modifier la production de ce projet.');
       const quantity = Number(fields.get('actualQuantity'));
-      const recorded = new Date(fields.get('actualRecordedAt'));
+      const date = fields.get('actualRecordedAt');
+      const recorded = new Date(`${date}T00:00:00Z`);
+      const reference = String(fields.get('actualReference') || '').trim();
       if (!fields.get('actualQuantity') || !Number.isSafeInteger(quantity) || quantity < 0) throw new Error('Saisissez une quantité entière positive ou nulle.');
-      if (!Number.isFinite(recorded.getTime())) throw new Error('Renseignez la date et l’heure du relevé.');
-      const next = {quantity, recordedAt: recorded.toISOString()};
-      try { await window.MoldCloud.saveWeeklyActualProduction(projectId, next); }
+      if (!Number.isFinite(recorded.getTime()) || recorded.toISOString().slice(0, 10) !== date) throw new Error('Renseignez une date de relevé valide.');
+      const next = {reference, quantity, recordedAt: recorded.toISOString()};
+      try { await window.MoldCloud.addWeeklyProductionReading(projectId, next); }
       catch (error) {
-        if (['PGRST202', '42883'].includes(error.code)) throw new Error('Un administrateur doit installer la migration de la production actuelle dans Supabase.');
+        if (['PGRST202', '42883'].includes(error.code)) throw new Error('Un administrateur doit installer la migration de l’historique de production dans Supabase.');
         throw error;
       }
-      actualProductionByProject.set(projectId, next);
+      const history = actualProductionByProject.get(projectId) || [];
+      const duplicate = history.some(reading => (reading.reference || '') === reference &&
+        reading.quantity === quantity && Date.parse(reading.recordedAt) === recorded.getTime());
+      if (!duplicate) {
+        actualProductionByProject.set(projectId, [next, ...history].sort((a, b) => Date.parse(b.recordedAt) - Date.parse(a.recordedAt)));
+      }
+      await refreshActualProduction(projectId).catch(() => {});
     }, {canSubmit: allowed});
     dialog.querySelector('form').elements.namedItem(focusField)?.focus();
   }
@@ -1655,8 +1770,13 @@
       return;
     }
     const project = findProject(selectedId);
+    const productionField = event.target.closest('[data-weekly-production-field]');
+    if (productionField && !event.target.closest('.weekly-production-inline')) {
+      editActualProductionField(productionField);
+      return;
+    }
     if (event.target.closest('[data-weekly-edit-production]')) {
-      if (project) editActualProduction(project.id);
+      if (project) addActualProduction(project.id);
       return;
     }
     if (event.target.closest('[data-weekly-edit-requirements]')) {
@@ -1776,11 +1896,6 @@
     if (view === 'reports' && !findProject(selectedId)) render();
   });
   content.addEventListener('dblclick', event => {
-    const production = event.target.closest('[data-weekly-production-field]');
-    if (production && selectedId) {
-      editActualProduction(selectedId, production.dataset.weeklyProductionField);
-      return;
-    }
     const field = event.target.closest('[data-weekly-requirement-field]');
     if (field && selectedId) {
       void editRequirements(selectedId, field.dataset.weeklyRequirementField);
@@ -1810,7 +1925,7 @@
     if (event.key !== 'Enter') return;
     if (event.target.matches('[data-weekly-production-field]') && selectedId) {
       event.preventDefault();
-      editActualProduction(selectedId, event.target.dataset.weeklyProductionField);
+      editActualProductionField(event.target);
       return;
     }
     if (event.target.matches('[data-weekly-requirement-field]') && selectedId) {

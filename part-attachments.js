@@ -21,7 +21,7 @@
     if (/\.pptx$/i.test(name) || type === 'application/vnd.openxmlformats-officedocument.presentationml.presentation') return 'PPTX';
     if (/\.docx$/i.test(name) || type === 'application/vnd.openxmlformats-officedocument.wordprocessingml.document') return 'DOCX';
     if (/\.doc$/i.test(name)) return 'DOC';
-    if (/\.xlsx?$/i.test(name)) return 'XLS';
+    if (/\.xlsx?$/i.test(name) || ['application/vnd.ms-excel', 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'].includes(type)) return 'XLS';
     if (/\.zip$/i.test(name)) return 'ZIP';
     return 'FILE';
   };
@@ -341,13 +341,14 @@
       void showTiff(url, file);
     } else if (icon === 'IMG') {
       showImageViewer(url, file);
-    } else if (['PDF', 'PPTX', 'DOCX'].includes(icon)) {
+    } else if (['PDF', 'PPTX', 'DOCX', 'XLS'].includes(icon)) {
       const host = document.createElement('div');
-      host.className = icon === 'PDF' ? 'pdf-preview' : 'office-preview';
+      host.className = icon === 'PDF' ? 'pdf-preview' : icon === 'XLS' ? 'excel-preview' : 'office-preview';
       host.textContent = 'Chargement du document…';
       viewerContent.appendChild(host);
       const renderPreview = icon === 'PDF' ? showPdf
         : icon === 'PPTX' ? window.ToolPresentationPreview.display
+        : icon === 'XLS' ? window.ToolExcelPreview.display
         : window.ToolPresentationPreview.displayWord;
       renderPreview(host, url, file).catch(error => {
         if (host.isConnected) host.textContent = (error.message || 'Aperçu indisponible.') + ' Téléchargez le fichier original.';
@@ -369,7 +370,7 @@
       await showViewer(url, file);
     },
     fileIcon,
-    canPreview: file => ['IMG','PDF','3D','PPTX','DOCX'].includes(fileIcon(file))
+    canPreview: file => ['IMG','PDF','3D','PPTX','DOCX','XLS'].includes(fileIcon(file))
   };
 
   async function backupPart(part, button) {

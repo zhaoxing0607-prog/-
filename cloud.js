@@ -446,17 +446,38 @@ window.MoldCloud = (() => {
     });
   }
 
-  async function getWeeklyActualProduction(projectId) {
+  async function listWeeklyProductionReadings(projectId) {
     const filter = encodeURIComponent('eq.' + projectId);
-    const rows = await request(`/rest/v1/toolmanager_weekly_production_actual?project_id=${filter}&select=quantity,recorded_at&limit=1`);
-    const row = rows?.[0];
-    return row ? {quantity: row.quantity, recordedAt: row.recorded_at} : null;
+    const historyPath = `/rest/v1/toolmanager_weekly_production_readings?project_id=${filter}&order=recorded_at.desc,id.desc`;
+    let rows;
+    try {
+      rows = await request(historyPath + '&select=id,reference,quantity,recorded_at');
+    } catch (error) {
+      if (['42703', 'PGRST204'].includes(error.code)) {
+        rows = await request(historyPath + '&select=id,quantity,recorded_at');
+      } else if (['PGRST205', '42P01'].includes(error.code)) {
+        rows = await request(`/rest/v1/toolmanager_weekly_production_actual?project_id=${filter}&select=quantity,recorded_at&limit=1`);
+      } else throw error;
+    }
+    return (rows || []).map(row => ({id: row.id, reference: row.reference || '', quantity: row.quantity, recordedAt: row.recorded_at}));
   }
 
-  async function saveWeeklyActualProduction(projectId, production) {
-    await request('/rest/v1/rpc/toolmanager_save_weekly_production_actual', {
+  async function addWeeklyProductionReading(projectId, production) {
+    await request('/rest/v1/rpc/toolmanager_add_weekly_production_reading', {
       method: 'POST',
-      body: JSON.stringify({p_project_id: projectId, p_quantity: production.quantity, p_recorded_at: production.recordedAt})
+      body: JSON.stringify({
+        p_project_id: projectId,
+        p_quantity: production.quantity,
+        p_recorded_at: production.recordedAt,
+        ...(production.reference ? {p_reference: production.reference} : {})
+      })
+    });
+  }
+
+  async function updateWeeklyProductionReading(projectId, readingId, field, value) {
+    return request('/rest/v1/rpc/toolmanager_update_weekly_production_reading', {
+      method: 'POST',
+      body: JSON.stringify({p_project_id: projectId, p_reading_id: readingId, p_field: field, p_value: String(value)})
     });
   }
 
@@ -806,8 +827,9 @@ window.MoldCloud = (() => {
     listActiveMembers,
     getWeeklyRequirements,
     saveWeeklyRequirements,
-    getWeeklyActualProduction,
-    saveWeeklyActualProduction,
+    listWeeklyProductionReadings,
+    addWeeklyProductionReading,
+    updateWeeklyProductionReading,
     listMessages,
     listChatConversations,
     listChatHistory,
