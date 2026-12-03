@@ -188,6 +188,12 @@ h1{font-family:inherit;font-size:22px;letter-spacing:-.5px}.search{width:min(280
 .part-image-scroll{overflow:auto;min-width:0;min-height:0}
 .part-image-surface{display:grid;place-items:center;width:max-content;min-width:100%;min-height:100%;padding:12px;box-sizing:border-box}
 .part-document-viewer-content .part-image-surface img{max-width:none;max-height:none;height:auto}
+.material-checkbox-field{grid-column:1/-1;min-width:0;margin:0;padding:0;border:0}
+.material-checkbox-field legend{padding:0 0 7px;color:#5d6962;font-size:11px;font-weight:700}
+.material-checkbox-options{display:flex;flex-wrap:wrap;gap:8px}
+.material-checkbox-options label{display:inline-flex;align-items:center;gap:7px;padding:8px 11px;border:1px solid var(--line);border-radius:8px;cursor:pointer}
+.material-checkbox-options input{margin:0;accent-color:var(--green)}
+.technical-grid .mould-material-summary{grid-column:1/-1}
 .pdf-preview{display:grid;place-items:center;width:100%;height:100%;min-height:0}
 .office-preview{align-self:start;width:min(100%,850px);padding:16px;box-sizing:border-box;overflow-wrap:anywhere}
 .office-preview select{margin-bottom:12px}

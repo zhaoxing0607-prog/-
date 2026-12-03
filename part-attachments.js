@@ -41,7 +41,7 @@
     const modelContent = model
       ? `<div class="part-model-card"><div class="part-model-card-icon">3D</div><div><b>${escapeHtml(model.name || 'Modèle 3D')}</b><small>${formatSize(model.size)} · ${escapeHtml(String(model.name || '').split('.').pop().toUpperCase())}</small></div><button type="button" data-open-part-document="${escapeHtml(model.path)}">Visualiser le modèle</button>${window.MoldCloud?.canManageAttachments() ? `<button type="button" class="danger" data-delete-part-model="${escapeHtml(model.path)}">Supprimer</button>` : ''}</div>`
       : '<div class="empty">Aucun modèle 3D associé à cette pièce.</div>';
-    return `${html}<section class="card achat-attachments-card part-documents-card"><div class="card-head"><div><span class="section-kicker">DOCUMENTS ASSOCIÉS</span><h3>Documents de la pièce</h3><span class="sub">Photos, plans TIFF/PDF/DWG, fiches techniques, Word, Excel ou ZIP</span></div>${window.MoldCloud?.canManageAttachments() ? `<button type="button" class="primary" data-add-part-documents="${escapeHtml(part.id)}">＋ Ajouter des documents</button>` : ''}</div>${list}</section><section class="card part-model-card-section"><div class="card-head"><div><span class="section-kicker">MODÈLE 3D</span><h3>Modèle 3D de la pièce</h3><span class="sub">STP, STEP, STL, OBJ, GLB ou GLTF · rotation et zoom en ligne</span></div>${window.MoldCloud?.canManageAttachments() ? `<button type="button" class="primary" data-add-part-model="${escapeHtml(part.id)}">${model ? '↻ Remplacer le modèle 3D' : '＋ Ajouter un modèle 3D'}</button>` : ''}</div>${modelContent}</section>`;
+    return `${html}<section class="card achat-attachments-card part-documents-card"><div class="card-head"><div><span class="section-kicker">DOCUMENTS ASSOCIÉS</span><h3>Documents de la pièce</h3><span class="sub">Photos, plans TIFF/PDF/DWG, fiches techniques, Word, Excel ou ZIP</span></div>${window.MoldCloud?.canManageAttachments() ? `<div class="weekly-project-heading-actions"><button type="button" class="secondary" data-backup-part="${escapeHtml(part.id)}">Sauvegarder la pièce</button><button type="button" class="primary" data-add-part-documents="${escapeHtml(part.id)}">＋ Ajouter des documents</button></div>` : ''}</div>${list}</section><section class="card part-model-card-section"><div class="card-head"><div><span class="section-kicker">MODÈLE 3D</span><h3>Modèle 3D de la pièce</h3><span class="sub">STP, STEP, STL, OBJ, GLB ou GLTF · rotation et zoom en ligne</span></div>${window.MoldCloud?.canManageAttachments() ? `<button type="button" class="primary" data-add-part-model="${escapeHtml(part.id)}">${model ? '↻ Remplacer le modèle 3D' : '＋ Ajouter un modèle 3D'}</button>` : ''}</div>${modelContent}</section>`;
   };
 
   document.body.insertAdjacentHTML('beforeend', `<input type="file" id="partDocumentInput" multiple accept=".jpg,.jpeg,.png,.webp,.tif,.tiff,.pdf,.dwg,.doc,.docx,.xls,.xlsx,.txt,.csv,.zip" hidden><input type="file" id="partModelInput" accept=".stp,.step,.stl,.obj,.glb,.gltf" hidden><div class="part-document-viewer" id="partDocumentViewer" aria-hidden="true"><section class="part-document-viewer-panel" role="dialog" aria-modal="true" aria-labelledby="partDocumentViewerTitle"><header><div><span class="section-kicker" id="partDocumentViewerEyebrow">LECTURE DU DOCUMENT</span><h3 id="partDocumentViewerTitle">Document associé</h3></div><div><span class="part-3d-help" id="part3dHelp">Glisser pour tourner · molette pour zoomer</span><a id="partDocumentViewerExternal" target="_blank" rel="noopener">Ouvrir dans un nouvel onglet</a><a id="partDocumentViewerDownload" target="_blank" rel="noopener" hidden>Télécharger</a><button type="button" data-close-part-document-viewer aria-label="Fermer">×</button></div></header><div class="part-document-viewer-content" id="partDocumentViewerContent"></div></section></div>`);
@@ -372,7 +372,53 @@
     canPreview: file => ['IMG','PDF','3D','PPTX','DOCX'].includes(fileIcon(file))
   };
 
+  async function backupPart(part, button) {
+    const snapshot = structuredClone(part);
+    const files = new Map(
+      [...(snapshot.documents || []), snapshot.model3d].filter(file => file?.path).map(file => [file.path, file])
+    );
+    const safeName = name => String(name || 'fichier').replace(/[<>:"/\\|?*\u0000-\u001f]/g, '_').replace(/[. ]+$/, '') || 'fichier';
+    const entries = [];
+    const attachments = [];
+    const originalLabel = button.textContent;
+    button.disabled = true;
+    button.textContent = 'Préparation de la sauvegarde…';
+    try {
+      for (const [path, file] of files) {
+        const url = await window.MoldCloud.achatAttachmentUrl(path);
+        const response = url ? await fetch(url) : null;
+        if (!response?.ok) throw new Error(`Impossible de sauvegarder « ${file.name || 'Fichier'} ».`);
+        const entry = `fichiers/${attachments.length + 1}-${safeName(file.name)}`;
+        entries.push({name:entry, data:new Uint8Array(await response.arrayBuffer())});
+        attachments.push({path, entry});
+      }
+      const date = new Date().toISOString();
+      entries.unshift({name:'piece.json', data:JSON.stringify({version:1, exportedAt:date, part:snapshot, attachments}, null, 2)});
+      const bytes = window.NomenclatureXlsx.buildStoredZip(entries);
+      const url = URL.createObjectURL(new Blob([bytes], {type:'application/zip'}));
+      const link = document.createElement('a');
+      link.href = url;
+      link.download = `Sauvegarde-${safeName(snapshot.id)}-${date.slice(0,10)}.zip`;
+      document.body.append(link);
+      link.click();
+      link.remove();
+      setTimeout(() => URL.revokeObjectURL(url), 1000);
+    } catch (error) {
+      toast(error.message || 'Impossible de sauvegarder la pièce.');
+    } finally {
+      button.disabled = false;
+      button.textContent = originalLabel;
+    }
+  }
+
   document.addEventListener('click', async event => {
+    const backup = event.target.closest('[data-backup-part]');
+    if (backup) {
+      if (!window.MoldCloud?.canManageAttachments()) return;
+      const part = data.parts.find(item => item.id === backup.dataset.backupPart);
+      if (part && part.id === selectedPartId) await backupPart(part, backup);
+      return;
+    }
     const add = event.target.closest('[data-add-part-documents]');
     if (add) {
       if (!window.MoldCloud?.canManageAttachments()) return;

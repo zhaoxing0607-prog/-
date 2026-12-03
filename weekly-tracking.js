@@ -40,12 +40,18 @@
   const canManageProjectReports = () => canEdit() && Boolean(window.MoldCloud?.canManageAttachments?.());
   const isWeeklyDocument = attachment => attachment.bucket === 'achat-attachments';
   const perimeters = new Map([['viry', 'Périmètre Viry'], ['creil', 'Périmètre Creil']]);
+  const subjectStates = new Map([['development', 'En développement'], ['blocked', 'Production bloquée'], ['resolved', 'Résolu']]);
   const exportGroups = [...perimeters, ['', 'À classer']];
   let selectedId = null;
   let selectedMeetingId = null;
   let selectedWeek = '';
   const collapsedProblems = new Map();
+  const collapsedProblemSections = new Set();
+  const sharedRequirements = new Map();
+  const actualProductionByProject = new Map();
+  let requirementsProjectId = null;
   let activePerimeter = '';
+  let dashboardActor = null;
   const dialog = document.createElement('dialog');
   dialog.className = 'weekly-dialog';
   dialog.setAttribute('aria-labelledby', 'weekly-dialog-title');
@@ -60,6 +66,14 @@
     .weekly-role-summary {padding:12px;border:1px solid #d9e5de;border-radius:10px;background:#f7faf8}
     .weekly-role-summary dl {margin:8px 0 0}
     .weekly-role-summary dd .sub {display:block;margin-top:4px}
+    .weekly-project-requirements .card-head {margin:0 0 8px;flex-wrap:wrap;gap:8px}
+    .weekly-project-requirements h4 {margin:0}
+    .weekly-project-targets {list-style:none;padding:0;margin:0;display:grid;grid-template-columns:repeat(auto-fit,minmax(min(210px,100%),1fr));gap:10px;font-size:12px}
+    .weekly-project-targets li {display:grid;gap:4px;padding:9px 10px;border:1px solid #e0ebe4;border-radius:8px;background:#fff}
+    .weekly-project-targets strong {color:#123e2f;font-size:15px}
+    .weekly-project-targets :is([data-weekly-requirement-field],[data-weekly-production-field]) {cursor:text}
+    .weekly-project-targets :is([data-weekly-requirement-field],[data-weekly-production-field]):is(:hover,:focus-visible) {background:#eef6f1}
+    .weekly-actual-production {margin-top:10px;padding-top:10px;border-top:1px solid #d9e5de}
     .weekly-meeting-roles .weekly-role-summary {padding:12px 16px}
     .weekly-meeting-roles .card-head {margin:0 0 8px;flex-wrap:wrap;gap:8px}
     .weekly-meeting-roles h4 {margin:0}
@@ -95,7 +109,7 @@
     .weekly-action-list .weekly-actor-role {white-space:normal}
     .weekly-action-week {display:table;max-width:100%;margin-top:5px;padding:4px 8px;border:1px solid #a9ccba;border-radius:8px;background:#e1f1e8;color:#11452f;font-weight:700;line-height:1.35;white-space:normal}
     .weekly-action-week[data-unset] {border-color:#d6dfda;background:#f1f4f2;color:#43554c}
-    .weekly-action-state {display:inline-block;margin:4px 0 0;padding:2px 6px;border-radius:6px;background:#edf1ef;color:#42574d;font-size:11px;font-weight:700;white-space:nowrap}
+    .weekly-action-state {display:inline-block;margin:4px 0 0;padding:2px 6px;border-radius:6px;background:#fde7e5;color:#8f2924;font-size:11px;font-weight:700;white-space:nowrap}
     .weekly-action-state[data-completed] {background:#dcefe4;color:#165636}
     .weekly-action-editor,.weekly-action-editor fieldset {display:grid;gap:8px}
     .weekly-action-editor fieldset {border:1px solid #d9e5de;border-radius:8px;padding:10px;min-width:0}
@@ -115,17 +129,26 @@
     .weekly-meeting-card > * {min-width:0}
     .weekly-meeting-planning > h4 {margin:0;color:#123e2f;font-size:clamp(18px,1.5vw,22px);line-height:1.2}
     .weekly-meeting-planning > .sub {margin:6px 0 0}
+    .weekly-dashboard-planning {margin-bottom:16px}
+    .weekly-dashboard-planning .card-head {margin:0;gap:8px;flex-wrap:wrap}
+    .weekly-dashboard-planning h4 {margin:0;font-size:18px}
+    [data-weekly-planning] {border-top:2px solid #9db8aa;padding-top:12px}
     [data-weekly-planning]:empty {display:none}
     .weekly-resolution-marker {display:grid;gap:3px;padding:6px 9px;border-radius:6px;background:#fff0d7;color:#76420c;text-align:left;overflow-wrap:anywhere}
     .weekly-resolution-marker + .weekly-resolution-marker {margin-top:5px}
     .weekly-resolution-summary {display:grid;gap:4px;margin-top:6px;color:#42574d;font-size:11px;line-height:1.35}
     .weekly-resolution-summary .is-overdue {color:#962f26}
     .weekly-meeting-planning .weekly-action-timeline :is(th,td) {padding:5px 8px}
-    .weekly-problem-heading {margin:0;color:#123e2f;font-size:clamp(22px,2.4vw,30px);line-height:1.2}
-    .weekly-problem-section > .sub {margin:4px 0 10px}
+    .weekly-problem-section {padding:clamp(10px,1.3vw,16px);border:1px solid #b9cec2;border-radius:12px;background:#fff}
+    .weekly-problem-heading {margin:0;color:#8f2924;font-size:clamp(22px,2.4vw,30px);line-height:1.2}
+    .weekly-problem-section .card-head {margin:0;flex-wrap:wrap;gap:8px}
+    .weekly-problem-section-body {padding-top:10px}
+    .weekly-problem-section-actions {display:flex;align-items:center;gap:12px;flex-wrap:wrap}
+    .weekly-problem-section-body > .sub {margin:4px 0 10px}
     .weekly-meeting-table td[data-field-label="Problèmes"] {background:#eaf4ee;white-space:normal}
     .weekly-problem-title > [data-weekly-note-text] {font-size:clamp(17px,1.4vw,21px);line-height:1.3;font-weight:750;color:#123e2f;white-space:pre-wrap}
     .weekly-problem-meta {display:grid;gap:8px;margin-top:12px;padding-top:10px;border-top:1px solid #d2e3d9;white-space:normal}
+    .weekly-problem-meta[data-weekly-problem-detail][inert] {display:none}
     .weekly-problem-meta-label {display:block;margin-bottom:4px;font-size:11px;font-weight:700;color:#42574d}
     .weekly-project-heading {flex-wrap:wrap}
     .weekly-project-heading-actions {display:flex;align-items:center;gap:10px;flex-wrap:wrap}
@@ -137,7 +160,13 @@
     .weekly-report-preview {display:flex;align-items:center;gap:8px;flex-wrap:wrap}
     .weekly-week-filter {display:flex;align-items:center;gap:6px;color:#42574d;font-size:12px;font-weight:700}
     .weekly-week-filter select {min-height:36px;padding:4px 8px;border:1px solid #acc6b7;border-radius:8px;background:#fff;color:#155740;font:inherit}
-    @media (min-width:761px) { .weekly-meeting-table th:first-child {width:20%;min-width:180px} }
+    @media (min-width:761px) {
+      .weekly-meeting-table th:first-child {width:20%;min-width:180px}
+      .weekly-meeting-table tr[data-weekly-problem] > td {padding-block:18px}
+      .weekly-meeting-table th + th,
+      .weekly-meeting-table tr[data-weekly-problem] > td + td {border-left:1px solid #b9cec2}
+      .weekly-meeting-table tr[data-weekly-problem] + tr[data-weekly-problem] > td {border-top:2px solid #9db8aa}
+    }
     .weekly-meeting-support {display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,360px),1fr));gap:10px;align-items:start}
     .weekly-meeting-support > section {min-width:0;padding:10px}
     .weekly-meeting-support .card-head {margin:0 0 6px}
@@ -145,7 +174,14 @@
     .weekly-meeting-support p {margin:4px 0}
     .weekly-meeting-support .weekly-fields {grid-template-columns:repeat(auto-fit,minmax(min(135px,100%),1fr));gap:8px}
     .weekly-problem-toggle {display:block;margin-top:6px}
-    .weekly-meeting-table td[data-weekly-problem-detail][inert] > * {display:none}
+    .weekly-meeting-table td[data-weekly-problem-detail][inert] {display:none}
+    .weekly-meeting-table tr[data-weekly-problem][data-collapsed] > td:first-child {padding-block:9px}
+    .weekly-meeting-table tr[data-collapsed] .weekly-problem-row-head {display:flex;align-items:center;justify-content:space-between;gap:12px}
+    .weekly-meeting-table tr[data-collapsed] .weekly-problem-title {min-width:0;overflow-wrap:anywhere}
+    .weekly-meeting-table tr[data-collapsed] .weekly-problem-title > [data-weekly-note-text] {font-size:14px;white-space:normal}
+    .weekly-meeting-table tr[data-collapsed] .weekly-problem-toggle {margin:0;flex:none}
+    .weekly-meeting-table:has(tr[data-collapsed]):not(:has(tr[data-weekly-problem]:not([data-collapsed]))) {min-width:0}
+    .weekly-meeting-table:has(tr[data-collapsed]):not(:has(tr[data-weekly-problem]:not([data-collapsed]))) thead {display:none}
     .weekly-meeting-note {min-width:130px;white-space:pre-wrap;overflow-wrap:anywhere}
     .weekly-meeting-note [data-weekly-note],.weekly-meeting-note[data-weekly-note] {cursor:text}
     .weekly-meeting-note [data-weekly-note]:is(:hover,:focus-visible),.weekly-meeting-note[data-weekly-note]:is(:hover,:focus-visible) {background:#eef6f1}
@@ -185,6 +221,11 @@
     .weekly-overview .weekly-subject-table {margin:0;border:0;width:100%}
     .weekly-overview .weekly-subject-table :is(th,td) {padding:13px 16px}
     .weekly-subject-table td {overflow-wrap:anywhere}
+    .weekly-subject-state {display:inline-block;padding:4px 8px;border-radius:8px;font-weight:700}
+    .weekly-subject-state[data-state="development"] {background:#e8f1fa;color:#24567c}
+    .weekly-subject-state[data-state="blocked"] {background:#fde7e5;color:#8f2924}
+    .weekly-subject-state[data-state="resolved"] {background:#e2f2e7;color:#165636}
+    .weekly-subject-blocked-since {display:block;margin-top:4px;font-size:11px;color:#42574d}
     .weekly-subject-table .weekly-project-link {font-size:14px}
     #content .weekly-stack dt {font-weight:700}
     .weekly-stack dd {margin:4px 0 0;overflow-wrap:anywhere}
@@ -209,11 +250,11 @@
       .weekly-subject-table td[data-label]::before {content:attr(data-label);display:block;margin-bottom:4px;font-size:11px;font-weight:700;color:#52645c}
       .weekly-meeting-table {min-width:0}
       .weekly-meeting-table thead {position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%)}
-      .weekly-meeting-table tbody {display:grid;gap:12px}
+      .weekly-meeting-table tbody {display:grid;gap:16px}
       .weekly-meeting-table tr {display:block;border:1px solid #d9e5de;border-radius:10px;overflow:hidden}
       .weekly-meeting-table td {display:block;width:auto;min-width:0;padding:10px;white-space:normal}
-      .weekly-meeting-table td[data-weekly-problem-detail][inert] {display:none}
       .weekly-meeting-table td[data-field-label]::before {content:attr(data-field-label);display:block;margin-bottom:4px;font-weight:700;color:#155740}
+      .weekly-meeting-table tr[data-collapsed] td:first-child::before {display:none}
       .weekly-meeting-note [data-weekly-note-text] {white-space:pre-wrap}
     }
   `;
@@ -432,14 +473,24 @@
       return `<div class="weekly-stack weekly-overview">${toolbar}<section class="card"><p class="empty">${message}</p></section></div>`;
     }
     return `<div class="weekly-stack weekly-overview">${toolbar}<section class="card weekly-subject-card"><div class="table-wrap"><table class="weekly-subject-table" role="table" aria-label="Sujets suivis">
-      <thead><tr><th>Sujet</th><th>Intervenants</th><th>${selectedWeek ? 'Réunion' : 'Dernière réunion'}</th>${canEdit() ? '<th>Actions</th>' : ''}</tr></thead>
+      <thead><tr><th>Sujet</th><th>Intervenants</th><th>${selectedWeek ? 'Réunion' : 'Dernière réunion'}</th><th>État</th>${canEdit() ? '<th>Actions</th>' : ''}</tr></thead>
       <tbody role="rowgroup">${matches.map(({project, meeting: latest}) => {
         const participants = [...new Set(roles.map(([key]) => (project[key] || '').trim()).filter(Boolean))];
         return `<tr role="row"><td role="cell"><button type="button" class="relation-link weekly-project-link" data-weekly-open="${escape(project.id)}">${escape(project.name)}</button>${activePerimeter ? '' : `<span class="sub weekly-perimeter-label">${perimeters.get(project.perimeter) || 'À classer'}</span>`}</td>
           <td role="cell" data-label="Intervenants"><div class="weekly-participants">${participants.map(name => `<span>${escape(name)}</span>`).join('') || '—'}</div></td>
           <td role="cell" data-label="${selectedWeek ? 'Réunion' : 'Dernière réunion'}">${subjectMeetingDate(project, latest)}</td>
+          <td role="cell" data-label="État">${subjectStateMarkup(project)}</td>
           ${canEdit() ? `<td role="cell"><button type="button" class="relation-link" data-weekly-edit-row="${escape(project.id)}" aria-label="Modifier le projet ${escape(project.name)}">Modifier</button></td>` : ''}</tr>`;
       }).join('')}</tbody></table></div></section></div>`;
+  }
+
+  function subjectStateMarkup(project) {
+    const state = subjectStates.get(project.subjectState);
+    if (!state) return '—';
+    const since = project.subjectState === 'blocked' && project.blockedSince
+      ? `<span class="weekly-subject-blocked-since">Depuis le <time datetime="${escape(project.blockedSince)}">${escape(shortDate(project.blockedSince))}</time></span>`
+      : '';
+    return `<span class="weekly-subject-state" data-state="${project.subjectState}">${state}</span>${since}`;
   }
 
   function subjectMeetingDate(project, meeting) {
@@ -463,6 +514,32 @@
       return `<button type="button" class="my-related-row" data-weekly-from-dashboard="${escape(project.id)}"><span><b>${escape(perimeter)}</b></span><strong>${escape(project.name)}</strong><span>${latest ? weekLabel(latest.date) : '—'}</span><i>›</i></button>`;
     }).join('');
     return `<section class="card my-related-section weekly-personal"><div class="card-head"><h3>Mes sujets hebdomadaires</h3><button type="button" class="link-btn" data-weekly-from-dashboard="">Voir tout →</button></div>${rows || '<div class="my-empty">Aucun sujet associé.</div>'}</section>`;
+  }
+
+  function dashboardActionTimeline() {
+    const ownActor = personKey(currentMemberName);
+    const people = new Map(ownActor ? [[ownActor, currentMemberName]] : []);
+    const problems = projects().flatMap(project => {
+      const latest = sortedMeetings(project)[0];
+      if (!latest) return [];
+      return problemsForMeeting(latest).map(problem => ({
+        issues: [project.name, problem.issues].filter(Boolean).join(' · '),
+        actions: actionsFor(problem).map(action => {
+          const name = action.actor?.trim();
+          const key = personKey(name);
+          if (key && !people.has(key)) people.set(key, name);
+          return {...action, actor: people.get(key) || ''};
+        })
+      }));
+    });
+    const current = dashboardActor === '' || people.has(dashboardActor) ? dashboardActor : ownActor;
+    const filtered = current ? problems.map(problem => ({
+      ...problem, actions: problem.actions.filter(action => personKey(action.actor) === current)
+    })) : problems;
+    const options = [...people].sort((a, b) => a[1].localeCompare(b[1], 'fr')).map(([key, name]) =>
+      `<option value="${escape(key)}"${key === current ? ' selected' : ''}>${escape(name)}${key === ownActor ? ' (moi)' : ''}</option>`).join('');
+    const controls = `<label class="weekly-week-filter">Acteur <select data-weekly-dashboard-actor><option value="">Tous les acteurs</option>${options}</select></label>`;
+    return actionTimeline(filtered, {title: 'Planning hebdomadaire des actions', controls});
   }
 
   function reportMeeting(project, meeting) {
@@ -579,17 +656,17 @@
     }, {readOnly: true, submitLabel: 'Télécharger le PDF', success: 'PDF téléchargé'});
   }
 
-  const expenseCurrency = new Intl.NumberFormat('fr-FR', {style: 'currency', currency: 'EUR'});
-  const expenseMoney = cents => expenseCurrency.format(cents / 100);
+  const euroCurrency = new Intl.NumberFormat('fr-FR', {style: 'currency', currency: 'EUR'});
+  const euroMoney = cents => euroCurrency.format(cents / 100);
 
   function expenseSection(project) {
     const expenses = project.expenses || [];
     const total = expenses.reduce((sum, expense) => sum + (expense.amountCents ?? 0), 0);
     const editable = canEdit();
     return `<section class="weekly-role-summary" aria-label="Dépenses du projet"><div class="card-head"><div><h4>Dépenses du projet</h4>
-      <span class="sub">Total saisi : <strong>${expenseMoney(total)}</strong> · Hors montants des achats liés</span></div>
+      <span class="sub">Total saisi : <strong>${euroMoney(total)}</strong> · Hors montants des achats liés</span></div>
       ${editable ? '<button type="button" class="link-btn" data-weekly-expense>＋ Ajouter une dépense</button>' : ''}</div>
-      ${expenses.length ? `<ul class="weekly-expense-list">${expenses.map(expense => `<li><div><strong>${escape(expense.label || 'Dépense')} · ${expense.amountCents == null ? 'Montant non renseigné' : expenseMoney(expense.amountCents)}</strong>
+      ${expenses.length ? `<ul class="weekly-expense-list">${expenses.map(expense => `<li><div><strong>${escape(expense.label || 'Dépense')} · ${expense.amountCents == null ? 'Montant non renseigné' : euroMoney(expense.amountCents)}</strong>
         ${expense.purchases?.length ? `<div>${linkedRecords(expense.purchases, data.purchases, 'purchase-link', purchaseLabel)}</div>` : ''}</div>
         ${editable ? `<div class="weekly-expense-actions"><button type="button" class="relation-link" data-weekly-expense="${escape(expense.id)}">Modifier</button><button type="button" class="relation-link weekly-remove-expense" data-weekly-remove-expense="${escape(expense.id)}">Supprimer</button></div>` : ''}</li>`).join('')}</ul>` : '<p class="sub">Aucune dépense enregistrée.</p>'}</section>`;
   }
@@ -638,6 +715,7 @@
         <p class="sub">${perimeters.get(project.perimeter) || 'Périmètre à renseigner'}</p>
         ${projectReportSection(project)}
         ${roleSummary(project)}
+        ${projectRequirements(project)}
         ${subjectRelations(project)}
         ${expenseSection(project)}
       </section>
@@ -651,6 +729,100 @@
       <dl class="weekly-fields">${roles.map(([key, label, defaultWork]) => `<div><dt>${label}</dt><dd>${escape(project[key] || 'Non attribué')}<span class="sub">${escape(project.roleResponsibilities?.[key] || defaultWork)}</span></dd></div>`).join('')}</dl></section>`;
   }
 
+  function canEditRequirements(project) {
+    if (!project) return false;
+    if (canEdit()) return true;
+    const member = window.MoldCloud?.getMember?.();
+    const lead = String(project.projectLead || '').trim().toLowerCase();
+    return Boolean(member?.active && lead && lead === String(member.display_name || '').trim().toLowerCase());
+  }
+
+  function canEditActualProduction(project) {
+    const member = window.MoldCloud?.getMember?.();
+    const name = String(member?.display_name || '').trim().toLowerCase();
+    return Boolean(project && member?.active && name && (
+      (member.role === 'admin' && name === 'xing zhao') || name === String(project.pilot || '').trim().toLowerCase()
+    ));
+  }
+
+  const productionDateTime = new Intl.DateTimeFormat('fr-FR', {dateStyle: 'short', timeStyle: 'short'});
+
+  function actualProductionValues(production) {
+    if (!production) return ['—', '—'];
+    const recorded = new Date(production.recordedAt);
+    return [
+      Number(production.quantity).toLocaleString('fr-FR') + ' pièces',
+      Number.isFinite(recorded.getTime()) ? `<time datetime="${recorded.toISOString()}">${productionDateTime.format(recorded)}</time>` : '—'
+    ];
+  }
+
+  function actualProductionMarkup(project) {
+    const [quantity, recorded] = actualProductionValues(actualProductionByProject.get(project.id));
+    const editable = canEditActualProduction(project);
+    const edit = field => editable ? ` data-weekly-production-field="${field}" tabindex="0" title="Double-cliquez ou appuyez sur Entrée pour modifier"` : '';
+    return `<div class="weekly-actual-production">
+      ${editable ? '<div class="card-head"><button type="button" class="link-btn" data-weekly-edit-production>Modifier la production actuelle</button></div>' : ''}
+      <ul class="weekly-project-targets">
+        <li${edit('actualQuantity')}><span>Production actuelle</span><strong>${quantity}</strong></li>
+        <li${edit('actualRecordedAt')}><span>Date et heure du relevé</span><strong>${recorded}</strong></li>
+      </ul>
+    </div>`;
+  }
+
+  function requirementValues({deadline, quantity, projectAmountCents}) {
+    return [
+      deadline ? `<time datetime="${escape(deadline)}">${escape(shortDate(deadline))}</time>` : '—',
+      quantity == null ? '—' : Number(quantity).toLocaleString('fr-FR') + ' pièces',
+      projectAmountCents == null ? '—' : euroMoney(projectAmountCents)
+    ];
+  }
+
+  function projectRequirements(project) {
+    const [deadline, quantity, amount] = requirementValues(sharedRequirements.get(project.id) || project.productionTargets || {});
+    const editable = canEditRequirements(project);
+    const edit = field => editable ? ` data-weekly-requirement-field="${field}" tabindex="0" title="Double-cliquez ou appuyez sur Entrée pour modifier"` : '';
+    return `<section class="weekly-role-summary weekly-project-requirements" aria-labelledby="weekly-project-requirements-heading">
+    <div class="card-head"><h4 id="weekly-project-requirements-heading">Exigences du projet</h4>
+      ${editable ? '<button type="button" class="link-btn" data-weekly-edit-requirements>Modifier les exigences</button>' : ''}</div>
+    <ul class="weekly-project-targets">
+      <li${edit('productionDeadline')}><span>Date limite de production</span><strong>${deadline}</strong></li>
+      <li${edit('productionQuantity')}><span>Quantité à produire</span><strong>${quantity}</strong></li>
+      <li${edit('projectAmount')}><span>Montant prévisionnel de l’outillage</span><strong>${amount}</strong></li>
+    </ul>${actualProductionMarkup(project)}</section>`;
+  }
+
+  async function refreshRequirements(projectId) {
+    const cloud = window.MoldCloud;
+    const userId = cloud?.getUserId?.();
+    if (!cloud?.enabled || !userId || !projectId) return;
+    const previous = sharedRequirements.get(projectId);
+    const targets = await cloud.getWeeklyRequirements(projectId);
+    if (cloud.getUserId() !== userId || sharedRequirements.get(projectId) !== previous) return;
+    if (targets) sharedRequirements.set(projectId, targets);
+    if (targets && view === 'reports' && selectedId === projectId) {
+      const values = requirementValues(targets);
+      content.querySelectorAll('.weekly-project-requirements > .weekly-project-targets li > strong').forEach((value, index) => {
+        if (value.innerHTML !== values[index]) value.innerHTML = values[index];
+      });
+    }
+  }
+
+  async function refreshActualProduction(projectId) {
+    const cloud = window.MoldCloud;
+    const userId = cloud?.getUserId?.();
+    if (!cloud?.enabled || !userId || !projectId) return;
+    const previous = actualProductionByProject.get(projectId);
+    const production = await cloud.getWeeklyActualProduction(projectId);
+    if (cloud.getUserId() !== userId || actualProductionByProject.get(projectId) !== previous) return;
+    actualProductionByProject.set(projectId, production);
+    if (view === 'reports' && selectedId === projectId) {
+      const values = actualProductionValues(production);
+      content.querySelectorAll('.weekly-actual-production li > strong').forEach((value, index) => {
+        if (value.innerHTML !== values[index]) value.innerHTML = values[index];
+      });
+    }
+  }
+
   function meetingTable(project) {
     const meetings = sortedMeetings(project);
     if (!meetings.length) return '<p class="empty">Aucun compte rendu enregistré.</p>';
@@ -661,7 +833,7 @@
     </table></div>`;
   }
 
-  function actionTimeline(problems) {
+  function actionTimeline(problems, {title = 'Planning des actions', controls = ''} = {}) {
     const weeks = new Map();
     const resolutions = new Map();
     for (const problem of problems) {
@@ -682,7 +854,7 @@
         people.get(actor).push([action, problem.issues]);
       }
     }
-    if (!weeks.size && !resolutions.size) return '';
+    if (!weeks.size && !resolutions.size && !controls) return '';
     const orderedWeeks = [...new Set([...weeks.keys(), ...resolutions.keys()])].filter(Boolean).sort();
     const actors = [...new Set(orderedWeeks.flatMap(week => [...(weeks.get(week)?.keys() || [])]))];
     const unplanned = weeks.get('');
@@ -696,7 +868,9 @@
         const tasks = weeks.get(week)?.get(actor);
         return `<td>${tasks ? `<details class="weekly-timeline-marker"><summary aria-label="${escape(`${actor} · ${week} · ${tasks.length} action(s)`)}">${tasks.length} action${tasks.length > 1 ? 's' : ''}</summary>${taskList(tasks)}</details>` : ''}</td>`;
       }).join('')}</tr>`).join('')}</tbody></table></div>` : '';
-    return `<section class="weekly-role-summary weekly-meeting-planning" aria-label="Planning des actions"><h4>Planning des actions</h4>${timeline}
+    const heading = controls ? `<div class="card-head"><h4>${title}</h4>${controls}</div>` : `<h4>${title}</h4>`;
+    return `<section class="weekly-role-summary weekly-meeting-planning${controls ? ' weekly-dashboard-planning' : ''}" aria-label="${title}">${heading}${timeline}
+      ${!weeks.size && !resolutions.size ? '<p class="sub">Aucune action attribuée.</p>' : ''}
       ${unplanned ? `<details class="weekly-timeline-unplanned"><summary>Actions non planifiées</summary>${[...unplanned].map(([actor, tasks]) => `<div><strong>${escape(actor)}</strong>${taskList(tasks)}</div>`).join('')}</details>` : ''}</section>`;
   }
 
@@ -707,13 +881,19 @@
   function meetingDetail(project, meeting) {
     const editable = canEdit();
     const problems = problemsForMeeting(meeting);
+    const sectionCollapsed = collapsedProblemSections.has(meeting.id);
     const relations = subjectRelations(project, true);
     return `<div class="weekly-stack"><div><button type="button" class="back-btn" data-weekly-back-meetings>← Retour aux sujets</button></div>
       <section class="card weekly-stack weekly-meeting-card"><div class="card-head weekly-project-heading"><div><h3>${escape(project.name)} · ${weekLabel(meeting.date)}</h3><button type="button" class="link-btn" data-weekly-history>Fiche et historique du sujet →</button></div></div>
       ${projectReportSection(project)}
       <div class="weekly-meeting-roles">${roleSummary(project)}</div>
+      ${projectRequirements(project)}
       <section class="weekly-problem-section" aria-labelledby="weekly-problem-heading">
-      <div class="card-head"><h4 class="weekly-problem-heading" id="weekly-problem-heading">Problèmes</h4>${editable ? '<button type="button" class="primary-btn" data-weekly-add-problem>＋ Ajouter un problème</button>' : ''}</div>
+      <div class="card-head"><h4 class="weekly-problem-heading" id="weekly-problem-heading">Problèmes</h4><div class="weekly-problem-section-actions">
+        <button type="button" class="relation-link" data-weekly-toggle-problem-section aria-controls="weekly-problem-section-body" aria-expanded="${!sectionCollapsed}">${sectionCollapsed ? '▸ Déplier les problèmes' : '▾ Replier les problèmes'}</button>
+        ${editable ? '<button type="button" class="primary-btn" data-weekly-add-problem>＋ Ajouter un problème</button>' : ''}
+      </div></div>
+      <div class="weekly-problem-section-body" id="weekly-problem-section-body"${sectionCollapsed ? ' hidden' : ''}>
       ${editable ? '<p class="sub">Double-cliquez sur une cellule ou appuyez sur Entrée pour la modifier.</p>' : ''}
       <div class="table-wrap"><table class="weekly-meeting-table" role="table" aria-label="Comptes rendus de réunion">
         <thead><tr>${problemColumns.map(([, label]) => `<th scope="col">${label}</th>`).join('')}${editable ? '<th scope="col">Édition</th>' : ''}</tr></thead>
@@ -721,21 +901,23 @@
           const problemId = problem === meeting ? '' : escape(problem.id);
           const collapsed = collapsedProblems.get(meeting.id)?.has(problem === meeting ? '' : problem.id) || false;
           const detail = ` data-weekly-problem-detail${collapsed ? ' inert' : ''}`;
-          return `<tr role="row" data-weekly-problem="${problemId}">
+          return `<tr role="row" data-weekly-problem="${problemId}"${collapsed ? ' data-collapsed' : ''}>
             ${problemColumns.map(([key, label]) => {
               const editAttrs = (fieldKey, fieldLabel) => editable ? ` tabindex="0" title="Modifier · ${fieldLabel}" data-weekly-note="${fieldKey}" data-meeting-id="${escape(meeting.id)}"` : '';
               const note = fieldKey => `<div data-weekly-note-text>${meetingFieldMarkup(problem, fieldKey, meeting.date)}</div>`;
-              if (key === 'issues') return `<td role="cell" data-field-label="${label}" class="weekly-meeting-note">
-                <div class="weekly-problem-title"${editAttrs(key, label)}>${note(key)}</div>
-                <button type="button" class="relation-link weekly-problem-toggle" data-weekly-toggle-problem aria-expanded="${!collapsed}">${collapsed ? '▸ Déplier' : '▾ Replier'}</button>
-                <div class="weekly-problem-meta">${problemSummaryFields.map(([fieldKey, fieldLabel]) => `<div${editAttrs(fieldKey, fieldLabel)}><span class="weekly-problem-meta-label">${fieldLabel}</span>${note(fieldKey)}</div>`).join('')}</div>
+              if (key === 'issues') return `<td role="cell" data-field-label="${label}" class="weekly-meeting-note" colspan="${collapsed ? problemColumns.length + Number(editable) : 1}">
+                <div class="weekly-problem-row-head">
+                  <div class="weekly-problem-title"${editAttrs(key, label)}>${note(key)}</div>
+                  <button type="button" class="relation-link weekly-problem-toggle" data-weekly-toggle-problem aria-expanded="${!collapsed}">${collapsed ? '▸ Déplier' : '▾ Replier'}</button>
+                </div>
+                <div class="weekly-problem-meta"${detail}>${problemSummaryFields.map(([fieldKey, fieldLabel]) => `<div${editAttrs(fieldKey, fieldLabel)}><span class="weekly-problem-meta-label">${fieldLabel}</span>${note(fieldKey)}</div>`).join('')}</div>
               </td>`;
               if (key === 'actions') return `<td role="cell" data-field-label="${label}"${detail}><div>${actionCell(problem, project, editable)}</div></td>`;
               return `<td role="cell" data-field-label="${label}" class="weekly-meeting-note"${detail}${editAttrs(key, label)}>${note(key)}${photoFields.has(key) ? meetingPhotos(meeting, problem, key) : ''}</td>`;
             }).join('')}
             ${editable ? `<td role="cell"${detail}><div class="weekly-problem-actions"><button type="button" class="relation-link" data-weekly-meeting="${escape(meeting.id)}">Modifier</button>${problemId || hasProblemContent(problem) ? '<button type="button" class="relation-link weekly-remove-problem" data-weekly-remove-problem>Supprimer</button>' : ''}</div></td>` : ''}</tr>`;
         }).join('') || `<tr><td colspan="${problemColumns.length + Number(editable)}">Aucun problème renseigné.${editable ? ` <button type="button" class="link-btn" data-weekly-meeting="${escape(meeting.id)}">Modifier la réunion</button>` : ''}</td></tr>`}</tbody>
-      </table></div></section>
+      </table></div></div></section>
       <div data-weekly-planning>${actionTimeline(problems)}</div>
       <div class="weekly-meeting-support">
       ${relations ? `<section class="weekly-role-summary" aria-label="Fiches associées"><h4>Fiches associées</h4>${relations}</section>` : ''}
@@ -792,12 +974,14 @@
         if (resolutionDueDate) current.resolutionDueDate = resolutionDueDate;
         try { save(); }
         catch (error) { delete current.issues; delete current.priority; delete current.resolutionDueDate; if (previousStart === undefined) delete current.startedOn; else current.startedOn = previousStart; if (previousState === undefined) delete current.problemState; else current.problemState = previousState; throw error; }
+        collapsedProblemSections.delete(meeting.id);
         return;
       }
       const previous = current.additionalProblems;
       current.additionalProblems = [...(previous || []), {id: newId(), issues, priority, resolutionDueDate, problemState, startedOn: current.date}];
       try { save(); }
       catch (error) { current.additionalProblems = previous; throw error; }
+      collapsedProblemSections.delete(meeting.id);
     });
   }
 
@@ -1095,13 +1279,13 @@
     input.focus();
   }
 
-  function showForm(title, body, commit, {readOnly = false, submitLabel = 'Enregistrer', success = 'Enregistrement effectué', afterSave} = {}) {
+  function showForm(title, body, commit, {readOnly = false, canSubmit = canEdit, submitLabel = 'Enregistrer', success = 'Enregistrement effectué', afterSave} = {}) {
     dialog.innerHTML = `<form class="weekly-form"><h2 id="weekly-dialog-title">${title}</h2>${body}
       <p class="weekly-error" role="alert" hidden></p><div class="weekly-actions"><button type="button" class="back-btn" data-weekly-cancel>Annuler</button><button type="submit" class="primary-btn">${submitLabel}</button></div></form>`;
     dialog.querySelector('[data-weekly-cancel]').onclick = () => dialog.close();
     dialog.querySelector('form').onsubmit = async event => {
       event.preventDefault();
-      if (!readOnly && !canEdit()) return;
+      if (!readOnly && !canSubmit()) return;
       const form = event.currentTarget;
       const submit = form.querySelector('[type=submit]');
       if (submit.disabled) return;
@@ -1135,12 +1319,94 @@
       <div class="weekly-options">${options.map(([id, label]) => checklistOption(key, id, label, selected.includes(id))).join('') || '<span class="sub">Aucune fiche disponible.</span>'}</div></fieldset>`;
   }
 
+  function editRequirements(projectId, focusField = 'productionDeadline') {
+    const project = findProject(projectId);
+    if (view !== 'reports' || selectedId !== projectId || !canEditRequirements(project) || dialog.open) return;
+    const {deadline, quantity, projectAmountCents} = sharedRequirements.get(projectId) || project.productionTargets || {};
+    showForm('Modifier les exigences', `
+      <label>Date limite de production<input name="productionDeadline" type="date" value="${escape(deadline)}"></label>
+      <label>Quantité à produire (pièces)<input name="productionQuantity" type="number" min="0" step="1" value="${escape(quantity)}"></label>
+      <label>Montant prévisionnel de l’outillage (€)<input name="projectAmount" type="number" min="0" max="999999999.99" step="0.01" value="${projectAmountCents == null ? '' : (projectAmountCents / 100).toFixed(2)}"></label>`, async fields => {
+      const current = findProject(projectId);
+      if (!canEditRequirements(current)) throw new Error('Vous ne pouvez pas modifier les exigences de ce projet.');
+      const quantityText = String(fields.get('productionQuantity') || '').trim();
+      const productionQuantity = quantityText ? Number(quantityText) : null;
+      if (productionQuantity !== null && (!Number.isSafeInteger(productionQuantity) || productionQuantity < 0)) throw new Error('Saisissez une quantité entière positive ou nulle.');
+      const amount = String(fields.get('projectAmount') || '').trim().replace(',', '.');
+      if (amount && !/^\d{1,9}(?:\.\d{1,2})?$/.test(amount)) throw new Error('Saisissez un montant supérieur ou égal à zéro, avec deux décimales au maximum.');
+      const entered = {
+        deadline: fields.get('productionDeadline') || null,
+        quantity: productionQuantity,
+        projectAmountCents: amount ? Math.round(Number(amount) * 100) : null
+      };
+      const initial = {deadline: deadline || null, quantity: quantity ?? null, projectAmountCents: projectAmountCents ?? null};
+      const changes = Object.fromEntries(Object.entries(entered).filter(([key, value]) => value !== initial[key]));
+      if (!Object.keys(changes).length) return;
+      const cloud = window.MoldCloud;
+      if (cloud?.enabled) {
+        let latest;
+        try {
+          latest = await cloud.getWeeklyRequirements(projectId);
+        } catch (error) {
+          if (!['PGRST205', '42P01'].includes(error.code)) throw error;
+          if (!canEdit()) throw new Error('Un administrateur doit installer la migration des exigences dans Supabase.');
+          if (sharedRequirements.has(projectId)) throw error;
+          latest = undefined;
+        }
+        if (latest !== undefined) {
+          const targets = {...(latest || current.productionTargets || initial), ...changes};
+          await cloud.saveWeeklyRequirements(projectId, targets);
+          sharedRequirements.set(projectId, targets);
+          return;
+        }
+      }
+      const previous = current.productionTargets;
+      current.productionTargets = {...(previous || initial), ...changes};
+      try { save(); }
+      catch (error) { current.productionTargets = previous; throw error; }
+    }, {canSubmit: () => canEditRequirements(findProject(projectId))});
+    dialog.querySelector('form').elements.namedItem(focusField)?.focus();
+  }
+
+  function editActualProduction(projectId, focusField = 'actualQuantity') {
+    const project = findProject(projectId);
+    if (view !== 'reports' || selectedId !== projectId || !canEditActualProduction(project) || dialog.open) return;
+    const production = actualProductionByProject.get(projectId);
+    const date = production ? new Date(production.recordedAt) : new Date();
+    const localDate = new Date(date.getTime() - date.getTimezoneOffset() * 60000).toISOString().slice(0, 16);
+    const allowed = () => canEditActualProduction(findProject(projectId));
+    showForm('Modifier la production actuelle', `
+      <label>Production actuelle (pièces)<input name="actualQuantity" type="number" min="0" max="9007199254740991" step="1" value="${escape(production?.quantity)}" required></label>
+      <label>Date et heure du relevé<input name="actualRecordedAt" type="datetime-local" value="${localDate}" required></label>`, async fields => {
+      if (!allowed()) throw new Error('Vous ne pouvez pas modifier la production de ce projet.');
+      const quantity = Number(fields.get('actualQuantity'));
+      const recorded = new Date(fields.get('actualRecordedAt'));
+      if (!fields.get('actualQuantity') || !Number.isSafeInteger(quantity) || quantity < 0) throw new Error('Saisissez une quantité entière positive ou nulle.');
+      if (!Number.isFinite(recorded.getTime())) throw new Error('Renseignez la date et l’heure du relevé.');
+      const next = {quantity, recordedAt: recorded.toISOString()};
+      try { await window.MoldCloud.saveWeeklyActualProduction(projectId, next); }
+      catch (error) {
+        if (['PGRST202', '42883'].includes(error.code)) throw new Error('Un administrateur doit installer la migration de la production actuelle dans Supabase.');
+        throw error;
+      }
+      actualProductionByProject.set(projectId, next);
+    }, {canSubmit: allowed});
+    dialog.querySelector('form').elements.namedItem(focusField)?.focus();
+  }
+
   function projectForm(project, returnToList = false, weekDate) {
     const perimeter = project ? project.perimeter : activePerimeter;
+    const creationDate = project ? project.createdOn || '' : today();
     showForm(project ? 'Modifier le sujet' : 'Nouveau sujet', `
       <label>Intitulé du sujet<input name="name" required maxlength="180" value="${escape(project?.name)}"></label>
       <label>Périmètre<select name="perimeter" required><option value="">Sélectionner un périmètre</option>${[...perimeters].map(([key, label]) =>
         `<option value="${key}" ${key === perimeter ? 'selected' : ''}>${label}</option>`).join('')}</select></label>
+      <label>Date de création du sujet<input name="createdOn" type="date" value="${escape(creationDate)}"${project ? '' : ' required'}></label>
+      <div class="weekly-fields">
+        <label>État<select name="subjectState"><option value="">Non renseigné</option>${[...subjectStates].map(([key, label]) =>
+          `<option value="${key}" ${key === project?.subjectState ? 'selected' : ''}>${label}</option>`).join('')}</select></label>
+        <div data-weekly-blocked-date hidden><label>Date de début du blocage<input name="blockedSince" type="date" value="${escape(project?.blockedSince)}"></label></div>
+      </div>
       <div class="weekly-fields">${roles.map(([key, label, defaultWork]) => `<fieldset><legend>${label}</legend><label>Nom<input name="${key}" list="weekly-members" maxlength="120" value="${escape(project?.[key])}"></label><label>Responsabilité<input name="responsibility-${key}" maxlength="240" placeholder="${escape(defaultWork)}" value="${escape(project?.roleResponsibilities?.[key])}"></label></fieldset>`).join('')}</div>
       <datalist id="weekly-members"></datalist><div class="weekly-fields">
       ${checklist('parts', 'Pièces associées', data.parts, project?.parts)}
@@ -1152,11 +1418,20 @@
       if (!name) throw new Error('Renseignez le nom du projet.');
       const perimeter = fields.get('perimeter');
       if (!perimeters.has(perimeter)) throw new Error('Sélectionnez un périmètre.');
+      const state = fields.get('subjectState');
+      if (state && !subjectStates.has(state)) throw new Error('Sélectionnez un état valide.');
+      const blockedSince = state === 'blocked' ? fields.get('blockedSince') : '';
+      if (state === 'blocked' && !blockedSince) throw new Error('Renseignez la date de début du blocage.');
       const current = project ? findProject(project.id) : null;
       if (project && !current) throw new Error('Ce projet est introuvable.');
       const record = current || {id: newId(), meetings: []};
+      if (state || subjectStates.has(record.subjectState)) {
+        record.subjectState = state;
+        record.blockedSince = blockedSince;
+      }
       Object.assign(record, {
-        name, perimeter, parts: fields.getAll('parts'), moulds: fields.getAll('moulds'), machines: fields.getAll('machines'),
+        name, perimeter, createdOn: fields.get('createdOn'),
+        parts: fields.getAll('parts'), moulds: fields.getAll('moulds'), machines: fields.getAll('machines'),
         repairs: fields.getAll('repairs'), purchases: fields.getAll('purchases')
       });
       for (const [key] of roles) record[key] = fields.get(key).trim();
@@ -1169,6 +1444,16 @@
       if (activePerimeter) activePerimeter = perimeter;
       selectedId = returnToList || weekDate ? null : record.id;
     });
+    const state = dialog.querySelector('[name="subjectState"]');
+    const blockedSince = dialog.querySelector('[name="blockedSince"]');
+    const updateBlockedSince = () => {
+      const blocked = state.value === 'blocked';
+      blockedSince.closest('[data-weekly-blocked-date]').hidden = !blocked;
+      blockedSince.disabled = !blocked;
+      blockedSince.required = blocked;
+    };
+    state.addEventListener('change', updateBlockedSince);
+    updateBlockedSince();
     const members = dialog.querySelector('#weekly-members');
     window.MoldCloud?.listActiveMembers?.().then(items => {
       members.innerHTML = items.map(member => `<option value="${escape(member.display_name)}"></option>`).join('');
@@ -1260,13 +1545,33 @@
   render = () => {
     renderBase();
     updateButton();
-    if (view === 'dashboard' || view === 'mine') content.insertAdjacentHTML('beforeend', personalWeeklyTopics());
+    if (view === 'dashboard') content.insertAdjacentHTML('afterbegin', personalWeeklyTopics() + dashboardActionTimeline());
+    if (view === 'mine') content.insertAdjacentHTML('beforeend', personalWeeklyTopics());
     if (view === 'reports' && selectedId) loadWeeklyAttachments();
+    const projectId = view === 'reports' ? selectedId : null;
+    if (requirementsProjectId !== projectId) {
+      requirementsProjectId = projectId;
+      refreshRequirements(projectId).catch(() => {});
+      refreshActualProduction(projectId).catch(() => {});
+    }
   };
-  window.addEventListener('toolmanager-role-ready', () => { if (['reports', 'dashboard', 'mine'].includes(view)) render(); });
+  window.addEventListener('toolmanager-role-ready', () => {
+    requirementsProjectId = null;
+    if (['reports', 'dashboard', 'mine'].includes(view)) render();
+  });
   window.addEventListener('toolmanager-logged-out', () => {
+    sharedRequirements.clear();
+    actualProductionByProject.clear();
+    dashboardActor = null;
+    requirementsProjectId = null;
     if (dialog.open) dialog.close();
     if (view === 'reports') render();
+  });
+  window.addEventListener('focus', () => {
+    if (view === 'reports' && !dialog.open) {
+      refreshRequirements(selectedId).catch(() => {});
+      refreshActualProduction(selectedId).catch(() => {});
+    }
   });
 
   document.addEventListener('click', event => {
@@ -1303,6 +1608,18 @@
       return;
     }
     if (event.target.closest('[data-weekly-export]')) { showWeeklyExport(); return; }
+    const toggleProblemSection = event.target.closest('[data-weekly-toggle-problem-section]');
+    if (toggleProblemSection && selectedMeetingId) {
+      const body = content.querySelector('#weekly-problem-section-body');
+      const editing = body.querySelector('.weekly-cell-form [data-weekly-field-input]');
+      if (editing) { editing.focus(); return; }
+      body.hidden = !body.hidden;
+      if (body.hidden) collapsedProblemSections.add(selectedMeetingId);
+      else collapsedProblemSections.delete(selectedMeetingId);
+      toggleProblemSection.setAttribute('aria-expanded', String(!body.hidden));
+      toggleProblemSection.textContent = body.hidden ? '▸ Déplier les problèmes' : '▾ Replier les problèmes';
+      return;
+    }
     const toggleProblem = event.target.closest('[data-weekly-toggle-problem]');
     if (toggleProblem && selectedMeetingId) {
       const row = toggleProblem.closest('[data-weekly-problem]');
@@ -1315,6 +1632,8 @@
       else ids.delete(row.dataset.weeklyProblem);
       toggleProblem.setAttribute('aria-expanded', String(!collapsed));
       toggleProblem.textContent = collapsed ? '▸ Déplier' : '▾ Replier';
+      row.toggleAttribute('data-collapsed', collapsed);
+      row.cells[0].colSpan = collapsed ? row.cells.length : 1;
       row.querySelectorAll('[data-weekly-problem-detail]').forEach(cell => cell.toggleAttribute('inert', collapsed));
       return;
     }
@@ -1336,6 +1655,14 @@
       return;
     }
     const project = findProject(selectedId);
+    if (event.target.closest('[data-weekly-edit-production]')) {
+      if (project) editActualProduction(project.id);
+      return;
+    }
+    if (event.target.closest('[data-weekly-edit-requirements]')) {
+      if (project) void editRequirements(project.id);
+      return;
+    }
     const previewReport = event.target.closest('[data-weekly-preview-report]');
     const deleteReport = event.target.closest('[data-weekly-delete-report]');
     if (deleteReport) {
@@ -1449,10 +1776,26 @@
     if (view === 'reports' && !findProject(selectedId)) render();
   });
   content.addEventListener('dblclick', event => {
+    const production = event.target.closest('[data-weekly-production-field]');
+    if (production && selectedId) {
+      editActualProduction(selectedId, production.dataset.weeklyProductionField);
+      return;
+    }
+    const field = event.target.closest('[data-weekly-requirement-field]');
+    if (field && selectedId) {
+      void editRequirements(selectedId, field.dataset.weeklyRequirementField);
+      return;
+    }
     const cell = event.target.closest('[data-weekly-note]');
     if (cell && !event.target.closest('.weekly-cell-form, .weekly-photos, .weekly-add-photos, [data-weekly-toggle-problem]')) startCellEdit(cell);
   });
   content.addEventListener('change', event => {
+    if (view === 'dashboard' && event.target.matches('[data-weekly-dashboard-actor]')) {
+      dashboardActor = event.target.value;
+      event.target.closest('.weekly-dashboard-planning').outerHTML = dashboardActionTimeline();
+      content.querySelector('[data-weekly-dashboard-actor]')?.focus();
+      return;
+    }
     if (view === 'reports' && event.target.matches('[data-weekly-filter-week]')) {
       selectedWeek = event.target.value;
       render();
@@ -1464,7 +1807,18 @@
     }
   });
   content.addEventListener('keydown', event => {
-    if (event.key !== 'Enter' || !event.target.matches('[data-weekly-note]')) return;
+    if (event.key !== 'Enter') return;
+    if (event.target.matches('[data-weekly-production-field]') && selectedId) {
+      event.preventDefault();
+      editActualProduction(selectedId, event.target.dataset.weeklyProductionField);
+      return;
+    }
+    if (event.target.matches('[data-weekly-requirement-field]') && selectedId) {
+      event.preventDefault();
+      void editRequirements(selectedId, event.target.dataset.weeklyRequirementField);
+      return;
+    }
+    if (!event.target.matches('[data-weekly-note]')) return;
     event.preventDefault();
     startCellEdit(event.target);
   });

@@ -37,6 +37,7 @@ window.MoldCloud = (() => {
     if (!response.ok) {
       const requestError = new Error(body?.msg || body?.message || body?.error_description || 'Erreur réseau');
       requestError.status = response.status;
+      requestError.code = body?.code;
       throw requestError;
     }
     return body;
@@ -426,6 +427,39 @@ window.MoldCloud = (() => {
     return request('/rest/v1/toolmanager_members?active=eq.true&select=user_id,display_name&order=display_name.asc');
   }
 
+  async function getWeeklyRequirements(projectId) {
+    const filter = encodeURIComponent('eq.' + projectId);
+    const rows = await request(`/rest/v1/toolmanager_weekly_requirements?project_id=${filter}&select=deadline,quantity,project_amount_cents&limit=1`);
+    const row = rows?.[0];
+    return row ? {deadline: row.deadline, quantity: row.quantity, projectAmountCents: row.project_amount_cents} : null;
+  }
+
+  async function saveWeeklyRequirements(projectId, targets) {
+    await request('/rest/v1/rpc/toolmanager_save_weekly_requirements', {
+      method: 'POST',
+      body: JSON.stringify({
+        p_project_id: projectId,
+        p_deadline: targets.deadline || null,
+        p_quantity: targets.quantity,
+        p_project_amount_cents: targets.projectAmountCents
+      })
+    });
+  }
+
+  async function getWeeklyActualProduction(projectId) {
+    const filter = encodeURIComponent('eq.' + projectId);
+    const rows = await request(`/rest/v1/toolmanager_weekly_production_actual?project_id=${filter}&select=quantity,recorded_at&limit=1`);
+    const row = rows?.[0];
+    return row ? {quantity: row.quantity, recordedAt: row.recorded_at} : null;
+  }
+
+  async function saveWeeklyActualProduction(projectId, production) {
+    await request('/rest/v1/rpc/toolmanager_save_weekly_production_actual', {
+      method: 'POST',
+      body: JSON.stringify({p_project_id: projectId, p_quantity: production.quantity, p_recorded_at: production.recordedAt})
+    });
+  }
+
   async function listMessages() {
     if (!enabled || !session || !member) return [];
     const userId = encodeURIComponent(session.user.id);
@@ -770,6 +804,10 @@ window.MoldCloud = (() => {
     reviewPressProjectTicket,
     deletePressProjectTicket,
     listActiveMembers,
+    getWeeklyRequirements,
+    saveWeeklyRequirements,
+    getWeeklyActualProduction,
+    saveWeeklyActualProduction,
     listMessages,
     listChatConversations,
     listChatHistory,
