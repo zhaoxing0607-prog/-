@@ -14,6 +14,9 @@
   const messages = new Map(), drafts = new Map(), photoDrafts = new Map(), photoUrls = new Map();
   const photoTypes = ['image/jpeg','image/png','image/webp'];
   const photoLimit = 5 * 1024 * 1024;
+  const hiddenContactNames = new Set(['anne coustal', 'bruno', 'julien denize', 'patrick fauconnier']);
+  const isHiddenContact = name => hiddenContactNames.has(String(name ?? '').normalize('NFD')
+    .replace(/\p{Diacritic}/gu, '').trim().replace(/\s+/g, ' ').toLowerCase());
 
   function closeMailbox() {
     generation++;
@@ -49,10 +52,12 @@
   }
 
   function contacts() {
-    const byId = new Map(members.filter(member => member.user_id !== userId)
+    const hiddenIds = new Set(members.filter(member => isHiddenContact(member.display_name)).map(member => member.user_id));
+    const byId = new Map(members.filter(member => member.user_id !== userId && !hiddenIds.has(member.user_id))
       .map(member => [member.user_id, {id:member.user_id, name:member.display_name || 'Collègue', active:true}]));
     for (const summary of summaries) {
-      if (summary.peer_id === userId) continue;
+      if (summary.peer_id === userId || hiddenIds.has(summary.peer_id) ||
+        (!byId.has(summary.peer_id) && isHiddenContact(summary.peer_name))) continue;
       const peer = byId.get(summary.peer_id) || {id:summary.peer_id, name:summary.peer_name || 'Collègue', active:false};
       byId.set(peer.id, {...peer, last:summary.last_message_at, unread:Number(summary.unread_count) || 0});
     }

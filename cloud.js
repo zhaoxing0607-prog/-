@@ -481,6 +481,13 @@ window.MoldCloud = (() => {
     });
   }
 
+  async function deleteWeeklyProductionReading(projectId, readingId) {
+    await request('/rest/v1/rpc/toolmanager_delete_weekly_production_reading', {
+      method: 'POST',
+      body: JSON.stringify({p_project_id: projectId, p_reading_id: readingId})
+    });
+  }
+
   async function listMessages() {
     if (!enabled || !session || !member) return [];
     const userId = encodeURIComponent(session.user.id);
@@ -830,6 +837,7 @@ window.MoldCloud = (() => {
     listWeeklyProductionReadings,
     addWeeklyProductionReading,
     updateWeeklyProductionReading,
+    deleteWeeklyProductionReading,
     listMessages,
     listChatConversations,
     listChatHistory,

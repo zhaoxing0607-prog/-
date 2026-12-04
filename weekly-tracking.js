@@ -40,15 +40,17 @@
   const canManageProjectReports = () => canEdit() && Boolean(window.MoldCloud?.canManageAttachments?.());
   const isWeeklyDocument = attachment => attachment.bucket === 'achat-attachments';
   const perimeters = new Map([['viry', 'Périmètre Viry'], ['creil', 'Périmètre Creil']]);
-  const subjectStates = new Map([['development', 'En développement'], ['blocked', 'Production bloquée'], ['resolved', 'Résolu']]);
+  const subjectStates = new Map([['development', 'En développement'], ['blocked', 'Production bloquée'], ['resolved', 'Résolu'], ['dispo', 'Dispo']]);
   const exportGroups = [...perimeters, ['', 'À classer']];
   let selectedId = null;
   let selectedMeetingId = null;
   let selectedWeek = '';
   const collapsedProblems = new Map();
+  const problemToggleLabel = collapsed => collapsed ? '▸ Afficher les détails' : '▾ Masquer les détails';
   const collapsedProblemSections = new Set();
   const sharedRequirements = new Map();
   const actualProductionByProject = new Map();
+  const pendingProductionDeletes = new Set();
   let requirementsProjectId = null;
   let activePerimeter = '';
   let dashboardActor = null;
@@ -73,12 +75,15 @@
     .weekly-project-targets {list-style:none;padding:0;margin:0;display:grid;grid-template-columns:repeat(auto-fit,minmax(min(210px,100%),1fr));gap:10px;font-size:12px}
     .weekly-project-targets li {display:grid;gap:4px;padding:9px 10px;border:1px solid #e0ebe4;border-radius:8px;background:#fff}
     .weekly-project-targets strong {color:#123e2f;font-size:15px}
-    .weekly-project-targets :is([data-weekly-requirement-field],[data-weekly-production-field]) {cursor:text}
-    .weekly-project-targets :is([data-weekly-requirement-field],[data-weekly-production-field]):is(:hover,:focus-visible) {background:#eef6f1}
+    :is([data-weekly-requirement-field],[data-weekly-production-field]) {cursor:text}
+    :is([data-weekly-requirement-field],[data-weekly-production-field]):is(:hover,:focus-visible) {background:#eef6f1}
     .weekly-actual-production {margin-top:10px;padding-top:10px;border-top:1px solid #d9e5de}
     .weekly-production-history {margin-top:10px}
     .weekly-production-history table {min-width:0}
     .weekly-production-history :is(th,td) {padding:8px 10px}
+    .weekly-reading-actions {display:flex;align-items:flex-start;flex-wrap:wrap;gap:8px 12px}
+    .weekly-reading-edit summary {cursor:pointer;color:#155740;font-weight:700}
+    .weekly-reading-edit-menu {display:grid;justify-items:start;gap:6px;padding:8px 0}
     .weekly-production-inline {display:grid;gap:6px}
     .weekly-production-inline input {width:100%;min-width:0;padding:5px 7px;border:1px solid #acc6b7;border-radius:6px;font:inherit}
     .weekly-production-inline-actions {display:flex;gap:6px;flex-wrap:wrap}
@@ -105,6 +110,7 @@
     .weekly-action-timeline td {text-align:center;border-bottom:1px solid #d9e5de}
     .weekly-timeline-marker,.weekly-timeline-unplanned {overflow-wrap:anywhere}
     .weekly-timeline-marker summary {display:list-item;padding:6px 9px;border-radius:6px;background:#d9eee2;color:#11452f;cursor:pointer;font-weight:700}
+    .weekly-timeline-marker[data-pending] summary {background:#fbe2e0;color:#8f2924}
     .weekly-timeline-marker .weekly-timeline-tasks {text-align:left}
     .weekly-timeline-unplanned {margin-top:12px;padding:8px 12px;border:1px solid #d9e5de;border-radius:8px;background:#fff}
     .weekly-timeline-unplanned summary {cursor:pointer;color:#11452f;font-weight:700}
@@ -145,7 +151,12 @@
     [data-weekly-planning]:empty {display:none}
     .weekly-resolution-marker {display:grid;gap:3px;padding:6px 9px;border-radius:6px;background:#fff0d7;color:#76420c;text-align:left;overflow-wrap:anywhere}
     .weekly-production-deadline-marker {display:block;padding:6px 9px;border-radius:6px;background:#e8f1fa;color:#24567c;font-weight:700;text-align:left}
+    .weekly-production-deadline-marker span {display:block;font-size:.8em}
+    .weekly-production-deadline-marker time {white-space:nowrap}
     .weekly-resolution-marker + .weekly-resolution-marker {margin-top:5px}
+    .weekly-resolution-marker[data-done] {background:#e2f2e7;color:#165636}
+    .weekly-timeline-problem-link {font:inherit;color:inherit;background:none;border:0;padding:0;text-align:left;text-decoration:underline;cursor:pointer;overflow-wrap:anywhere}
+    .weekly-meeting-table td:first-child {scroll-margin-top:130px}
     .weekly-resolution-summary {display:grid;gap:4px;margin-top:6px;color:#42574d;font-size:11px;line-height:1.35}
     .weekly-resolution-summary .is-overdue {color:#962f26}
     .weekly-meeting-planning .weekly-action-timeline :is(th,td) {padding:5px 8px}
@@ -183,13 +194,20 @@
     .weekly-meeting-support h4 {margin:0 0 4px;font-size:14px}
     .weekly-meeting-support p {margin:4px 0}
     .weekly-meeting-support .weekly-fields {grid-template-columns:repeat(auto-fit,minmax(min(135px,100%),1fr));gap:8px}
-    .weekly-problem-toggle {display:block;margin-top:6px}
+    .weekly-problem-toggle {display:inline-flex;align-items:center;justify-content:center;min-height:40px;inline-size:11.5rem;max-inline-size:100%;padding:6px 10px;border:1px solid #155740;border-radius:7px;background:#155740;color:#fff;font:inherit;font-weight:700;text-align:center;white-space:normal;cursor:pointer}
+    .weekly-problem-toggle:hover {box-shadow:0 0 0 2px #b6d6c6}
+    .weekly-problem-toggle:focus-visible {outline:2px solid #155740;outline-offset:3px}
+    .weekly-problem-row-controls {display:flex;flex-wrap:wrap;align-items:center;gap:8px 12px;max-width:100%;margin-top:8px}
+    .weekly-problem-row-controls .weekly-problem-toggle {margin:0}
+    .weekly-problem-row-state {display:grid;gap:3px;min-width:0}
+    .weekly-meeting-table tr[data-collapsed] .weekly-problem-row-controls {margin-top:0}
     .weekly-meeting-table td[data-weekly-problem-detail][inert] {display:none}
     .weekly-meeting-table tr[data-weekly-problem][data-collapsed] > td:first-child {padding-block:9px}
     .weekly-meeting-table tr[data-collapsed] .weekly-problem-row-head {display:flex;align-items:center;justify-content:space-between;gap:12px}
     .weekly-meeting-table tr[data-collapsed] .weekly-problem-title {min-width:0;overflow-wrap:anywhere}
     .weekly-meeting-table tr[data-collapsed] .weekly-problem-title > [data-weekly-note-text] {font-size:14px;white-space:normal}
-    .weekly-meeting-table tr[data-collapsed] .weekly-problem-toggle {margin:0;flex:none}
+    .weekly-meeting-table tr[data-collapsed] .weekly-problem-row-head {flex-wrap:wrap}
+    .weekly-meeting-table tr[data-collapsed] .weekly-problem-toggle {margin:0;max-width:100%}
     .weekly-meeting-table:has(tr[data-collapsed]):not(:has(tr[data-weekly-problem]:not([data-collapsed]))) {min-width:0}
     .weekly-meeting-table:has(tr[data-collapsed]):not(:has(tr[data-weekly-problem]:not([data-collapsed]))) thead {display:none}
     .weekly-meeting-note {min-width:130px;white-space:pre-wrap;overflow-wrap:anywhere}
@@ -235,6 +253,7 @@
     .weekly-subject-state[data-state="development"] {background:#e8f1fa;color:#24567c}
     .weekly-subject-state[data-state="blocked"] {background:#fde7e5;color:#8f2924}
     .weekly-subject-state[data-state="resolved"] {background:#e2f2e7;color:#165636}
+    .weekly-subject-state[data-state="dispo"] {background:#d7efe5;color:#11452f}
     .weekly-subject-blocked-since {display:block;margin-top:4px;font-size:11px;color:#42574d}
     .weekly-subject-table .weekly-project-link {font-size:14px}
     #content .weekly-stack dt {font-weight:700}
@@ -755,42 +774,66 @@
     ));
   }
 
+  const productionClock = new Intl.DateTimeFormat('fr-FR', {timeZone:'Europe/Paris', year:'numeric', month:'2-digit', day:'2-digit', hour:'2-digit', minute:'2-digit', hourCycle:'h23'});
+  function productionDateTime(value, keepDateOnly = true) {
+    const instant = new Date(value || NaN);
+    if (!Number.isFinite(instant.getTime())) return {date:'', time:''};
+    const iso = instant.toISOString();
+    if (keepDateOnly && iso.endsWith('T00:00:00.000Z')) return {date:iso.slice(0,10), time:''};
+    const parts = Object.fromEntries(productionClock.formatToParts(instant).map(({type,value}) => [type,value]));
+    return {date:`${parts.year.padStart(4,'0')}-${parts.month}-${parts.day}`, time:`${parts.hour}:${parts.minute}`};
+  }
+
+  function productionTimestamp(date, time = '') {
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(date || '')) throw new Error('Renseignez une date de relevé valide.');
+    const midnight = new Date(`${date}T00:00:00Z`);
+    if (!Number.isFinite(midnight.getTime()) || midnight.toISOString().slice(0,10) !== date) throw new Error('Renseignez une date de relevé valide.');
+    if (!time) return midnight.toISOString();
+    if (!/^(?:[01]\d|2[0-3]):[0-5]\d$/.test(time)) throw new Error('Renseignez une heure de relevé valide.');
+    const wall = Date.parse(`${date}T${time}:00Z`);
+    // Paris uses UTC+01:00 or UTC+02:00. Validate against the zone, including clock changes.
+    for (const offset of [2, 1]) {
+      const candidate = new Date(wall - offset * 3600000).toISOString();
+      const local = productionDateTime(candidate, false);
+      if (local.date === date && local.time === time) return candidate;
+    }
+    throw new Error('Cette heure n’existe pas à Paris à cette date. Choisissez une autre heure.');
+  }
+
   function actualProductionValues(production) {
-    if (!production) return ['—', '—', '—'];
-    const recorded = new Date(production.recordedAt);
-    const date = Number.isFinite(recorded.getTime()) ? recorded.toISOString().slice(0, 10) : '';
+    const {date, time} = productionDateTime(production.recordedAt);
     return [
       escape(production.reference || '—'),
       Number(production.quantity).toLocaleString('fr-FR') + ' pièces',
-      date ? `<time datetime="${date}">${shortDate(date)}</time>` : '—'
+      date ? `<time datetime="${date}">${shortDate(date)}</time>` : '—',
+      time || 'Non renseignée'
     ];
   }
 
-  function productionHistoryMarkup(readings) {
+  function productionHistoryMarkup(readings, editable) {
     if (!readings.length) return '<p class="sub">Aucun relevé de production enregistré.</p>';
     return `<table aria-label="Historique des relevés de production">
-      <thead><tr><th scope="col">Référence</th><th scope="col">Quantité produite</th><th scope="col">Date du relevé</th></tr></thead>
+      <thead><tr><th scope="col">Référence</th><th scope="col">Quantité produite</th><th scope="col">Date du relevé</th><th scope="col">Heure du relevé</th>${editable ? '<th scope="col">Actions</th>' : ''}</tr></thead>
       <tbody>${readings.map(reading => {
-        const [reference, quantity, recorded] = actualProductionValues(reading);
-        return `<tr><td>${reference}</td><td>${quantity}</td><td>${recorded}</td></tr>`;
+        const [reference, quantity, recorded, time] = actualProductionValues(reading);
+        const fields = [['actualReference', 'Référence', reference], ['actualQuantity', 'Quantité produite', quantity],
+          ['actualRecordedAt', 'Date du relevé', recorded], ['actualTime', 'Heure du relevé (Paris)', time]];
+        const cell = (field, label, value) => `<td${editable && reading.id != null ? ` data-weekly-production-field="${field}" data-weekly-reading-id="${escape(reading.id)}" data-weekly-production-label="${label}" tabindex="0" title="Cliquez ou appuyez sur Entrée pour modifier"` : ''}><span data-weekly-production-value>${value}</span></td>`;
+        const remove = reading.id != null ? `<button type="button" class="relation-link weekly-remove-problem" style="color:#9b352e !important" data-weekly-delete-production="${escape(reading.id)}">Supprimer</button>` : '';
+        const edit = editable && reading.id != null ? `<details class="weekly-reading-edit"><summary>Modifier</summary>
+          <div class="weekly-reading-edit-menu">${fields.map(([field, label]) => `<button type="button" class="relation-link" data-weekly-edit-reading-field="${field}">${label}</button>`).join('')}</div></details>` : '';
+        return `<tr>${fields.map(args => cell(...args)).join('')}${editable ? `<td><div class="weekly-reading-actions">${edit}${remove}</div></td>` : ''}</tr>`;
       }).join('')}</tbody></table>`;
   }
 
   function actualProductionMarkup(project) {
     const readings = actualProductionByProject.get(project.id) || [];
-    const [reference, quantity, recorded] = actualProductionValues(readings[0]);
     const editable = canEditActualProduction(project);
-    const edit = field => editable ? ` data-weekly-production-field="${field}" tabindex="0" title="Cliquez ou appuyez sur Entrée pour modifier"` : '';
     const pilot = project.pilot?.trim();
     return `<div class="weekly-actual-production">
       <div class="card-head"><div><h5>Suivi de production</h5><span class="weekly-requirements-assignee">À renseigner par : ${pilot ? escape(pilot) + ' (pilote production)' : 'Pilote production'}</span></div>
       ${editable ? '<button type="button" class="link-btn" data-weekly-edit-production>＋ Ajouter un relevé</button>' : ''}</div>
-      <ul class="weekly-project-targets">
-        <li${edit('actualReference')}><span>Référence</span><strong>${reference}</strong></li>
-        <li${edit('actualQuantity')}><span>Quantité produite</span><strong>${quantity}</strong></li>
-        <li${edit('actualRecordedAt')}><span>Date du relevé</span><strong>${recorded}</strong></li>
-      </ul>
-      <div class="weekly-production-history">${productionHistoryMarkup(readings)}</div>
+      <div class="weekly-production-history">${productionHistoryMarkup(readings, editable)}</div>
     </div>`;
   }
 
@@ -845,12 +888,10 @@
     if (cloud.getUserId() !== userId || actualProductionByProject.get(projectId) !== previous) return;
     actualProductionByProject.set(projectId, readings);
     if (view === 'reports' && selectedId === projectId) {
-      const values = actualProductionValues(readings[0]);
-      content.querySelectorAll('.weekly-actual-production .weekly-project-targets li > strong').forEach((value, index) => {
-        if (value.innerHTML !== values[index]) value.innerHTML = values[index];
-      });
       const history = content.querySelector('.weekly-production-history');
-      if (history) history.innerHTML = productionHistoryMarkup(readings);
+      if (history && !history.querySelector('.weekly-production-inline')) {
+        history.innerHTML = productionHistoryMarkup(readings, canEditActualProduction(findProject(projectId)));
+      }
     }
   }
 
@@ -864,7 +905,8 @@
     </table></div>`;
   }
 
-  function actionTimeline(problems, {title = 'Planning des actions', controls = '', productionDeadline} = {}) {
+  function actionTimeline(problems, {title = 'Planning des actions', controls = '', productionDeadline, linkProblems = false} = {}) {
+    const problemIndexes = new Map(problems.map((problem, index) => [problem, index]));
     const weeks = new Map();
     const resolutions = new Map();
     for (const problem of problems) {
@@ -882,7 +924,7 @@
         if (!weeks.has(week)) weeks.set(week, new Map());
         const people = weeks.get(week);
         if (!people.has(actor)) people.set(actor, []);
-        people.get(actor).push([action, problem.issues]);
+        people.get(actor).push([action, problem]);
       }
     }
     const deadlineWeek = /^\d{4}-\d{2}-\d{2}$/.test(productionDeadline || '') ? weekLabel(productionDeadline) : '—';
@@ -891,17 +933,26 @@
     const orderedWeeks = [...new Set([...weeks.keys(), ...resolutions.keys(), ...(hasDeadline ? [deadlineWeek] : [])])].filter(Boolean).sort();
     const actors = [...new Set(orderedWeeks.flatMap(week => [...(weeks.get(week)?.keys() || [])]))];
     const unplanned = weeks.get('');
-    const taskList = tasks => `<ul class="weekly-timeline-tasks">${tasks.map(([action, issue]) =>
-      `<li>${escape(action.text || 'Action à préciser')}${issue ? ` <span class="sub">· ${escape(issue)}</span>` : ''} ${actionState(action)}</li>`).join('')}</ul>`;
-    const resolutionRow = resolutions.size ? `<tr><th scope="row">Résolutions prévues</th>${orderedWeeks.map(week => `<td>${(resolutions.get(week) || []).slice().sort((a,b) => a.resolutionDueDate.localeCompare(b.resolutionDueDate)).map(problem => `<div class="weekly-resolution-marker"><strong><time datetime="${escape(problem.resolutionDueDate)}">${escape(fieldDisplay(problem, 'resolutionDueDate'))}</time></strong><span>${escape(problem.issues || 'Problème')}</span></div>`).join('')}</td>`).join('')}</tr>` : '';
+    const isDone = problem => problemStateLabel(problem.problemState) === 'Terminé';
+    const doneBadge = problem => isDone(problem) ? ' <span class="weekly-problem-state" data-tone="done">✓ Terminé</span>' : '';
+    const problemLink = problem => {
+      const title = escape(problem.issues || 'Problème');
+      return linkProblems ? `<button type="button" class="weekly-timeline-problem-link" data-weekly-jump-problem="${problemIndexes.get(problem)}">${title}</button>` : title;
+    };
+    const taskList = tasks => `<ul class="weekly-timeline-tasks">${tasks.map(([action, problem]) =>
+      `<li>${escape(action.text || 'Action à préciser')}${problem.issues ? ` <span class="sub">· ${problemLink(problem)}${doneBadge(problem)}</span>` : ''} ${actionState(action)}</li>`).join('')}</ul>`;
+    const resolutionRow = resolutions.size ? `<tr><th scope="row">Résolutions prévues</th>${orderedWeeks.map(week => `<td>${(resolutions.get(week) || []).slice().sort((a,b) => a.resolutionDueDate.localeCompare(b.resolutionDueDate)).map(problem => `<div class="weekly-resolution-marker"${isDone(problem) ? ' data-done' : ''}><strong><time datetime="${escape(problem.resolutionDueDate)}">${escape(fieldDisplay(problem, 'resolutionDueDate'))}</time></strong><span>${problemLink(problem)}${doneBadge(problem)}</span></div>`).join('')}</td>`).join('')}</tr>` : '';
     const deadlineRow = hasDeadline ? `<tr><th scope="row">Date limite de production</th>${orderedWeeks.map(week =>
-      `<td>${week === deadlineWeek ? `<time class="weekly-production-deadline-marker" datetime="${escape(productionDeadline)}">${escape(shortDate(productionDeadline))}</time>` : ''}</td>`).join('')}</tr>` : '';
+      `<td>${week === deadlineWeek ? `<div class="weekly-production-deadline-marker"><span>Date limite de production</span><time datetime="${escape(productionDeadline)}">${escape(shortDate(productionDeadline))}</time></div>` : ''}</td>`).join('')}</tr>` : '';
     const timeline = orderedWeeks.length ? `<p class="sub">Semaines planifiées, de gauche à droite.${actors.length ? ' Cliquez sur un repère pour afficher les actions.' : ''}${resolutions.size ? ' Les dates de résolution sont indiquées en orange.' : ''}</p>
       <div class="weekly-timeline-scroll" tabindex="0" role="region" aria-label="Frise des semaines planifiées"><table class="weekly-action-timeline" aria-label="Planning des actions et des échéances par semaine">
       <thead><tr><th scope="col">Acteur</th>${orderedWeeks.map(week => `<th scope="col">${escape(week)}</th>`).join('')}</tr></thead>
       <tbody>${deadlineRow}${resolutionRow}${actors.map(actor => `<tr><th scope="row">${escape(actor)}</th>${orderedWeeks.map(week => {
         const tasks = weeks.get(week)?.get(actor);
-        return `<td>${tasks ? `<details class="weekly-timeline-marker"><summary aria-label="${escape(`${actor} · ${week} · ${tasks.length} action(s)`)}">${tasks.length} action${tasks.length > 1 ? 's' : ''}</summary>${taskList(tasks)}</details>` : ''}</td>`;
+        if (!tasks?.length) return '<td></td>';
+        const pending = tasks.filter(([action]) => action.completed !== true).length;
+        const status = pending ? `${pending} à faire` : '✓ Terminées';
+        return `<td><details class="weekly-timeline-marker"${pending ? ' data-pending' : ''}><summary aria-label="${escape(`${actor} · ${week} · ${tasks.length} action(s) · ${status}`)}">${tasks.length} action${tasks.length > 1 ? 's' : ''} · ${status}</summary>${taskList(tasks)}</details></td>`;
       }).join('')}</tr>`).join('')}</tbody></table></div>` : '';
     const heading = controls ? `<div class="card-head"><h4>${title}</h4>${controls}</div>` : `<h4>${title}</h4>`;
     return `<section class="weekly-role-summary weekly-meeting-planning${controls ? ' weekly-dashboard-planning' : ''}" aria-label="${title}">${heading}${timeline}
@@ -913,9 +964,17 @@
     ? [meeting, ...(meeting.additionalProblems || [])]
     : meeting.additionalProblems || [];
 
+  function selectMeeting(meeting) {
+    selectedMeetingId = meeting?.id || null;
+    if (!selectedMeetingId) return;
+    collapsedProblemSections.delete(selectedMeetingId);
+    collapsedProblems.set(selectedMeetingId, new Set(problemsForMeeting(meeting)
+      .map(problem => problem === meeting ? '' : problem.id)));
+  }
+
   function meetingActionTimeline(project, problems) {
     const productionDeadline = (sharedRequirements.get(project.id) || project.productionTargets)?.deadline;
-    return actionTimeline(problems, {productionDeadline});
+    return actionTimeline(problems, {productionDeadline, linkProblems:true});
   }
 
   function refreshMeetingPlanning(project) {
@@ -954,9 +1013,12 @@
               if (key === 'issues') return `<td role="cell" data-field-label="${label}" class="weekly-meeting-note" colspan="${collapsed ? problemColumns.length + Number(editable) : 1}">
                 <div class="weekly-problem-row-head">
                   <div class="weekly-problem-title"${editAttrs(key, label)}>${note(key)}</div>
-                  <button type="button" class="relation-link weekly-problem-toggle" data-weekly-toggle-problem aria-expanded="${!collapsed}">${collapsed ? '▸ Déplier' : '▾ Replier'}</button>
+                  <div class="weekly-problem-row-controls">
+                    <div class="weekly-problem-row-state"${editAttrs('problemState', 'État du problème')}><span class="weekly-problem-meta-label">État du problème</span>${note('problemState')}</div>
+                    <button type="button" class="weekly-problem-toggle" data-weekly-toggle-problem aria-expanded="${!collapsed}">${problemToggleLabel(collapsed)}</button>
+                  </div>
                 </div>
-                <div class="weekly-problem-meta"${detail}>${problemSummaryFields.map(([fieldKey, fieldLabel]) => `<div${editAttrs(fieldKey, fieldLabel)}><span class="weekly-problem-meta-label">${fieldLabel}</span>${note(fieldKey)}</div>`).join('')}</div>
+                <div class="weekly-problem-meta"${detail}>${problemSummaryFields.filter(([fieldKey]) => fieldKey !== 'problemState').map(([fieldKey, fieldLabel]) => `<div${editAttrs(fieldKey, fieldLabel)}><span class="weekly-problem-meta-label">${fieldLabel}</span>${note(fieldKey)}</div>`).join('')}</div>
               </td>`;
               if (key === 'actions') return `<td role="cell" data-field-label="${label}"${detail}><div>${actionCell(problem, project, editable)}</div></td>`;
               return `<td role="cell" data-field-label="${label}" class="weekly-meeting-note"${detail}${editAttrs(key, label)}>${note(key)}${photoFields.has(key) ? meetingPhotos(meeting, problem, key) : ''}</td>`;
@@ -1315,7 +1377,7 @@
       try { save(); }
       catch (error) { current[key] = previous; toast(error.message); return; }
       finish();
-      if (key === 'resolutionDueDate' && selectedMeetingId === meetingId) {
+      if (['resolutionDueDate', 'problemState', 'issues'].includes(key) && selectedMeetingId === meetingId) {
         refreshMeetingPlanning(findProject(selectedId));
       }
       toast('Enregistrement effectué');
@@ -1412,21 +1474,54 @@
     dialog.querySelector('form').elements.namedItem(focusField)?.focus();
   }
 
+  async function deleteActualProductionReading(project, readingId, button) {
+    if (!canEditActualProduction(project)) return;
+    const key = JSON.stringify([project.id, readingId]);
+    const reading = actualProductionByProject.get(project.id)?.find(row => row.id != null && String(row.id) === readingId);
+    if (!reading || pendingProductionDeletes.has(key) || !confirm(`Supprimer définitivement ce relevé de production (${reading.reference || 'sans référence'}) ?`)) return;
+    const cloud = window.MoldCloud;
+    const userId = cloud.getUserId();
+    pendingProductionDeletes.add(key);
+    button.disabled = true;
+    try {
+      await cloud.deleteWeeklyProductionReading(project.id, reading.id);
+      if (cloud.getUserId() !== userId) return;
+      const current = actualProductionByProject.get(project.id) || [];
+      const readings = current.filter(row => row.id !== reading.id);
+      actualProductionByProject.set(project.id, readings);
+      if (view === 'reports' && selectedId === project.id) {
+        const history = content.querySelector('.weekly-production-history');
+        if (history && !history.querySelector('.weekly-production-inline')) {
+          history.innerHTML = productionHistoryMarkup(readings, canEditActualProduction(findProject(project.id)));
+        }
+      }
+      toast('Relevé supprimé.');
+    } catch (error) {
+      if (cloud.getUserId() === userId) toast(['PGRST202', '42883'].includes(error.code)
+        ? 'Installez la migration weekly-production-delete.sql dans Supabase.'
+        : error.message || 'Impossible de supprimer ce relevé.');
+    } finally {
+      pendingProductionDeletes.delete(key);
+      button.disabled = false;
+    }
+  }
+
   function editActualProductionField(card) {
     const project = findProject(selectedId);
     if (!canEditActualProduction(project) || dialog.open || card.querySelector('form')) return;
     const activeEditor = content.querySelector('.weekly-production-inline input');
     if (activeEditor) { activeEditor.focus(); return; }
-    const reading = actualProductionByProject.get(project.id)?.[0];
-    if (!reading) { addActualProduction(project.id, card.dataset.weeklyProductionField); return; }
-    if (reading.id == null) { toast('Installez la migration des relevés de production avant de modifier ce relevé.'); return; }
+    const reading = actualProductionByProject.get(project.id)?.find(row => String(row.id) === card.dataset.weeklyReadingId);
+    if (!reading || reading.id == null) return;
+    const {date, time} = productionDateTime(reading.recordedAt);
     const settings = {
       actualReference: {field: 'reference', type: 'text', value: reading.reference || ''},
       actualQuantity: {field: 'quantity', type: 'number', value: reading.quantity},
-      actualRecordedAt: {field: 'recordedAt', type: 'date', value: new Date(reading.recordedAt).toISOString().slice(0, 10)}
+      actualRecordedAt: {field: 'recordedAt', type: 'date', value: date},
+      actualTime: {field: 'recordedAt', type: 'time', value: time}
     }[card.dataset.weeklyProductionField];
     if (!settings) return;
-    const original = card.querySelector('strong');
+    const original = card.querySelector('[data-weekly-production-value]');
     const form = document.createElement('form');
     form.className = 'weekly-production-inline';
     form.innerHTML = `<input type="${settings.type}" value="${escape(settings.value)}">
@@ -1435,8 +1530,8 @@
     const input = form.querySelector('input');
     const submit = form.querySelector('[type=submit]');
     const cancel = form.querySelector('[type=button]');
-    input.setAttribute('aria-label', card.querySelector('span').textContent);
-    input.required = settings.type !== 'text';
+    input.setAttribute('aria-label', card.dataset.weeklyProductionLabel);
+    input.required = settings.type === 'number' || settings.type === 'date';
     if (settings.type === 'text') input.maxLength = 120;
     if (settings.type === 'number') { input.min = '0'; input.max = String(Number.MAX_SAFE_INTEGER); input.step = '1'; }
     const close = () => { form.remove(); original.hidden = false; card.focus(); };
@@ -1449,17 +1544,19 @@
       if (submit.disabled || !canEditActualProduction(findProject(project.id))) return;
       const value = input.value.trim();
       if (value === String(settings.value)) { close(); return; }
-      const normalized = settings.type === 'date' ? value + 'T00:00:00Z' : value;
       submit.disabled = true;
       cancel.disabled = true;
       try {
+        const normalized = settings.type === 'date' ? productionTimestamp(value, time)
+          : settings.type === 'time' ? productionTimestamp(date, value) : value;
         const updated = await window.MoldCloud.updateWeeklyProductionReading(project.id, reading.id, settings.field, normalized);
         const current = actualProductionByProject.get(project.id) || [];
         actualProductionByProject.set(project.id, current.map(row => row.id === reading.id ? updated : row)
           .sort((a, b) => Date.parse(b.recordedAt) - Date.parse(a.recordedAt) || b.id - a.id));
         if (card.isConnected) {
           card.closest('.weekly-actual-production').outerHTML = actualProductionMarkup(findProject(project.id) || project);
-          content.querySelector(`[data-weekly-production-field="${card.dataset.weeklyProductionField}"]`)?.focus();
+          [...content.querySelectorAll(`[data-weekly-production-field="${card.dataset.weeklyProductionField}"]`)]
+            .find(cell => cell.dataset.weeklyReadingId === card.dataset.weeklyReadingId)?.focus();
         }
         toast('Relevé modifié');
       } catch (error) {
@@ -1484,15 +1581,14 @@
     showForm('Ajouter un relevé de production', `
       <label>Référence<input name="actualReference" maxlength="120"></label>
       <label>Quantité produite (pièces)<input name="actualQuantity" type="number" min="0" max="9007199254740991" step="1" required></label>
-      <label>Date du relevé<input name="actualRecordedAt" type="date" value="${today()}" required></label>`, async fields => {
+      <label>Date du relevé<input name="actualRecordedAt" type="date" value="${productionDateTime(new Date(), false).date}" required></label>
+      <label>Heure du relevé (Paris, facultative)<input name="actualTime" type="time"></label>`, async fields => {
       if (!allowed()) throw new Error('Vous ne pouvez pas modifier la production de ce projet.');
       const quantity = Number(fields.get('actualQuantity'));
       const date = fields.get('actualRecordedAt');
-      const recorded = new Date(`${date}T00:00:00Z`);
       const reference = String(fields.get('actualReference') || '').trim();
       if (!fields.get('actualQuantity') || !Number.isSafeInteger(quantity) || quantity < 0) throw new Error('Saisissez une quantité entière positive ou nulle.');
-      if (!Number.isFinite(recorded.getTime()) || recorded.toISOString().slice(0, 10) !== date) throw new Error('Renseignez une date de relevé valide.');
-      const next = {reference, quantity, recordedAt: recorded.toISOString()};
+      const next = {reference, quantity, recordedAt: productionTimestamp(date, fields.get('actualTime') || '')};
       try { await window.MoldCloud.addWeeklyProductionReading(projectId, next); }
       catch (error) {
         if (['PGRST202', '42883'].includes(error.code)) throw new Error('Un administrateur doit installer la migration de l’historique de production dans Supabase.');
@@ -1500,7 +1596,7 @@
       }
       const history = actualProductionByProject.get(projectId) || [];
       const duplicate = history.some(reading => (reading.reference || '') === reference &&
-        reading.quantity === quantity && Date.parse(reading.recordedAt) === recorded.getTime());
+        Number(reading.quantity) === quantity && Date.parse(reading.recordedAt) === Date.parse(next.recordedAt));
       if (!duplicate) {
         actualProductionByProject.set(projectId, [next, ...history].sort((a, b) => Date.parse(b.recordedAt) - Date.parse(a.recordedAt)));
       }
@@ -1601,7 +1697,7 @@
         try { save(); }
         catch (error) { meetings.pop(); throw error; }
         if (!weekDate) {
-          selectedMeetingId = record.id;
+          selectMeeting(record);
         }
         return;
       }
@@ -1707,7 +1803,7 @@
       selectedId = personalLink.dataset.weeklyFromDashboard || null;
       const project = findProject(selectedId);
       const latest = project ? sortedMeetings(project)[0] : null;
-      selectedMeetingId = latest?.id || null;
+      selectMeeting(latest);
       selectedWeek = '';
       activePerimeter = '';
       view = 'reports';
@@ -1723,6 +1819,18 @@
       return;
     }
     if (event.target.closest('[data-weekly-export]')) { showWeeklyExport(); return; }
+    const jumpProblem = event.target.closest('[data-weekly-jump-problem]');
+    if (jumpProblem && selectedMeetingId) {
+      const body = content.querySelector('#weekly-problem-section-body');
+      const row = body?.querySelectorAll('tr[data-weekly-problem]')[Number(jumpProblem.dataset.weeklyJumpProblem)];
+      if (!row) return;
+      if (body.hidden) content.querySelector('[data-weekly-toggle-problem-section]')?.click();
+      const toggle = row.querySelector('[data-weekly-toggle-problem]');
+      if (row.hasAttribute('data-collapsed')) toggle?.click();
+      toggle?.focus({preventScroll:true});
+      row.cells[0]?.scrollIntoView({block:'start', inline:'nearest'});
+      return;
+    }
     const toggleProblemSection = event.target.closest('[data-weekly-toggle-problem-section]');
     if (toggleProblemSection && selectedMeetingId) {
       const body = content.querySelector('#weekly-problem-section-body');
@@ -1746,7 +1854,7 @@
       if (collapsed) ids.add(row.dataset.weeklyProblem);
       else ids.delete(row.dataset.weeklyProblem);
       toggleProblem.setAttribute('aria-expanded', String(!collapsed));
-      toggleProblem.textContent = collapsed ? '▸ Déplier' : '▾ Replier';
+      toggleProblem.textContent = problemToggleLabel(collapsed);
       row.toggleAttribute('data-collapsed', collapsed);
       row.cells[0].colSpan = collapsed ? row.cells.length : 1;
       row.querySelectorAll('[data-weekly-problem-detail]').forEach(cell => cell.toggleAttribute('inert', collapsed));
@@ -1771,6 +1879,24 @@
     }
     const project = findProject(selectedId);
     const productionField = event.target.closest('[data-weekly-production-field]');
+    const editReading = event.target.closest('[data-weekly-edit-reading-field]');
+    if (editReading) {
+      const row = editReading.closest('tr');
+      const field = [...(row?.querySelectorAll('[data-weekly-production-field]') || [])]
+        .find(cell => cell.dataset.weeklyProductionField === editReading.dataset.weeklyEditReadingField);
+      if (field && canEditActualProduction(project)) {
+        editReading.closest('details').open = false;
+        editActualProductionField(field);
+      }
+      return;
+    }
+    const deleteProduction = event.target.closest('[data-weekly-delete-production]');
+    if (deleteProduction) {
+      const editor = content.querySelector('.weekly-production-inline input');
+      if (editor) editor.focus();
+      else if (project) void deleteActualProductionReading(project, deleteProduction.dataset.weeklyDeleteProduction, deleteProduction);
+      return;
+    }
     if (productionField && !event.target.closest('.weekly-production-inline')) {
       editActualProductionField(productionField);
       return;
@@ -1809,8 +1935,9 @@
     }
     if (event.target.closest('[data-weekly-add-project-report]')) { if (project) addProjectReports(project.id); return; }
     const openMeeting = event.target.closest('[data-weekly-open-meeting]');
-    if (openMeeting && project?.meetings?.some(meeting => meeting.id === openMeeting.dataset.weeklyOpenMeeting)) {
-      selectedMeetingId = openMeeting.dataset.weeklyOpenMeeting;
+    const meetingToOpen = openMeeting && project?.meetings?.find(meeting => meeting.id === openMeeting.dataset.weeklyOpenMeeting);
+    if (meetingToOpen) {
+      selectMeeting(meetingToOpen);
       render();
       return;
     }
@@ -1843,7 +1970,7 @@
     }
     if (open) {
       const subject = listedSubjects().find(({project}) => project.id === open.dataset.weeklyOpen);
-      if (subject) { selectedId = subject.project.id; selectedMeetingId = subject.meeting?.id || null; render(); }
+      if (subject) { selectedId = subject.project.id; selectMeeting(subject.meeting); render(); }
     }
     else if (event.target.closest('[data-weekly-back]')) { selectedId = null; render(); }
     else if (project && canEdit()) {
