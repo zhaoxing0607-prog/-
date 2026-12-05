@@ -37,7 +37,7 @@
   normalizeUnifiedProjects();
   window.addEventListener('moldflow-cloud-ready', () => {
     normalizeUnifiedProjects();
-    localStorage.setItem('mouldOpsDataFr', JSON.stringify(data));
+    (window.ToolManagerBusinessStorage || localStorage).setItem('mouldOpsDataFr', JSON.stringify(data));
     render();
   });
 })();

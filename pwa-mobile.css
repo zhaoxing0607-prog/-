@@ -1,0 +1,155 @@
+.tm-mobile-nav, .tm-mobile-menu, .tm-camera-control { display: none; }
+
+@media screen and (max-width: 720px), screen and (max-width: 960px) and (max-height: 520px) and (pointer: coarse) {
+  .tm-mobile-ready {
+    --tm-nav-height: 65px;
+    --tm-bottom: calc(var(--tm-nav-height) + env(safe-area-inset-bottom, 0px));
+    --tm-inset-left: max(10px, env(safe-area-inset-left, 0px));
+    --tm-inset-right: max(10px, env(safe-area-inset-right, 0px));
+  }
+  .tm-mobile-ready body { padding-bottom: calc(var(--tm-bottom) + 52px); }
+  .tm-mobile-ready .sidebar { display: none; }
+  .tm-mobile-ready main { margin-left: 0; min-width: 0; }
+  .tm-mobile-ready main > header {
+    align-items: flex-start;
+    flex-wrap: wrap;
+    gap: 8px;
+    padding: calc(10px + env(safe-area-inset-top, 0px)) var(--tm-inset-right) 10px var(--tm-inset-left);
+  }
+  .tm-mobile-ready .header-title-zone { min-width: 0; flex: 1 1 220px; }
+  .tm-mobile-ready #pageTitle { font-size: clamp(20px, 5.3vw, 26px); overflow-wrap: anywhere; }
+  .tm-mobile-ready .header-actions { min-width: 0; max-width: 100%; flex-wrap: wrap; }
+  .tm-mobile-ready .header-actions > .logout-button { display: none; }
+  .tm-mobile-ready .header-actions > .primary:not([hidden]) { min-height: 44px; }
+  .tm-mobile-search-open.tm-mobile-ready .header-actions { flex: 1 0 100%; }
+  .tm-mobile-search-open.tm-mobile-ready .header-actions .search {
+    display: flex;
+    width: auto;
+    min-width: 180px;
+    flex: 1;
+    min-height: 44px;
+  }
+  .tm-mobile-ready #content { padding-inline: var(--tm-inset-left) var(--tm-inset-right); min-width: 0; }
+  .tm-mobile-ready .tm-mobile-nav {
+    display: flex;
+    flex-direction: row;
+    position: fixed;
+    inset: auto 0 0;
+    z-index: 15;
+    justify-content: space-around;
+    gap: 2px;
+    box-sizing: border-box;
+    height: var(--tm-bottom);
+    padding: 5px var(--tm-inset-right) calc(5px + env(safe-area-inset-bottom, 0px)) var(--tm-inset-left);
+    background: #0b2f24;
+    color: #fff;
+    box-shadow: 0 -3px 14px #0b2f2426;
+  }
+  .tm-mobile-nav button {
+    flex: 1 1 0;
+    min-width: 0;
+    min-height: 44px;
+    display: grid;
+    place-content: center;
+    justify-items: center;
+    gap: 3px;
+    color: #d7eee3;
+    background: transparent;
+    border: 0;
+    border-radius: 9px;
+    font: inherit;
+    font-size: clamp(10px, 2.8vw, 13px);
+    padding: 3px 1px;
+  }
+  .tm-mobile-nav button[hidden] { display: none; }
+  .tm-mobile-icon { font-size: 19px; line-height: 1; }
+  .tm-mobile-nav button:is([aria-current], [data-current], [aria-expanded="true"]) {
+    color: #0b2f24;
+    background: #e2f2e9;
+    font-weight: 700;
+  }
+  .tm-mobile-nav button:focus-visible, .tm-mobile-menu button:focus-visible, .tm-camera-button:focus-visible {
+    outline: 2px solid #14866a;
+    outline-offset: -2px;
+  }
+  .tm-mobile-ready .tm-mobile-menu:not([hidden]) {
+    display: grid;
+    gap: 4px;
+    position: fixed;
+    inset: auto var(--tm-inset-right) calc(var(--tm-bottom) + 8px) var(--tm-inset-left);
+    z-index: 16;
+    max-height: 64vh;
+    max-height: 64dvh;
+    overflow: auto;
+    padding: 12px;
+    border: 1px solid #cbded2;
+    border-radius: 14px;
+    background: #fff;
+    box-shadow: 0 8px 26px #0b2f2444;
+  }
+  .tm-mobile-menu h2 { margin: 0 0 4px; font-size: 18px; }
+  .tm-mobile-menu button, .tm-camera-button {
+    min-height: 44px;
+    padding: 8px 10px;
+    text-align: left;
+    border: 1px solid #cbded2;
+    border-radius: 8px;
+    color: #144e39;
+    background: #edf6f1;
+    font: inherit;
+    font-weight: 700;
+  }
+  .tm-mobile-install-help { margin: 4px 0 8px; line-height: 1.4; }
+  .tm-mobile-ready .sync-status:not([hidden]) { bottom: calc(var(--tm-bottom) + 5px); max-width: calc(100vw - 24px); }
+  .tm-mobile-ready .role-badge { display: none; }
+  .tm-mobile-ready button.sync-status.error:not([hidden]) { bottom: calc(var(--tm-bottom) + 45px) !important; min-height: 36px; }
+  .tm-mobile-ready #toast { bottom: calc(var(--tm-bottom) + 90px); }
+  .tm-mobile-ready .modal-backdrop { padding-inline: var(--tm-inset-left) var(--tm-inset-right); }
+  .tm-mobile-ready .modal-backdrop :is(input:not([type="checkbox"]):not([type="radio"]), select, textarea),
+  .tm-mobile-ready #globalSearch { font-size: 16px; }
+
+  .tm-camera-control { display: grid; justify-items: start; gap: 4px; margin-block: 4px; }
+  .tm-camera-feedback:not(:empty) { color: #a62824; }
+  [data-weekly-add-photos]:disabled + input + .tm-camera-control { display: none; }
+  .tm-mobile-ready .my-related-grid { grid-template-columns: minmax(0, 1fr); }
+  .tm-mobile-ready .my-related-kpis { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .tm-mobile-ready .my-related-row { overflow-wrap: anywhere; }
+  .tm-mobile-ready .my-related-row:not(.static) { min-height: 44px; }
+  .tm-mobile-ready :is(.table-wrap, .weekly-timeline-scroll) { max-width: 100%; overflow-x: auto; }
+  .tm-mobile-ready .weekly-timeline-marker > summary { min-height: 44px; }
+
+  .tm-mobile-ready table.tm-mobile-card-table { display: block; min-width: 0; width: 100%; }
+  .tm-mobile-card-table > thead { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+  .tm-mobile-card-table > tbody { display: grid; gap: 8px; }
+  .tm-mobile-card-table > tbody > tr {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    border: 1px solid #d5e4dc;
+    border-radius: 10px;
+    overflow: hidden;
+    background: #fff;
+  }
+  .tm-mobile-ready .tm-mobile-card-table > tbody > tr > td {
+    display: block;
+    width: auto;
+    min-width: 0;
+    padding: 8px 10px;
+    white-space: normal;
+    overflow-wrap: anywhere;
+    border: 0;
+  }
+  .tm-mobile-card-table > tbody > tr > td:first-child {
+    grid-column: 1 / -1;
+    background: #e9f4ed;
+  }
+  .tm-mobile-card-table > tbody > tr > td[data-tm-column]:not([data-tm-column=""])::before {
+    content: attr(data-tm-column);
+    display: block;
+    color: #465f54;
+    font-size: 11px;
+    font-weight: 700;
+    margin-bottom: 4px;
+  }
+  .tm-mobile-card-table td :is(input, select, button) { max-width: 100%; }
+  .tm-mobile-card-table td :is(select, button) { min-height: 36px; }
+}

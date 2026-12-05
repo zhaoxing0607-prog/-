@@ -1,0 +1,190 @@
+// Isolated browser checks: serve the real frontend with a fake Supabase endpoint.
+const assert = require('node:assert/strict');
+const fs = require('node:fs/promises');
+const path = require('node:path');
+const http = require('node:http');
+const {chromium, devices} = require('playwright');
+
+const root = path.resolve(__dirname, '..');
+const revision = '2026-12-04T10:00:00.000Z';
+const fixture = {
+  projects: [{id:'P-TEST',name:'Projet de recette',owner:'Test Mobile',status:'Amont'}],
+  moulds: [{id:'MJ-TEST',name:'Moule de recette',project:'P-TEST'}],
+  repairs: [{id:'WX-TEST',mould:'MJ-TEST',issue:'Panne de recette',owner:'Test Mobile',status:'À traiter'}],
+  purchases: [{id:'CG-TEST',part:'Achat de recette',status:'Consultation'}],
+  weeklyTrackingProjects: [{id:'SUJET-TEST',name:'Sujet de recette',perimeter:'creil',meetings:[
+    {id:'CR-TEST',date:'2026-12-04',issues:'Problème de recette',problemState:'Test',
+      actions:[{text:'Vérifier le montage',actor:'Test Mobile',targetWeek:'2026-W49'}]}
+  ]}],
+  parts: [], notes: [], materialCalculations: []
+};
+const types = {'.html':'text/html', '.css':'text/css', '.js':'text/javascript', '.webmanifest':'application/manifest+json', '.png':'image/png'};
+let reads = [], writes = [], failRead = false, failWrite = false;
+let origin;
+const server = http.createServer(async (req, res) => {
+  const uri = new URL(req.url, origin);
+  if (uri.pathname.startsWith('/mock/')) {
+    let response = [];
+    if (uri.pathname.endsWith('toolmanager_members')) {
+      response = [{role:req.headers.authorization === 'Bearer viewer' ? 'viewer' : 'admin',display_name:'Test Mobile',active:true}];
+    }
+    if (uri.pathname.endsWith('toolmanager_state')) {
+      if (req.method === 'PATCH') {
+        let body = '';
+        for await (const chunk of req) body += chunk;
+        const draft = JSON.parse(body);
+        writes.push(draft);
+        if (failWrite) { res.writeHead(503, {'content-type':'application/json'}); res.end('{}'); return; }
+        response = [{updated_at:draft.updated_at}];
+      } else {
+        reads.push(req.headers['cache-control']);
+        if (failRead) { res.writeHead(503, {'content-type':'application/json'}); res.end('{}'); return; }
+        response = [{data:fixture,updated_at:revision}];
+      }
+    }
+    res.setHeader('content-type','application/json');
+    res.end(JSON.stringify(response));
+    return;
+  }
+  if (uri.pathname === '/config.js') {
+    res.setHeader('content-type','text/javascript');
+    res.end('window.MOLDFLOW_CONFIG=' + JSON.stringify({supabaseUrl:origin+'/mock',supabaseKey:'mock-test-key'}));
+    return;
+  }
+  const file = path.resolve(root, '.' + (uri.pathname === '/' ? '/index.html' : uri.pathname));
+  if (!file.startsWith(root + path.sep)) { res.writeHead(403); res.end(); return; }
+  try { const content = await fs.readFile(file); res.setHeader('content-type',types[path.extname(file)] || 'application/octet-stream'); res.end(content); }
+  catch { res.writeHead(404); res.end(); }
+});
+
+async function open(browser, role, options = {}) {
+  const context = await browser.newContext(options);
+  await context.route('**/*', route => route.request().url().startsWith(origin + '/') ? route.continue() : route.abort());
+  await context.addInitScript(token => {
+    if (!localStorage.getItem('toolmanagerSession')) {
+      localStorage.setItem('toolmanagerSession', JSON.stringify({access_token:token,user:{id:token,email:token==='admin'?'be@pageot.eu':'viewer@example.test'}}));
+      localStorage.setItem('mouldOpsDataFr', JSON.stringify({projects:[{id:'HISTORIQUE'}],moulds:[],repairs:[],purchases:[],parts:[],notes:[]}));
+    }
+  }, role);
+  const page = await context.newPage();
+  page.setDefaultTimeout(7500);
+  const errors = [];
+  page.on('pageerror', error => errors.push(error.message));
+  await page.goto(origin);
+  return {context, page, errors};
+}
+
+async function tap(page, locator) {
+  const {x,y,hit,details} = await locator.evaluate(button => {
+    const r = button.getBoundingClientRect(), x = r.x + r.width / 2, y = r.y + r.height / 2;
+    const style = getComputedStyle(button);
+    return {x,y,hit:button.contains(document.elementFromPoint(x, y)),details:[r.toJSON(),button.parentElement.getBoundingClientRect().toJSON(),style.height,style.minHeight,style.position,style.margin,style.padding,style.alignSelf]};
+  });
+  assert(hit, 'Mobile button must be tappable at ' + JSON.stringify({x,y,details}));
+  await page.touchscreen.tap(x,y);
+}
+
+(async () => {
+  await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
+  origin = 'http://127.0.0.1:' + server.address().port;
+  const browser = await chromium.launch({channel:process.env.TM_BROWSER_CHANNEL || 'msedge'});
+  try {
+    const desk = await open(browser,'admin',{viewport:{width:1366,height:900}});
+    await desk.page.waitForFunction(() => window.MoldCloud.getRole() === 'admin');
+    assert(await desk.page.locator('.sidebar').isVisible());
+    assert(!(await desk.page.locator('.tm-mobile-nav').isVisible()));
+    assert(await desk.page.evaluate(() => ToolManagerBusinessStorage === localStorage));
+    await desk.page.locator('#nav [data-view="projects"]').click();
+    await desk.page.getByText('Projet de recette',{exact:true}).first().waitFor();
+    const manifest = await (await desk.page.request.get(origin + '/toolmanager.webmanifest')).json();
+    assert.equal(manifest.display,'standalone');
+    for (const icon of manifest.icons) assert((await desk.page.request.get(origin + '/' + icon.src)).ok());
+    assert.equal(await desk.page.locator('#content .table-wrap table').last().evaluate(table => getComputedStyle(table).display), 'table');
+    await desk.context.close();
+
+    const phone = await open(browser,'admin',devices['iPhone 13']);
+    const p = phone.page;
+    await p.locator('#authBackdrop').waitFor({state:'hidden'});
+    const nav = p.getByRole('navigation',{name:'Navigation mobile'});
+    assert(await nav.isVisible());
+    assert(!(await p.locator('.sidebar').isVisible()));
+    await p.waitForFunction(() => navigator.serviceWorker.controller);
+    assert.deepEqual(await p.evaluate(() => caches.keys()), []);
+    assert(reads.some(value => value === 'no-cache'));
+    for (const [label, view] of [['Suivi hebdomadaire et planning des actions','reports'],['Projets de développement','projects'],['Achats','purchases'],['Pannes et réparations','repairs']]) {
+      const tab = nav.getByRole('button',{name:label,exact:true});
+      await tap(p, tab);
+      await p.waitForFunction(expected => document.documentElement.dataset.tmView === expected, view);
+      assert.equal(await tab.getAttribute('aria-current'),'page');
+      if (view === 'reports') {
+        await p.getByRole('button',{name:'Sujet de recette',exact:true}).click();
+        await p.locator('.weekly-timeline-marker summary').first().click();
+        await p.locator('.weekly-timeline-tasks').getByText(/Vérifier le montage/).waitFor();
+        await p.locator('.weekly-timeline-tasks [data-weekly-jump-problem]').first().click();
+        await p.waitForFunction(() => !!document.querySelector('[data-weekly-problem]:not([data-collapsed])'));
+      }
+    }
+    await p.locator('table.tm-mobile-card-table').first().waitFor();
+    assert(await p.locator('table.tm-mobile-card-table td[data-tm-column]').count());
+    await p.locator('[data-edit][data-type="repairs"]').first().click();
+    await p.getByRole('button',{name:'Prendre une photo'}).first().waitFor();
+    const camera = p.locator('#repairPhotosInput + .tm-camera-control [capture="environment"]');
+    await camera.setInputFiles({name:'recette.png',mimeType:'image/png',buffer:await fs.readFile(path.join(root,'pwa-icons/icon-192.png'))});
+    await p.waitForFunction(() => document.querySelector('#entityForm')._selectedRepairFiles?.length === 1);
+    await p.locator('#closeModal').click();
+    await nav.getByRole('button',{name:'Plus',exact:true}).click();
+    await p.getByRole('button',{name:'Installer ToolManager',exact:true}).click();
+    await p.getByText(/Dans Safari/).waitFor();
+    await p.getByRole('button',{name:'Conversations',exact:true}).click();
+    await p.waitForFunction(() => document.documentElement.dataset.tmView === 'messages');
+    assert(await p.evaluate(() => ToolManagerBusinessStorage.volatile));
+    // Login rehydration also runs the purchase and project journal listeners.
+    await p.evaluate(payload => dispatchEvent(new CustomEvent('moldflow-cloud-ready',{detail:payload})), fixture);
+    assert.equal(await p.evaluate(() => JSON.parse(localStorage.getItem('mouldOpsDataFr')).projects[0].id), 'HISTORIQUE');
+    assert(await p.evaluate(() => Boolean(localStorage.getItem('toolmanagerSession'))));
+    await p.evaluate(async () => {
+      window.tus = {Upload: class {
+        constructor(file, options) {
+          if (options.storeFingerprintForResuming !== false) throw new Error('Résumés persistants activés');
+          this.options = options;
+        }
+        findPreviousUploads() { throw new Error('Lecture des anciens téléchargements'); }
+        start() { this.options.onSuccess(); }
+      }};
+      await MoldCloud.uploadAchatAttachment('CG-TEST',new File([new Uint8Array(7 * 1024 * 1024)],'recette.pdf'));
+    });
+    writes = [];
+    failWrite = true;
+    await p.evaluate(payload => MoldCloud.push(payload), fixture);
+    await p.getByText(/gardez la page ouverte ou exportez/).waitFor();
+    assert.equal(writes.length, 1);
+    assert(!(await p.evaluate(() => Object.keys(localStorage).some(key => key.startsWith('toolmanagerPending:')))));
+    assert(await p.evaluate(() => Array.from({length:ToolManagerBusinessStorage.length}, (_, i) => ToolManagerBusinessStorage.key(i)).some(key => key.startsWith('toolmanagerPending:'))));
+    failWrite = false;
+    await p.evaluate(() => dispatchEvent(new Event('online')));
+    await p.getByText('Synchronisé · Administrateur',{exact:true}).waitFor();
+    assert.equal(writes.length, 2);
+    assert.deepEqual(phone.errors, []);
+    await phone.context.close();
+
+    const android = await open(browser,'viewer',devices['Pixel 7']);
+    await android.page.locator('#authBackdrop').waitFor({state:'hidden'});
+    assert.equal(await android.page.evaluate(() => MoldCloud.getRole()), 'viewer');
+    await android.page.getByRole('navigation',{name:'Navigation mobile'}).getByRole('button',{name:'Projets de développement'}).click();
+    assert(!(await android.page.locator('#mainAddBtn').isVisible()));
+    const before = writes.length;
+    await android.page.evaluate(payload => MoldCloud.push(payload), fixture);
+    assert.equal(writes.length,before);
+    await android.page.setViewportSize({width:850,height:412});
+    assert(await android.page.getByRole('navigation',{name:'Navigation mobile'}).isVisible());
+    await android.context.close();
+
+    failRead = true;
+    const offline = await open(browser,'admin',devices['Pixel 7']);
+    await offline.page.getByText('Données indisponibles. Vérifiez la connexion puis réessayez.',{exact:true}).waitFor();
+    assert(await offline.page.locator('#authBackdrop').isVisible());
+    assert.equal(writes.length,before);
+    assert.deepEqual(desk.errors, []);
+    console.log('OK: bureau, mobile iPhone/Android simulés, navigation, photo, lecture seule et synchronisation sans cache métier.');
+  } finally { await browser.close(); }
+})().catch(error => { console.error(error); process.exitCode = 1; }).finally(() => server.close());

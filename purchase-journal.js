@@ -98,7 +98,7 @@
 
   window.addEventListener('moldflow-cloud-ready', () => {
     data.purchases.forEach(ensurePurchaseTracking);
-    localStorage.setItem('mouldOpsDataFr', JSON.stringify(data));
+    (window.ToolManagerBusinessStorage || localStorage).setItem('mouldOpsDataFr', JSON.stringify(data));
     render();
   });
 })();
