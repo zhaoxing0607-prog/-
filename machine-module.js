@@ -15,7 +15,7 @@
     const linked = machinesForPart(partId);
     if (!linked.length) return '—';
     return `<div class="machine-part-list">${linked.map(machine =>
-      `<button type="button" class="relation-chip" data-machine-detail="${escapeHtml(machine.id)}">${escapeHtml(machine.id)} · ${escapeHtml(machine.name)}</button>`).join('')}</div>`;
+      `<button type="button" class="relation-chip" data-machine-detail="${escapeHtml(machine.id)}"><span class="linked-machine-id">${escapeHtml(machine.id)}</span> · ${escapeHtml(machine.name)}</button>`).join('')}</div>`;
   }
   function setPartLinks(partId, previousId, selectedIds) {
     const selected = new Set(selectedIds);

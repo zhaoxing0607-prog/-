@@ -196,6 +196,10 @@ async function checkUpdate(page, admin = false) {
     assert.equal(headers[headers.indexOf('Moules associés') + 1], 'Machines associées');
     const linkedRow = catalogue.getByRole('row').filter({hasText:'Pièce déjà associée'});
     const unlinkedRow = catalogue.getByRole('row').filter({hasText:'Pièce sans machine'});
+    const widths = await linkedRow.evaluate(row => ['.part-machines','.part-comment','.part-catalogue-status','.row-actions']
+      .map(selector => row.querySelector(selector).getBoundingClientRect().width));
+    assert(widths[0] >= 180 && widths.slice(1).every(width => width < widths[0]), `Catalogue widths: ${widths.join(', ')}`);
+    assert.equal(await linkedRow.locator('.linked-machine-id').evaluate(id => getComputedStyle(id).whiteSpace), 'nowrap');
     assert.equal(await unlinkedRow.locator('td.part-machines').innerText(), '—');
     await linkedRow.locator('td.part-machines').getByRole('button',{name:'MAC-101 · Presse de recette'}).click();
     await desk.page.locator('#pageTitle').getByText('Presse de recette',{exact:true}).waitFor();
