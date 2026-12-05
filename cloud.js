@@ -14,6 +14,7 @@ window.MoldCloud = (() => {
   let cloudRevision = null, pendingWrite = null, activeWrite = null, syncConflict = false;
   const writerId = Array.from(crypto.getRandomValues(new Uint8Array(12)), n => n.toString(16).padStart(2, '0')).join('');
   let sessionRefresh = null;
+  let pendingMutations = 0;
 
   const auth = $('#authBackdrop');
   const error = $('#authError');
@@ -37,7 +38,17 @@ window.MoldCloud = (() => {
     Authorization: `Bearer ${session?.access_token || config.supabaseKey}`
   });
 
-  async function rawRequest(path, options = {}) {
+  async function trackMutation(task) {
+    pendingMutations++;
+    try { return await task(); } finally { pendingMutations--; }
+  }
+
+  function rawRequest(path, options = {}) {
+    if (/^(GET|HEAD)$/i.test(options.method || 'GET')) return networkRequest(path, options);
+    return trackMutation(() => networkRequest(path, options));
+  }
+
+  async function networkRequest(path, options) {
     const response = await fetch(config.supabaseUrl + path, {
       ...options,
       ...(volatileBusiness ? { cache: 'no-store' } : {}),
@@ -831,7 +842,7 @@ window.MoldCloud = (() => {
         ? baseUrl.hostname.replace('.supabase.co', '.storage.supabase.co')
         : baseUrl.hostname;
       const endpoint = `${baseUrl.protocol}//${directHost}/storage/v1/upload/resumable`;
-      await new Promise((resolve, reject) => {
+      await trackMutation(() => new Promise((resolve, reject) => {
         const upload = new window.tus.Upload(file, {
           endpoint,
           retryDelays: [0, 3000, 5000, 10000, 20000],
@@ -859,7 +870,7 @@ window.MoldCloud = (() => {
           if (previousUploads.length) upload.resumeFromPreviousUpload(previousUploads[0]);
           upload.start();
         }).catch(reject);
-      });
+      }));
       return { path: objectPath, name: file.name || 'Fichier', size: file.size || 0, type: contentType };
     }
     await request(`/storage/v1/object/achat-attachments/${objectPath.split('/').map(encodeURIComponent).join('/')}`, {
@@ -979,6 +990,7 @@ window.MoldCloud = (() => {
     showLogin,
     enabled,
     canManageAttachments,
+    hasPendingWork: () => Boolean(pendingWrite || activeWrite || pushTimer || sessionRefresh || pendingMutations),
     canWrite: () => !enabled || member?.role === 'admin',
     getRole: () => member?.role || (enabled ? null : 'admin'),
     getMember: () => member,

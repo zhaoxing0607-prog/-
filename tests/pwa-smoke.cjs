@@ -7,6 +7,9 @@ const {chromium, devices} = require('playwright');
 
 const root = path.resolve(__dirname, '..');
 const revision = '2026-12-04T10:00:00.000Z';
+const installedVersion = require('../pwa-version.json').version;
+const candidateVersion = '2026.12.05.999';
+let advertisedVersion = installedVersion, htmlVersion = installedVersion;
 const fixture = {
   projects: [{id:'P-TEST',name:'Projet de recette',owner:'Test Mobile',status:'Amont'}],
   moulds: [{id:'MJ-TEST',name:'Moule de recette',project:'P-TEST'}],
@@ -14,15 +17,27 @@ const fixture = {
   purchases: [{id:'CG-TEST',part:'Achat de recette',status:'Consultation'}],
   weeklyTrackingProjects: [{id:'SUJET-TEST',name:'Sujet de recette',perimeter:'creil',meetings:[
     {id:'CR-TEST',date:'2026-12-04',issues:'Problème de recette',problemState:'Test',
-      actions:[{text:'Vérifier le montage',actor:'Test Mobile',targetWeek:'2026-W49'}]}
+      actions:[
+        {text:'Vérifier le montage',actor:'Test Mobile',targetWeek:'2026-W49'},
+        {text:'Essai terminé',actor:'Test Mobile',targetWeek:'2026-W49',completed:true},
+        {text:'Rattraper le contrôle',actor:'Test Mobile',targetWeek:'2026-W48'},
+        {text:'Ancienne action terminée',actor:'Test Mobile',targetWeek:'2026-W48',completed:true},
+        {text:'Préparer les pièces',actor:'Test Mobile',targetWeek:'2026-W50'},
+        {text:'Tâche du collègue',actor:'Autre personne',targetWeek:'2026-W48'}
+      ]}
   ]}],
   parts: [], notes: [], materialCalculations: []
 };
-const types = {'.html':'text/html', '.css':'text/css', '.js':'text/javascript', '.webmanifest':'application/manifest+json', '.png':'image/png'};
+const types = {'.html':'text/html', '.css':'text/css', '.js':'text/javascript', '.json':'application/json', '.webmanifest':'application/manifest+json', '.png':'image/png'};
 let reads = [], writes = [], failRead = false, failWrite = false;
 let origin;
 const server = http.createServer(async (req, res) => {
   const uri = new URL(req.url, origin);
+  if (uri.pathname === '/pwa-version.json') {
+    res.setHeader('content-type','application/json');
+    res.end(JSON.stringify({version:advertisedVersion}));
+    return;
+  }
   if (uri.pathname.startsWith('/mock/')) {
     let response = [];
     if (uri.pathname.endsWith('toolmanager_members')) {
@@ -53,7 +68,17 @@ const server = http.createServer(async (req, res) => {
   }
   const file = path.resolve(root, '.' + (uri.pathname === '/' ? '/index.html' : uri.pathname));
   if (!file.startsWith(root + path.sep)) { res.writeHead(403); res.end(); return; }
-  try { const content = await fs.readFile(file); res.setHeader('content-type',types[path.extname(file)] || 'application/octet-stream'); res.end(content); }
+  try {
+    let content = await fs.readFile(file);
+    if (path.basename(file) === 'index.html') {
+      const markup = content.toString('utf8');
+      const declared = `name="toolmanager-version" content="${installedVersion}"`;
+      assert(markup.includes(declared), 'index.html version must match pwa-version.json');
+      content = markup.replace(declared, `name="toolmanager-version" content="${htmlVersion}"`);
+    }
+    res.setHeader('content-type',types[path.extname(file)] || 'application/octet-stream');
+    res.end(content);
+  }
   catch { res.writeHead(404); res.end(); }
 });
 
@@ -67,6 +92,7 @@ async function open(browser, role, options = {}) {
     }
   }, role);
   const page = await context.newPage();
+  await page.clock.setFixedTime(new Date('2026-12-04T12:00:00Z'));
   page.setDefaultTimeout(7500);
   const errors = [];
   page.on('pageerror', error => errors.push(error.message));
@@ -84,6 +110,62 @@ async function tap(page, locator) {
   await page.touchscreen.tap(x,y);
 }
 
+async function checkUpdate(page, admin = false) {
+  const nav = page.getByRole('navigation',{name:'Navigation mobile'});
+  const settings = page.getByRole('dialog',{name:'Paramètres'});
+  await tap(page, nav.getByRole('button',{name:'Plus',exact:true}));
+  await page.getByRole('button',{name:'Paramètres',exact:true}).click();
+  await settings.getByText('Version actuelle : ' + installedVersion,{exact:true}).waitFor();
+  await settings.getByRole('button',{name:'Fermer',exact:true}).click();
+  await page.evaluate(async () => {
+    const form = document.createElement('form');
+    form.id = 'test-dirty';
+    form.append(document.createElement('textarea'));
+    document.body.prepend(form);
+    const session = JSON.parse(localStorage.getItem('toolmanagerSession'));
+    session.updateTestRetention = 'retain-me';
+    localStorage.setItem('toolmanagerSession', JSON.stringify(session));
+    await caches.open('toolmanager-pwa-shell-old');
+    await caches.open('unrelated-app-cache');
+  });
+  await page.locator('#test-dirty textarea').fill('Ne pas perdre cette saisie.');
+  advertisedVersion = candidateVersion;
+  const fetchVersion = page.waitForResponse(response => response.url().includes('/pwa-version.json?_'));
+  await page.clock.setFixedTime(new Date('2026-12-04T12:05:00Z'));
+  await page.evaluate(() => dispatchEvent(new Event('focus')));
+  await fetchVersion;
+  const banner = page.getByRole('complementary',{name:'Mise à jour de ToolManager'});
+  assert(!(await banner.isVisible()));
+  assert.equal(await page.locator('#test-dirty textarea').inputValue(), 'Ne pas perdre cette saisie.');
+  if (admin) {
+    failWrite = true;
+    await page.evaluate(payload => MoldCloud.push(payload), fixture);
+    await page.getByText(/gardez la page ouverte ou exportez/).waitFor();
+  }
+  await page.evaluate(() => document.querySelector('#test-dirty').remove());
+  if (admin) {
+    assert(await page.evaluate(() => MoldCloud.hasPendingWork()));
+    assert(!(await banner.isVisible()));
+    failWrite = false;
+    await page.evaluate(() => dispatchEvent(new Event('online')));
+    await page.getByText('Synchronisé · Administrateur',{exact:true}).waitFor();
+  }
+  await banner.getByText('Version ' + candidateVersion + ' disponible.',{exact:true}).waitFor();
+  await banner.getByRole('button',{name:'Mettre à jour',exact:true}).click();
+  await banner.getByText(/pas encore accessible/).waitFor();
+  assert.equal(await page.evaluate(() => document.querySelector('meta[name="toolmanager-version"]').content), installedVersion);
+  htmlVersion = candidateVersion;
+  await banner.getByRole('button',{name:'Mettre à jour',exact:true}).click();
+  await page.waitForURL('**/?tm-version=' + candidateVersion);
+  await page.locator('#authBackdrop').waitFor({state:'hidden'});
+  assert.equal(await page.evaluate(() => JSON.parse(localStorage.getItem('toolmanagerSession')).updateTestRetention), 'retain-me');
+  assert.deepEqual(await page.evaluate(() => caches.keys()), ['unrelated-app-cache']);
+  await tap(page, nav.getByRole('button',{name:'Plus',exact:true}));
+  await page.getByRole('button',{name:'Paramètres',exact:true}).click();
+  await settings.getByText('Version actuelle : ' + candidateVersion,{exact:true}).waitFor();
+  advertisedVersion = htmlVersion = installedVersion;
+}
+
 (async () => {
   await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
   origin = 'http://127.0.0.1:' + server.address().port;
@@ -93,6 +175,7 @@ async function tap(page, locator) {
     await desk.page.waitForFunction(() => window.MoldCloud.getRole() === 'admin');
     assert(await desk.page.locator('.sidebar').isVisible());
     assert(!(await desk.page.locator('.tm-mobile-nav').isVisible()));
+    assert(!(await desk.page.locator('.tm-personal-overview').isVisible()));
     assert(await desk.page.evaluate(() => ToolManagerBusinessStorage === localStorage));
     await desk.page.locator('#nav [data-view="projects"]').click();
     await desk.page.getByText('Projet de recette',{exact:true}).first().waitFor();
@@ -107,22 +190,40 @@ async function tap(page, locator) {
     await p.locator('#authBackdrop').waitFor({state:'hidden'});
     const nav = p.getByRole('navigation',{name:'Navigation mobile'});
     assert(await nav.isVisible());
+    assert.deepEqual(await nav.locator('button > span:last-child').allTextContents(), ['Accueil','Chat','Actions','Pièces','Moules','Plus']);
     assert(!(await p.locator('.sidebar').isVisible()));
+    const overview = p.locator('.tm-personal-overview');
+    await overview.getByRole('heading',{name:'Test Mobile',exact:true}).waitFor();
+    assert.equal(await overview.evaluate(el => el === document.querySelector('#content').firstElementChild), true);
+    for (const [key, count] of [['projects','1'], ['current','1'], ['done','1'], ['next','1']]) {
+      assert.equal(await overview.locator(`[data-personal-count="${key}"] dd`).evaluate(el => el.firstChild.textContent), count);
+    }
+    assert(await overview.getByRole('button',{name:/Rattraper le contrôle/}).isVisible());
+    assert.equal(await overview.getByText('Ancienne action terminée').count(),0);
+    assert.equal(await overview.getByText('Tâche du collègue').count(),0);
     await p.waitForFunction(() => navigator.serviceWorker.controller);
     assert.deepEqual(await p.evaluate(() => caches.keys()), []);
     assert(reads.some(value => value === 'no-cache'));
-    for (const [label, view] of [['Suivi hebdomadaire et planning des actions','reports'],['Projets de développement','projects'],['Achats','purchases'],['Pannes et réparations','repairs']]) {
+    for (const [label, view] of [['Conversations','messages'],['Suivi hebdomadaire et planning des actions','reports'],['Catalogue de pièces','parts'],['Parc de moules','moulds']]) {
       const tab = nav.getByRole('button',{name:label,exact:true});
       await tap(p, tab);
       await p.waitForFunction(expected => document.documentElement.dataset.tmView === expected, view);
       assert.equal(await tab.getAttribute('aria-current'),'page');
       if (view === 'reports') {
         await p.getByRole('button',{name:'Sujet de recette',exact:true}).click();
-        await p.locator('.weekly-timeline-marker summary').first().click();
+        await p.locator('.weekly-timeline-marker summary[aria-label*="Test Mobile · 2026-W49"]').click();
         await p.locator('.weekly-timeline-tasks').getByText(/Vérifier le montage/).waitFor();
-        await p.locator('.weekly-timeline-tasks [data-weekly-jump-problem]').first().click();
+        await p.locator('.weekly-timeline-tasks:visible [data-weekly-jump-problem]').first().click();
         await p.waitForFunction(() => !!document.querySelector('[data-weekly-problem]:not([data-collapsed])'));
       }
+    }
+    for (const [label, view] of [['Projets de développement','projects'],['Achats','purchases'],['Pannes et réparations','repairs']]) {
+      await tap(p, nav.getByRole('button',{name:'Plus',exact:true}));
+      const menu = p.getByRole('region',{name:'Autres raccourcis'});
+      assert.equal(await menu.getByRole('button',{name:'Conversations',exact:true}).count(), 0);
+      await menu.getByRole('button',{name:label,exact:true}).click();
+      await p.waitForFunction(expected => document.documentElement.dataset.tmView === expected, view);
+      assert(await menu.isHidden());
     }
     await p.locator('table.tm-mobile-card-table').first().waitFor();
     assert(await p.locator('table.tm-mobile-card-table td[data-tm-column]').count());
@@ -135,7 +236,7 @@ async function tap(page, locator) {
     await nav.getByRole('button',{name:'Plus',exact:true}).click();
     await p.getByRole('button',{name:'Installer ToolManager',exact:true}).click();
     await p.getByText(/Dans Safari/).waitFor();
-    await p.getByRole('button',{name:'Conversations',exact:true}).click();
+    await tap(p, nav.getByRole('button',{name:'Conversations',exact:true}));
     await p.waitForFunction(() => document.documentElement.dataset.tmView === 'messages');
     assert(await p.evaluate(() => ToolManagerBusinessStorage.volatile));
     // Login rehydration also runs the purchase and project journal listeners.
@@ -165,18 +266,22 @@ async function tap(page, locator) {
     await p.getByText('Synchronisé · Administrateur',{exact:true}).waitFor();
     assert.equal(writes.length, 2);
     assert.deepEqual(phone.errors, []);
+    await checkUpdate(p, true);
     await phone.context.close();
 
     const android = await open(browser,'viewer',devices['Pixel 7']);
     await android.page.locator('#authBackdrop').waitFor({state:'hidden'});
     assert.equal(await android.page.evaluate(() => MoldCloud.getRole()), 'viewer');
-    await android.page.getByRole('navigation',{name:'Navigation mobile'}).getByRole('button',{name:'Projets de développement'}).click();
+    await android.page.getByRole('navigation',{name:'Navigation mobile'}).getByRole('button',{name:'Plus',exact:true}).click();
+    await android.page.getByRole('region',{name:'Autres raccourcis'}).getByRole('button',{name:'Projets de développement'}).click();
     assert(!(await android.page.locator('#mainAddBtn').isVisible()));
     const before = writes.length;
     await android.page.evaluate(payload => MoldCloud.push(payload), fixture);
     assert.equal(writes.length,before);
     await android.page.setViewportSize({width:850,height:412});
     assert(await android.page.getByRole('navigation',{name:'Navigation mobile'}).isVisible());
+    await android.page.setViewportSize({width:412,height:850});
+    await checkUpdate(android.page);
     await android.context.close();
 
     failRead = true;

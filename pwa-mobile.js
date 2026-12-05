@@ -5,10 +5,10 @@
   const auth = document.querySelector('#authBackdrop');
   const targets = [
     ['dashboard', '⌂', 'Accueil', 'Tableau de bord et tâches personnelles'],
+    ['messages', '◫', 'Chat', 'Conversations'],
     ['reports', '▤', 'Actions', 'Suivi hebdomadaire et planning des actions'],
-    ['projects', '▥', 'Projets', 'Projets de développement'],
-    ['repairs', '⚒', 'Pannes', 'Pannes et réparations'],
-    ['purchases', '▰', 'Achats', 'Achats']
+    ['parts', '⚙', 'Pièces', 'Catalogue de pièces'],
+    ['moulds', '⬡', 'Moules', 'Parc de moules']
   ];
   const quickViews = new Set(targets.map(([view]) => view));
   const desktopButton = view => [...desktopNav.querySelectorAll('button[data-view]')].find(button => button.dataset.view === view);
@@ -97,6 +97,7 @@
     }
     const notices = document.querySelector('.header-actions .icon-btn');
     if (notices) menu.append(button('Notifications', '', () => { closeMenu(); notices.click(); }));
+    if (window.ToolManagerUpdate) menu.append(button('Paramètres', '', () => { closeMenu(); window.ToolManagerUpdate.openSettings(); }));
     if (!standalone()) menu.append(button('Installer ToolManager', '', async event => {
       if (installPrompt) {
         const prompt = installPrompt;
@@ -135,6 +136,7 @@
   }
 
   const cameraFields = '#repairPhotosInput, #projectLogPhotoInput, .achat-attachment-input, [data-weekly-photo-input]';
+  window.ToolManagerUpdate?.addGuard(() => Boolean(document.querySelector('.tm-camera-button:disabled')));
   const processed = new WeakSet();
   const maxBytes = 3 * 1024 * 1024;
   async function cameraFile(file) {
@@ -236,7 +238,7 @@
       const backend = new URL(window.MOLDFLOW_CONFIG.supabaseUrl).origin;
       const worker = new URL('pwa-network.js', location.href);
       worker.searchParams.set('backend', backend);
-      navigator.serviceWorker.register(worker).catch(() => { /* API fetches still use no-store. */ });
+      navigator.serviceWorker.register(worker, {updateViaCache:'none'}).catch(() => { /* HTTP headers still require revalidation. */ });
     } catch { /* The local demo has no cloud origin. */ }
   }
 })();

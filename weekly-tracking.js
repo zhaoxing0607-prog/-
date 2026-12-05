@@ -32,6 +32,7 @@
   const hasProblemContent = problem => problemKeys.some(key => key !== 'startedOn' &&
     (key === 'problemState' ? problemStateLabel(problem[key]) !== problemStates[0] : Array.isArray(problem[key]) ? problem[key].length > 0 : Boolean(problem[key])));
   const pendingPhotoUploads = new Set();
+  window.ToolManagerUpdate?.addGuard(() => pendingPhotoUploads.size > 0);
   const pendingProjectReportDeletes = new Set();
   const photoTypes = ['image/jpeg', 'image/png', 'image/webp'];
   const weeklyDocumentExtensions = ['pdf', 'doc', 'docx', 'xls', 'xlsx', 'ppt', 'pptx', 'txt', 'csv', 'zip', 'dwg'];
@@ -532,17 +533,61 @@
     return `<span class="weekly-subject-date">${dateMarkup}${week === '—' ? '' : `<span class="weekly-subject-week" title="${week}">${week.slice(-3)}</span>`}</span>`;
   }
 
-  function personalWeeklyTopics() {
+  function personalWeeklyProjects() {
     const name = currentMemberName;
-    const matches = projects().filter(project => roles.some(([key]) => isSamePerson(project[key], name)) ||
+    return projects().filter(project => roles.some(([key]) => isSamePerson(project[key], name)) ||
       (project.meetings || []).some(meeting => isSamePerson(meeting.attendees, name) ||
         [meeting, ...(meeting.additionalProblems || [])].some(problem => actionsFor(problem).some(action => isSamePerson(action.actor, name)))));
-    const rows = matches.map(project => {
+  }
+
+  function personalWeeklyTopics() {
+    const rows = personalWeeklyProjects().map(project => {
       const latest = sortedMeetings(project)[0];
       const perimeter = perimeters.get(project.perimeter) || 'À classer';
       return `<button type="button" class="my-related-row" data-weekly-from-dashboard="${escape(project.id)}"><span><b>${escape(perimeter)}</b></span><strong>${escape(project.name)}</strong><span>${latest ? weekLabel(latest.date) : '—'}</span><i>›</i></button>`;
     }).join('');
     return `<section class="card my-related-section weekly-personal"><div class="card-head"><h3>Mes sujets hebdomadaires</h3><button type="button" class="link-btn" data-weekly-from-dashboard="">Voir tout →</button></div>${rows || '<div class="my-empty">Aucun sujet associé.</div>'}</section>`;
+  }
+
+  function mobilePersonalOverview() {
+    const date = today();
+    const thisWeek = weekLabel(date);
+    const later = new Date(date + 'T00:00:00Z');
+    later.setUTCDate(later.getUTCDate() + 7);
+    const nextWeek = weekLabel(later.toISOString().slice(0, 10));
+    const ownActor = personKey(currentMemberName);
+    const personalProjects = personalWeeklyProjects();
+    // The latest report is the current state; earlier reports may contain copies of the same actions.
+    const personalActions = personalProjects.flatMap(project => {
+      const latest = sortedMeetings(project)[0];
+      if (!latest || !ownActor) return [];
+      return problemsForMeeting(latest).flatMap(problem => actionsFor(problem)
+        .filter(action => personKey(action.actor) === ownActor)
+        .map(action => {
+          let week = '';
+          try { week = parseActionWeek(action.targetWeek); } catch { /* Invalid legacy week: unplanned. */ }
+          return {project, problem, action, week};
+        }));
+    });
+    const current = personalActions.filter(entry => entry.week === thisWeek);
+    const done = current.filter(entry => entry.action.completed === true).length;
+    const next = personalActions.filter(entry => entry.week === nextWeek && entry.action.completed !== true).length;
+    const overdue = personalActions.filter(entry => entry.week && entry.week < thisWeek && entry.action.completed !== true)
+      .sort((a, b) => a.week.localeCompare(b.week));
+    const overdueRows = overdue.map(({project, problem, action, week}) =>
+      `<li><button type="button" class="link-btn" data-weekly-from-dashboard="${escape(project.id)}"><strong>${escape(action.text || 'Action à préciser')}</strong><small>${escape([week, project.name, problem.issues].filter(Boolean).join(' · '))}</small></button></li>`).join('');
+    const count = (id, label, value, note = '') => `<div data-personal-count="${id}"><dt>${label}</dt><dd>${value}${note ? `<small>${note}</small>` : ''}</dd></div>`;
+    return `<section class="card tm-personal-overview" aria-labelledby="tm-personal-name">
+      <h2 id="tm-personal-name">${escape(currentMemberName)}</h2>
+      <dl class="tm-personal-counts">
+        ${count('projects', 'Projets suivis', personalProjects.length)}
+        ${count('current', 'À terminer cette semaine', current.length - done, thisWeek)}
+        ${count('done', 'Terminées cette semaine', done, thisWeek)}
+        ${count('next', 'À faire la semaine prochaine', next, nextWeek)}
+      </dl>
+      <h3>Actions en retard <span class="tm-overdue-count">${overdue.length}</span></h3>
+      ${overdueRows ? `<ul class="tm-personal-overdue">${overdueRows}</ul>` : '<p class="sub">Aucune action en retard.</p>'}
+    </section>`;
   }
 
   function dashboardActionTimeline() {
@@ -1756,7 +1801,7 @@
   render = () => {
     renderBase();
     updateButton();
-    if (view === 'dashboard') content.insertAdjacentHTML('afterbegin', personalWeeklyTopics() + dashboardActionTimeline());
+    if (view === 'dashboard') content.insertAdjacentHTML('afterbegin', mobilePersonalOverview() + personalWeeklyTopics() + dashboardActionTimeline());
     if (view === 'mine') content.insertAdjacentHTML('beforeend', personalWeeklyTopics());
     if (view === 'reports' && selectedId) loadWeeklyAttachments();
     const projectId = view === 'reports' ? selectedId : null;

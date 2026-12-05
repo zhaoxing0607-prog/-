@@ -12,6 +12,7 @@
   let generation = 0, selection = 0, hasOlder = false, historyLoading = false, olderLoading = false, sending = false;
   let summaryRequest = 0, readWatermark = 0, initialLoad = false;
   const messages = new Map(), drafts = new Map(), photoDrafts = new Map(), photoUrls = new Map();
+  window.ToolManagerUpdate?.addGuard(() => sending || photoDrafts.size > 0 || [...drafts.values()].some(draft => draft.trim()));
   const photoTypes = ['image/jpeg','image/png','image/webp'];
   const photoLimit = 5 * 1024 * 1024;
   const hiddenContactNames = new Set(['anne coustal', 'bruno', 'julien denize', 'patrick fauconnier']);
