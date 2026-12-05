@@ -11,6 +11,12 @@
   const currentMachine = () => machines().find(machine => machine.id === selectedMachineId);
   const machinesForPart = partId => partId ? machines().filter(machine =>
     Array.isArray(machine.linkedPartIds) && machine.linkedPartIds.includes(partId)) : [];
+  function partMachineLinks(partId) {
+    const linked = machinesForPart(partId);
+    if (!linked.length) return '—';
+    return `<div class="machine-part-list">${linked.map(machine =>
+      `<button type="button" class="relation-chip" data-machine-detail="${escapeHtml(machine.id)}">${escapeHtml(machine.id)} · ${escapeHtml(machine.name)}</button>`).join('')}</div>`;
+  }
   function setPartLinks(partId, previousId, selectedIds) {
     const selected = new Set(selectedIds);
     for (const machine of machines()) {
@@ -20,7 +26,7 @@
       if (next.length !== current.length || next.some((id, i) => id !== current[i])) machine.linkedPartIds = next;
     }
   }
-  window.ToolMachineDetails = {current: currentMachine, setPartLinks};
+  window.ToolMachineDetails = {current: currentMachine, setPartLinks, partMachineLinks};
 
   const basePartModal = openModal;
   openModal = (type, part = null) => {
@@ -46,8 +52,7 @@
     if (!linked.length) return html;
     return html + `<section class="card relation-card">
       <div class="card-head"><h3>Machines associées</h3></div>
-      <div class="machine-part-list">${linked.map(machine =>
-        `<button type="button" class="relation-chip" data-machine-detail="${escapeHtml(machine.id)}">${escapeHtml(machine.id)} · ${escapeHtml(machine.name)}</button>`).join('')}</div>
+      ${partMachineLinks(part.id)}
     </section>`;
   };
   meta.machineDetail = ['Machine', 'Dossier technique de la machine', 'Modifier la machine'];

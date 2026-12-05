@@ -30,7 +30,7 @@ const fixture = {
     {id:'MAC-101',name:'Presse de recette',linkedPartIds:['PC-009']},
     {id:'MAC-102',name:'Machine de frappe de recette',linkedPartIds:[]}
   ],
-  parts: [{id:'PC-009',name:'Pièce déjà associée',material:'Acier'}], notes: [], materialCalculations: []
+  parts: [{id:'PC-009',name:'Pièce déjà associée',material:'Acier'},{id:'PC-008',name:'Pièce sans machine',material:'Acier'}], notes: [], materialCalculations: []
 };
 const types = {'.html':'text/html', '.css':'text/css', '.js':'text/javascript', '.json':'application/json', '.webmanifest':'application/manifest+json', '.png':'image/png'};
 let reads = [], writes = [], failRead = false, failWrite = false;
@@ -191,6 +191,15 @@ async function checkUpdate(page, admin = false) {
     for (const icon of manifest.icons) assert((await desk.page.request.get(origin + '/' + icon.src)).ok());
     assert.equal(await desk.page.locator('#content .table-wrap table').last().evaluate(table => getComputedStyle(table).display), 'table');
     await desk.page.locator('#nav [data-view="parts"]').click();
+    const catalogue = desk.page.locator('#content table');
+    const headers = await catalogue.locator('thead th').allTextContents();
+    assert.equal(headers[headers.indexOf('Moules associés') + 1], 'Machines associées');
+    const linkedRow = catalogue.getByRole('row').filter({hasText:'Pièce déjà associée'});
+    const unlinkedRow = catalogue.getByRole('row').filter({hasText:'Pièce sans machine'});
+    assert.equal(await unlinkedRow.locator('td.part-machines').innerText(), '—');
+    await linkedRow.locator('td.part-machines').getByRole('button',{name:'MAC-101 · Presse de recette'}).click();
+    await desk.page.locator('#pageTitle').getByText('Presse de recette',{exact:true}).waitFor();
+    await desk.page.locator('#nav [data-view="parts"]').click();
     await desk.page.locator('#mainAddBtn').click();
     const partForm = desk.page.locator('#entityForm');
     const partId = await partForm.locator('[name="id"]').inputValue();
@@ -209,6 +218,8 @@ async function checkUpdate(page, admin = false) {
     await partForm.getByRole('button',{name:'Enregistrer',exact:true}).click();
     await desk.page.getByText('Synchronisé · Administrateur',{exact:true}).waitFor();
     assert.deepEqual(writes.at(-1).data.machines.map(machine => machine.linkedPartIds), [['PC-009'],[partId]]);
+    const editedRow = catalogue.getByRole('row').filter({hasText:'Pièce à associer'});
+    assert.equal(await editedRow.locator('td.part-machines button').allTextContents().then(values=>values.join(',')), 'MAC-102 · Machine de frappe de recette');
     await desk.page.getByRole('button',{name:'Pièce à associer',exact:true}).click();
     await desk.page.getByRole('button',{name:/MAC-102/}).click();
     await desk.page.locator('#pageTitle').getByText('Machine de frappe de recette',{exact:true}).waitFor();

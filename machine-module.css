@@ -15,3 +15,4 @@
 }
 .part-machine-field .part-machine-option input[type="checkbox"] { width: 18px; height: 18px; flex: 0 0 18px; margin: 0; }
 .part-machine-option span { overflow-wrap: anywhere; }
+.part-machines .relation-chip { text-align: left; white-space: normal; overflow-wrap: anywhere; }
