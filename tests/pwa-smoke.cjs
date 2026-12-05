@@ -176,6 +176,9 @@ async function checkUpdate(page, admin = false) {
     assert(await desk.page.locator('.sidebar').isVisible());
     assert(!(await desk.page.locator('.tm-mobile-nav').isVisible()));
     assert(!(await desk.page.locator('.tm-personal-overview').isVisible()));
+    for (const title of ['Mes fabrications', 'Mes réparations', 'Mes achats', 'Mes mémos']) {
+      assert(await desk.page.getByRole('heading',{name:title,exact:true,includeHidden:true}).isHidden());
+    }
     assert(await desk.page.evaluate(() => ToolManagerBusinessStorage === localStorage));
     await desk.page.locator('#nav [data-view="projects"]').click();
     await desk.page.getByText('Projet de recette',{exact:true}).first().waitFor();
@@ -194,6 +197,9 @@ async function checkUpdate(page, admin = false) {
     assert(!(await p.locator('.sidebar').isVisible()));
     const overview = p.locator('.tm-personal-overview');
     await overview.getByRole('heading',{name:'Test Mobile',exact:true}).waitFor();
+    for (const title of ['Mes fabrications', 'Mes réparations', 'Mes achats', 'Mes mémos']) {
+      assert(await p.getByRole('heading',{name:title,exact:true,includeHidden:true}).isHidden());
+    }
     assert.equal(await overview.evaluate(el => el === document.querySelector('#content').firstElementChild), true);
     for (const [key, count] of [['projects','1'], ['current','1'], ['done','1'], ['next','1']]) {
       assert.equal(await overview.locator(`[data-personal-count="${key}"] dd`).evaluate(el => el.firstChild.textContent), count);

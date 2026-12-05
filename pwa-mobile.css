@@ -1,4 +1,7 @@
 .tm-mobile-nav, .tm-mobile-menu, .tm-camera-control, .tm-personal-overview { display: none; }
+#content:has(> .tm-personal-overview) .my-related-grid > section:has(
+  > .card-head > :is([data-go="projects"], [data-go="repairs"], [data-go="purchases"], [data-go="notes"])
+) { display: none; }
 .tm-update-banner[hidden], #tm-update-settings button[hidden] { display: none; }
 #tm-update-settings {
   width: min(390px, calc(100vw - 28px));
