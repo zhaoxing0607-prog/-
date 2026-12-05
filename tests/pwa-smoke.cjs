@@ -26,7 +26,11 @@ const fixture = {
         {text:'Tâche du collègue',actor:'Autre personne',targetWeek:'2026-W48'}
       ]}
   ]}],
-  parts: [], notes: [], materialCalculations: []
+  machines: [
+    {id:'MAC-101',name:'Presse de recette',linkedPartIds:['PC-009']},
+    {id:'MAC-102',name:'Machine de frappe de recette',linkedPartIds:[]}
+  ],
+  parts: [{id:'PC-009',name:'Pièce déjà associée',material:'Acier'}], notes: [], materialCalculations: []
 };
 const types = {'.html':'text/html', '.css':'text/css', '.js':'text/javascript', '.json':'application/json', '.webmanifest':'application/manifest+json', '.png':'image/png'};
 let reads = [], writes = [], failRead = false, failWrite = false;
@@ -186,6 +190,28 @@ async function checkUpdate(page, admin = false) {
     assert.equal(manifest.display,'standalone');
     for (const icon of manifest.icons) assert((await desk.page.request.get(origin + '/' + icon.src)).ok());
     assert.equal(await desk.page.locator('#content .table-wrap table').last().evaluate(table => getComputedStyle(table).display), 'table');
+    await desk.page.locator('#nav [data-view="parts"]').click();
+    await desk.page.locator('#mainAddBtn').click();
+    const partForm = desk.page.locator('#entityForm');
+    const partId = await partForm.locator('[name="id"]').inputValue();
+    await partForm.locator('[name="name"]').fill('Pièce à associer');
+    await partForm.getByRole('checkbox',{name:/MAC-101/}).check();
+    await partForm.getByRole('checkbox',{name:/MAC-102/}).check();
+    await partForm.getByRole('button',{name:'Enregistrer',exact:true}).click();
+    await desk.page.locator('#modalBackdrop').waitFor({state:'hidden'});
+    await desk.page.getByText('Synchronisé · Administrateur',{exact:true}).waitFor();
+    assert.deepEqual(writes.at(-1).data.machines.map(machine => machine.linkedPartIds), [['PC-009',partId],[partId]]);
+    assert(!Object.hasOwn(writes.at(-1).data.parts.find(part => part.id === partId), 'partMachineIds'));
+    await desk.page.locator(`[data-edit="${partId}"][data-type="parts"]`).click();
+    assert(await partForm.getByRole('checkbox',{name:/MAC-101/}).isChecked());
+    assert(await partForm.getByRole('checkbox',{name:/MAC-102/}).isChecked());
+    await partForm.getByRole('checkbox',{name:/MAC-101/}).uncheck();
+    await partForm.getByRole('button',{name:'Enregistrer',exact:true}).click();
+    await desk.page.getByText('Synchronisé · Administrateur',{exact:true}).waitFor();
+    assert.deepEqual(writes.at(-1).data.machines.map(machine => machine.linkedPartIds), [['PC-009'],[partId]]);
+    await desk.page.getByRole('button',{name:'Pièce à associer',exact:true}).click();
+    await desk.page.getByRole('button',{name:/MAC-102/}).click();
+    await desk.page.locator('#pageTitle').getByText('Machine de frappe de recette',{exact:true}).waitFor();
     await desk.context.close();
 
     const phone = await open(browser,'admin',devices['iPhone 13']);
