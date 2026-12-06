@@ -1801,7 +1801,13 @@
   render = () => {
     renderBase();
     updateButton();
-    if (view === 'dashboard') content.insertAdjacentHTML('afterbegin', mobilePersonalOverview() + personalWeeklyTopics() + dashboardActionTimeline());
+    if (view === 'dashboard') {
+      content.insertAdjacentHTML('afterbegin', mobilePersonalOverview());
+      const personalCard = content.querySelector(':scope > .my-related-hero');
+      const weeklyCards = personalWeeklyTopics() + dashboardActionTimeline();
+      if (personalCard) personalCard.insertAdjacentHTML('afterend', weeklyCards);
+      else content.insertAdjacentHTML('beforeend', weeklyCards);
+    }
     if (view === 'mine') content.insertAdjacentHTML('beforeend', personalWeeklyTopics());
     if (view === 'reports' && selectedId) loadWeeklyAttachments();
     const projectId = view === 'reports' ? selectedId : null;

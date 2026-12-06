@@ -180,6 +180,9 @@ async function checkUpdate(page, admin = false) {
     assert(await desk.page.locator('.sidebar').isVisible());
     assert(!(await desk.page.locator('.tm-mobile-nav').isVisible()));
     assert(!(await desk.page.locator('.tm-personal-overview').isVisible()));
+    const deskFirstCard = desk.page.locator('#content > :visible').first();
+    assert(await deskFirstCard.evaluate(card => card.matches('.my-related-hero')));
+    await deskFirstCard.getByRole('heading', {name:'Test Mobile', exact:true}).waitFor();
     for (const title of ['Mes fabrications', 'Mes réparations', 'Mes achats', 'Mes mémos']) {
       assert(await desk.page.getByRole('heading',{name:title,exact:true,includeHidden:true}).isHidden());
     }
