@@ -257,6 +257,11 @@ async function checkUpdate(page, admin = false) {
       await p.waitForFunction(expected => document.documentElement.dataset.tmView === expected, view);
       assert.equal(await tab.getAttribute('aria-current'),'page');
       if (view === 'reports') {
+        await p.locator('.weekly-subject-table th', {hasText:'Dernière mise à jour'}).waitFor({state:'attached'});
+        await p.getByRole('button',{name:/Modifier la date de réunion de Sujet de recette/}).click();
+        const meetingDate = p.getByRole('dialog',{name:/Modifier la date de réunion/});
+        assert.equal(await meetingDate.locator('[name="date"]').inputValue(), '2026-12-04');
+        await meetingDate.getByRole('button',{name:'Annuler',exact:true}).click();
         await p.getByRole('button',{name:'Sujet de recette',exact:true}).click();
         await p.locator('.weekly-timeline-marker summary[aria-label*="Test Mobile · 2026-W49"]').click();
         await p.locator('.weekly-timeline-tasks').getByText(/Vérifier le montage/).waitFor();

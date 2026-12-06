@@ -503,12 +503,12 @@
       return `<div class="weekly-stack weekly-overview">${toolbar}<section class="card"><p class="empty">${message}</p></section></div>`;
     }
     return `<div class="weekly-stack weekly-overview">${toolbar}<section class="card weekly-subject-card"><div class="table-wrap"><table class="weekly-subject-table" role="table" aria-label="Sujets suivis">
-      <thead><tr><th>Sujet</th><th>Intervenants</th><th>${selectedWeek ? 'Réunion' : 'Dernière réunion'}</th><th>État</th>${canEdit() ? '<th>Actions</th>' : ''}</tr></thead>
+      <thead><tr><th>Sujet</th><th>Intervenants</th><th>${selectedWeek ? 'Réunion' : 'Dernière mise à jour'}</th><th>État</th>${canEdit() ? '<th>Actions</th>' : ''}</tr></thead>
       <tbody role="rowgroup">${matches.map(({project, meeting: latest}) => {
         const participants = [...new Set(roles.map(([key]) => (project[key] || '').trim()).filter(Boolean))];
         return `<tr role="row"><td role="cell"><button type="button" class="relation-link weekly-project-link" data-weekly-open="${escape(project.id)}">${escape(project.name)}</button>${activePerimeter ? '' : `<span class="sub weekly-perimeter-label">${perimeters.get(project.perimeter) || 'À classer'}</span>`}</td>
           <td role="cell" data-label="Intervenants"><div class="weekly-participants">${participants.map(name => `<span>${escape(name)}</span>`).join('') || '—'}</div></td>
-          <td role="cell" data-label="${selectedWeek ? 'Réunion' : 'Dernière réunion'}">${subjectMeetingDate(project, latest)}</td>
+          <td role="cell" data-label="${selectedWeek ? 'Réunion' : 'Dernière mise à jour'}">${subjectMeetingDate(project, latest)}</td>
           <td role="cell" data-label="État">${subjectStateMarkup(project)}</td>
           ${canEdit() ? `<td role="cell"><button type="button" class="relation-link" data-weekly-edit-row="${escape(project.id)}" aria-label="Modifier le projet ${escape(project.name)}">Modifier</button></td>` : ''}</tr>`;
       }).join('')}</tbody></table></div></section></div>`;
