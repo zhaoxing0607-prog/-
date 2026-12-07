@@ -5,10 +5,14 @@
   const projects = () => data.weeklyTrackingProjects || [];
   const findProject = id => projects().find(project => project.id === id);
   const roles = [
-    ['projectLead', 'Chef de projet', 'Définit les objectifs, coordonne les équipes et arbitre les décisions du projet.'],
-    ['pilot', 'Pilote production', 'Coordonne les actions de production et suit les priorités et les échéances.'],
-    ['support', 'Support technique', 'Analyse les causes et propose ou valide les solutions techniques.'],
-    ['operator', 'Opérateur', 'Réalise les essais et remonte les constats du terrain.']
+    ['projectLead', 'Chef de projet', 'Définit les objectifs, coordonne les équipes et arbitre les décisions du projet.',
+      'Fixe la date limite de production, la quantité cible et le budget prévisionnel de l’outillage. Coordonne l’équipe et tranche les décisions du projet.'],
+    ['pilot', 'Pilote production', 'Coordonne les actions de production et suit les priorités et les échéances.',
+      'Organise les actions de production, suit les délais et renseigne les quantités produites avec la date du relevé.'],
+    ['support', 'Support technique', 'Analyse les causes et propose ou valide les solutions techniques.',
+      'Diagnostique les problèmes techniques, propose des solutions et valide leur efficacité avec l’équipe.'],
+    ['operator', 'Opérateur', 'Réalise les essais et remonte les constats du terrain.',
+      'Réalise les opérations et les essais sur le terrain. Signale les anomalies et transmet les résultats à l’équipe.']
   ];
   const meetingFields = [
     ['issues', 'Problèmes'], ['description', 'Description'], ['priority', 'Priorité'],
@@ -55,6 +59,7 @@
   let requirementsProjectId = null;
   let activePerimeter = '';
   let dashboardActor = null;
+  let personalTopicsCollapsed = false;
   const dialog = document.createElement('dialog');
   dialog.className = 'weekly-dialog';
   dialog.setAttribute('aria-labelledby', 'weekly-dialog-title');
@@ -262,6 +267,19 @@
     .weekly-stack .table-wrap {min-width:0}
     #nav .nav-weekly-short {display:none}
     .weekly-personal {margin-top:16px}
+    .weekly-personal > .card-head,.weekly-team-roles > .card-head {flex-wrap:wrap;gap:8px}
+    .weekly-personal > .card-head h3,.weekly-team-roles > .card-head h3 {margin:0}
+    .weekly-personal > .card-head [data-weekly-toggle-personal] {display:inline-flex;align-items:center;gap:8px;min-height:44px;padding:0 6px 0 0;border:0;background:transparent;color:inherit;font:inherit;text-align:left;cursor:pointer}
+    [data-weekly-toggle-personal][aria-expanded="false"] [aria-hidden] {transform:rotate(-90deg)}
+    .weekly-personal [data-weekly-personal-body][hidden] {display:none}
+    .weekly-personal:has([data-weekly-personal-body][hidden]) > .card-head {margin-bottom:0}
+    .weekly-team-roles {margin:0 0 16px}
+    .weekly-team-role-grid {display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:10px;margin:0}
+    .weekly-team-role-grid > div {padding:12px;border:1px solid #d9e5de;border-radius:8px;background:#f7faf8}
+    .weekly-team-role-grid dt {font-weight:750;color:#123e2f}
+    .weekly-team-role-grid dd {margin:5px 0 0;color:#42574d;line-height:1.45}
+    @media (max-width:980px) { .weekly-team-role-grid {grid-template-columns:repeat(2,minmax(0,1fr))} }
+    @media (max-width:520px) { .weekly-team-role-grid {grid-template-columns:minmax(0,1fr)} }
     @media (max-width:640px) {
       .sidebar #nav {display:flex;flex-direction:row;align-items:center;overflow-x:auto;overscroll-behavior-inline:contain;scrollbar-width:thin}
       .sidebar #nav .nav-item {flex:0 0 max(75px,21%);min-width:0;font-size:10px;line-height:1.1;white-space:normal;overflow-wrap:anywhere}
@@ -546,7 +564,19 @@
       const perimeter = perimeters.get(project.perimeter) || 'À classer';
       return `<button type="button" class="my-related-row" data-weekly-from-dashboard="${escape(project.id)}"><span><b>${escape(perimeter)}</b></span><strong>${escape(project.name)}</strong><span>${latest ? weekLabel(latest.date) : '—'}</span><i>›</i></button>`;
     }).join('');
-    return `<section class="card my-related-section weekly-personal"><div class="card-head"><h3>Mes sujets hebdomadaires</h3><button type="button" class="link-btn" data-weekly-from-dashboard="">Voir tout →</button></div>${rows || '<div class="my-empty">Aucun sujet associé.</div>'}</section>`;
+    return `<section class="card my-related-section weekly-personal"><div class="card-head">
+      <h3><button type="button" data-weekly-toggle-personal aria-controls="weekly-personal-topics" aria-expanded="${!personalTopicsCollapsed}"><span aria-hidden="true">▾</span> Mes sujets hebdomadaires</button></h3>
+      <button type="button" class="link-btn" data-weekly-from-dashboard="">Voir tout →</button></div>
+      <div id="weekly-personal-topics" data-weekly-personal-body${personalTopicsCollapsed ? ' hidden' : ''}>${rows || '<div class="my-empty">Aucun sujet associé.</div>'}</div>
+    </section>`;
+  }
+
+  function dashboardTeamRoles() {
+    return `<section class="card weekly-team-roles" aria-labelledby="weekly-team-roles-heading">
+      <div class="card-head"><h3 id="weekly-team-roles-heading">Rôles dans l’équipe</h3></div>
+      <dl class="weekly-team-role-grid">${roles.map(([, label, , description]) =>
+        `<div><dt>${escape(label)}</dt><dd>${escape(description)}</dd></div>`).join('')}</dl>
+    </section>`;
   }
 
   function mobilePersonalOverview() {
@@ -1804,7 +1834,7 @@
     if (view === 'dashboard') {
       content.insertAdjacentHTML('afterbegin', mobilePersonalOverview());
       const personalCard = content.querySelector(':scope > .my-related-hero');
-      const weeklyCards = personalWeeklyTopics() + dashboardActionTimeline();
+      const weeklyCards = personalWeeklyTopics() + dashboardActionTimeline() + dashboardTeamRoles();
       if (personalCard) personalCard.insertAdjacentHTML('afterend', weeklyCards);
       else content.insertAdjacentHTML('beforeend', weeklyCards);
     }
@@ -1825,6 +1855,7 @@
     sharedRequirements.clear();
     actualProductionByProject.clear();
     dashboardActor = null;
+    personalTopicsCollapsed = false;
     requirementsProjectId = null;
     if (dialog.open) dialog.close();
     if (view === 'reports') render();
@@ -1849,6 +1880,13 @@
     else projectForm(null);
   }, true);
   content.addEventListener('click', event => {
+    const topicsToggle = event.target.closest('[data-weekly-toggle-personal]');
+    if (topicsToggle) {
+      personalTopicsCollapsed = !personalTopicsCollapsed;
+      topicsToggle.setAttribute('aria-expanded', String(!personalTopicsCollapsed));
+      topicsToggle.closest('.weekly-personal').querySelector('[data-weekly-personal-body]').hidden = personalTopicsCollapsed;
+      return;
+    }
     const personalLink = event.target.closest('[data-weekly-from-dashboard]');
     if (personalLink && (view === 'dashboard' || view === 'mine')) {
       selectedId = personalLink.dataset.weeklyFromDashboard || null;
