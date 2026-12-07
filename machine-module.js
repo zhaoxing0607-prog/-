@@ -9,7 +9,52 @@
   };
   let selectedMachineId = '';
   const currentMachine = () => machines().find(machine => machine.id === selectedMachineId);
-  window.ToolMachineDetails = {current: currentMachine};
+  const machinesForPart = partId => partId ? machines().filter(machine =>
+    Array.isArray(machine.linkedPartIds) && machine.linkedPartIds.includes(partId)) : [];
+  function partMachineLinks(partId) {
+    const linked = machinesForPart(partId);
+    if (!linked.length) return '—';
+    return `<div class="machine-part-list">${linked.map(machine =>
+      `<button type="button" class="relation-chip" data-machine-detail="${escapeHtml(machine.id)}"><span class="linked-machine-id">${escapeHtml(machine.id)}</span> · ${escapeHtml(machine.name)}</button>`).join('')}</div>`;
+  }
+  function setPartLinks(partId, previousId, selectedIds) {
+    const selected = new Set(selectedIds);
+    for (const machine of machines()) {
+      const current = Array.isArray(machine.linkedPartIds) ? machine.linkedPartIds : [];
+      const next = current.filter(id => id !== partId && (!previousId || id !== previousId));
+      if (selected.has(machine.id)) next.push(partId);
+      if (next.length !== current.length || next.some((id, i) => id !== current[i])) machine.linkedPartIds = next;
+    }
+  }
+  window.ToolMachineDetails = {current: currentMachine, setPartLinks, partMachineLinks};
+
+  const basePartModal = openModal;
+  openModal = (type, part = null) => {
+    basePartModal(type, part);
+    if (type !== 'parts') return;
+    const currentIds = new Set(machinesForPart(part?.id).map(machine => machine.id));
+    const options = machines().map(machine => `<label class="part-machine-option">
+      <input type="checkbox" name="partMachineIds" value="${escapeHtml(machine.id)}"${currentIds.has(machine.id) ? ' checked' : ''}>
+      <span>${escapeHtml(machine.id)} · ${escapeHtml(machine.name)}</span>
+    </label>`).join('');
+    document.querySelector('#formFields').insertAdjacentHTML('beforeend', `<fieldset class="field full part-machine-field" data-part-machines>
+      <legend>Machines associées</legend>
+      ${options ? `<div class="part-machine-options">${options}</div>` : '<p class="sub">Aucune machine enregistrée dans le parc.</p>'}
+    </fieldset>`);
+  };
+
+  const basePartDashboard = partDashboard;
+  partDashboard = () => {
+    const html = basePartDashboard();
+    const part = data.parts.find(item => item.id === selectedPartId);
+    if (!part) return html;
+    const linked = machinesForPart(part.id);
+    if (!linked.length) return html;
+    return html + `<section class="card relation-card">
+      <div class="card-head"><h3>Machines associées</h3></div>
+      ${partMachineLinks(part.id)}
+    </section>`;
+  };
   meta.machineDetail = ['Machine', 'Dossier technique de la machine', 'Modifier la machine'];
   const documentsFor = machine => Array.isArray(machine.documents) ? machine.documents.filter(file => file?.path) : [];
   const machineFiles = machine => [...documentsFor(machine), machine.drawing2d, machine.model3d].filter(file => file?.path);

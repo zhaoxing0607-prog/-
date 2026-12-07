@@ -7,3 +7,32 @@
 .presentation-preview article{margin-top:12px;padding:18px;background:#fff;border-radius:8px}
 .presentation-preview article img{width:auto;max-height:70vh;margin:12px auto}
 @media(max-width:900px){.mould-page-tabs.has-machines{grid-template-columns:1fr}.machine-table{min-width:640px}.machine-table-wrap{overflow-x:auto}}
+.part-machine-field { min-width: 0; border: 1px solid #d5e4dc; border-radius: 10px; padding: 8px 12px; }
+.part-machine-field legend { padding: 0 4px; font-weight: 700; }
+.part-machine-options { display: grid; max-height: 220px; overflow-y: auto; }
+.part-machine-field .part-machine-option {
+  display: flex; align-items: center; gap: 8px; min-height: 44px; margin: 0; cursor: pointer;
+}
+.part-machine-field .part-machine-option input[type="checkbox"] { width: 18px; height: 18px; flex: 0 0 18px; margin: 0; }
+.part-machine-option span { overflow-wrap: anywhere; }
+.parts-catalogue-table :is(th, td) { padding-inline: 9px; }
+.parts-catalogue-table td.part-machines { min-width: 180px; width: clamp(180px, 17vw, 260px); }
+.parts-catalogue-table .part-machines .machine-part-list { gap: 4px; }
+.parts-catalogue-table .part-machines .relation-chip {
+  max-width: 100%; margin: 0; padding: 6px 9px; text-align: left; white-space: normal;
+  overflow-wrap: break-word; font-size: 12px; font-weight: 650;
+}
+.linked-machine-id { white-space: nowrap; }
+.parts-catalogue-table td.part-comment { min-width: 72px; width: 100px; max-width: 130px; }
+.parts-catalogue-table td.part-catalogue-status { width: 104px; }
+.parts-catalogue-table .part-catalogue-status .validation-select {
+  min-width: 0; width: 104px; max-width: 100%; padding: 6px 20px 6px 7px;
+}
+.parts-catalogue-table td.row-actions { width: 90px; min-width: 72px; white-space: normal; }
+.parts-catalogue-table td.row-actions button {
+  display: block; width: 100%; min-height: 28px; margin: 0; padding: 4px 6px; font-size: 11px;
+}
+.parts-catalogue-table td.row-actions button + button { margin-top: 4px; }
+@media (pointer: coarse) {
+  .parts-catalogue-table td.row-actions button { min-height: 44px; }
+}
