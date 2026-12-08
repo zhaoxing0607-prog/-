@@ -24,6 +24,7 @@
 #chatForm textarea{min-width:0;width:100%;padding:8px;border:1px solid #c9d9cf;border-radius:8px;font:inherit;resize:vertical;max-height:140px}
 #chatForm button:disabled{opacity:.55}
 .chat-photo-pick{padding-inline:10px;font-size:16px}
+.chat-file-download{display:block;max-width:100%;margin-bottom:6px;white-space:normal;overflow-wrap:anywhere;text-align:left}
 .chat-photo-draft:not([hidden]){grid-column:1/-1;display:flex;gap:6px;flex-wrap:wrap;align-items:center;font-size:11px;color:#51655a;overflow-wrap:anywhere}
 .chat-photo-thumb{display:grid;place-items:center;width:min(210px,55vw);height:132px;margin:0 0 6px;padding:0;overflow:hidden;border:0;border-radius:7px;background:#dce7df;color:#155740;cursor:zoom-in}
 .chat-photo-thumb img:not([hidden]){display:block;width:100%;height:100%;object-fit:contain}

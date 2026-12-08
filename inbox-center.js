@@ -11,9 +11,8 @@
   let userId, selected, members = [], summaries = [], stream, summaryTimer, refreshThread = false, live = false, batchRead = null;
   let generation = 0, selection = 0, hasOlder = false, historyLoading = false, olderLoading = false, sending = false;
   let summaryRequest = 0, readWatermark = 0, initialLoad = false;
-  const messages = new Map(), drafts = new Map(), photoDrafts = new Map(), photoUrls = new Map();
-  const photoTypes = ['image/jpeg','image/png','image/webp'];
-  const photoLimit = 5 * 1024 * 1024;
+  const messages = new Map(), drafts = new Map(), attachmentDrafts = new Map(), photoUrls = new Map();
+  const attachmentHelp = 'JPG, PNG, WebP (5 Mo) ou PDF, DOCX, XLSX, PPTX, TXT, CSV, TIFF (10 Mo).';
   const hiddenContactNames = new Set(['anne coustal', 'bruno', 'julien denize', 'patrick fauconnier']);
   const isHiddenContact = name => hiddenContactNames.has(String(name ?? '').normalize('NFD')
     .replace(/\p{Diacritic}/gu, '').trim().replace(/\s+/g, ' ').toLowerCase());
@@ -37,7 +36,7 @@
     summaries = [];
     messages.clear();
     drafts.clear();
-    photoDrafts.clear();
+    attachmentDrafts.clear();
     photoUrls.clear();
     batchRead = null;
     sending = false;
@@ -99,20 +98,20 @@
       <div class="chat-history" data-chat-history role="log" aria-label="Messages de la conversation" aria-live="polite" tabindex="0"></div>
       <p class="message-error" data-chat-error role="alert"></p>
       <form id="chatForm"${peer.active ? '' : ' hidden'}>
-        <div class="chat-photo-draft" data-chat-photo-draft hidden><span data-chat-photo-name></span><button type="button" class="link-btn" data-chat-clear-photo>Retirer la photo</button></div>
-        <input type="file" data-chat-photo-input accept="image/jpeg,image/png,image/webp" hidden>
-        <button type="button" class="secondary chat-photo-pick" data-chat-pick-photo aria-label="Ajouter une photo" title="JPG, PNG ou WebP · 5 Mo maximum">📎</button>
+        <div class="chat-photo-draft" data-chat-photo-draft hidden><span data-chat-photo-name></span><button type="button" class="link-btn" data-chat-clear-photo>Retirer la pièce jointe</button></div>
+        <input type="file" data-chat-photo-input accept="image/jpeg,image/png,image/webp,image/tiff,.tif,.tiff,.pdf,.docx,.xlsx,.pptx,.txt,.csv" hidden>
+        <button type="button" class="secondary chat-photo-pick" data-chat-pick-photo aria-label="Joindre un fichier" title="${attachmentHelp}">📎</button>
         <label class="chat-sr" for="chatBody">Votre message</label><textarea id="chatBody" name="body" maxlength="2000" rows="2" placeholder="Écrivez un message…" title="Entrée pour envoyer · Maj + Entrée pour revenir à la ligne">${escape(drafts.get(peer.id) || '')}</textarea>
         <button type="submit" class="primary"${sending ? ' disabled' : ''}>${sending ? 'Envoi…' : 'Envoyer'}</button>
       </form>`;
-    renderPhotoDraft();
+    renderAttachmentDraft();
     renderHistory('bottom');
   }
 
-  function renderPhotoDraft() {
+  function renderAttachmentDraft() {
     const state = content.querySelector('[data-chat-photo-draft]');
     if (!state) return;
-    const file = photoDrafts.get(selected);
+    const file = attachmentDrafts.get(selected);
     state.hidden = !file;
     setText('[data-chat-photo-name]', file?.name || '');
   }
@@ -169,6 +168,25 @@
     } catch { if (isActive() && generation === version && selected === peer) toast('Photo indisponible. Réessayez.'); }
   }
 
+  async function downloadAttachment(button) {
+    const message = messages.get(button.dataset.chatDownload);
+    if (!message?.attachment_path || button.disabled) return;
+    const version = generation, peer = selected;
+    button.disabled = true;
+    try {
+      const url = await cloud.chatFileUrl(message.attachment_path, message.attachment_name || 'Document');
+      if (!url) throw new Error('Pièce jointe indisponible.');
+      if (!isActive() || generation !== version || selected !== peer) return;
+      const link = document.createElement('a');
+      link.href = url;
+      link.download = message.attachment_name || 'Document';
+      document.body.append(link);
+      link.click();
+      link.remove();
+    } catch { if (isActive() && generation === version && selected === peer) toast('Pièce jointe indisponible. Réessayez.'); }
+    finally { button.disabled = false; }
+  }
+
   function renderHistory(position = 'keep') {
     const log = content.querySelector('[data-chat-history]');
     if (!log) return;
@@ -177,6 +195,7 @@
     const rows = [...messages.values()].sort((a,b) => Number(a.id) - Number(b.id));
     log.innerHTML = rows.map(message => `<article class="chat-bubble${message.sender_id === userId ? ' sent' : ''}">
       ${message.photo_path ? `<button class="chat-photo-thumb" type="button" data-chat-open-photo="${escape(message.id)}" aria-label="Agrandir la photo"><img alt="" hidden><span>Chargement de la photo…</span></button>` : ''}
+      ${message.attachment_path ? `<button class="secondary chat-file-download" type="button" data-chat-download="${escape(message.id)}" aria-label="Télécharger ${escape(message.attachment_name || 'le document')}">↓ ${escape(message.attachment_name || 'Télécharger le document')}</button>` : ''}
       ${message.body ? `<p>${escape(message.body)}</p>` : ''}<time datetime="${escape(message.created_at)}">${escape(date(message.created_at))}</time>
       ${message.sender_id === userId && message.read_at ? '<span class="chat-read"> · Lu</span>' : ''}
       ${message.reference_label ? `<span class="chat-reference">${escape(message.reference_label)}</span>` : ''}
@@ -343,10 +362,12 @@
     if (!isActive()) return;
     const photo = event.target.closest('[data-chat-open-photo]');
     if (photo) { void openPhoto(photo); return; }
+    const attachment = event.target.closest('[data-chat-download]');
+    if (attachment) { void downloadAttachment(attachment); return; }
     if (event.target.closest('[data-chat-pick-photo]')) { content.querySelector('[data-chat-photo-input]')?.click(); return; }
     if (selected && event.target.closest('[data-chat-clear-photo]')) {
-      photoDrafts.delete(selected);
-      renderPhotoDraft();
+      attachmentDrafts.delete(selected);
+      renderAttachmentDraft();
       content.querySelector('[data-chat-pick-photo]')?.focus();
       return;
     }
@@ -381,13 +402,13 @@
     const file = event.target.files[0];
     event.target.value = '';
     if (!file) return;
-    if (!photoTypes.includes(file.type) || !file.size || file.size > photoLimit) {
-      setText('[data-chat-error]', 'Choisissez une photo JPG, PNG ou WebP de 5 Mo maximum.');
+    if (!cloud.chatFileType(file)) {
+      setText('[data-chat-error]', `Formats acceptés : ${attachmentHelp}`);
       return;
     }
     setText('[data-chat-error]', '');
-    photoDrafts.set(selected,file);
-    renderPhotoDraft();
+    attachmentDrafts.set(selected,file);
+    renderAttachmentDraft();
   });
 
   content.addEventListener('submit', async event => {
@@ -396,26 +417,28 @@
     event.preventDefault();
     const peer = contacts().find(item => item.id === selected);
     const input = form.elements.body, original = input.value, body = original.trim();
-    const file = photoDrafts.get(peer?.id);
+    const file = attachmentDrafts.get(peer?.id);
     if (!isActive() || !peer?.active || (!body && !file) || sending) return;
     const sender = userId;
     const button = form.querySelector('[type=submit]');
     sending = button.disabled = true;
     button.textContent = 'Envoi…';
     setText('[data-chat-error]', '');
-    let photoPath;
+    let photoPath, attachment;
     try {
-      if (file) photoPath = await cloud.uploadChatPhoto(peer.id,file);
+      const type = cloud.chatFileType(file);
+      if (type === 'photo') photoPath = await cloud.uploadChatPhoto(peer.id,file);
+      if (type === 'document') attachment = await cloud.uploadChatFile(peer.id,file);
       if (sender !== userId || sender !== me()) return;
-      const row = await cloud.sendMessage({recipientId:peer.id, recipientName:peer.name, body, photoPath});
+      const row = await cloud.sendMessage({recipientId:peer.id, recipientName:peer.name, body, photoPath, attachment});
       if (sender !== userId || sender !== me()) return;
       if (drafts.get(peer.id) === original) drafts.delete(peer.id);
-      if (photoDrafts.get(peer.id) === file) photoDrafts.delete(peer.id);
+      if (attachmentDrafts.get(peer.id) === file) attachmentDrafts.delete(peer.id);
       if (isActive()) {
         if (selected === peer.id) {
           const currentInput = content.querySelector('#chatBody');
           if (currentInput?.value === original) currentInput.value = '';
-          renderPhotoDraft();
+          renderAttachmentDraft();
           if (row && merge([row])) renderHistory('bottom');
           currentInput?.focus();
         }
@@ -423,6 +446,7 @@
       }
     } catch (error) {
       if (photoPath && sender === me()) void cloud.discardChatPhoto(photoPath).catch(() => {});
+      if (attachment && sender === me()) void cloud.discardChatFile(attachment.path).catch(() => {});
       if (isActive() && sender === userId && selected === peer.id) setText('[data-chat-error]', error.message || 'Envoi impossible.');
       else if (sender === userId && sender === me()) toast('Message non envoyé.');
     } finally {
