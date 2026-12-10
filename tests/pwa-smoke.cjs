@@ -45,7 +45,9 @@ const server = http.createServer(async (req, res) => {
   if (uri.pathname.startsWith('/mock/')) {
     let response = [];
     if (uri.pathname.endsWith('toolmanager_members')) {
-      response = [{role:req.headers.authorization === 'Bearer viewer' ? 'viewer' : 'admin',display_name:'Test Mobile',active:true}];
+      response = uri.searchParams.has('user_id')
+        ? [{role:req.headers.authorization === 'Bearer viewer' ? 'viewer' : 'admin',display_name:'Test Mobile',active:true}]
+        : [{user_id:'colleague-fixture',display_name:'Collègue de recette'}];
     }
     if (uri.pathname.endsWith('toolmanager_state')) {
       if (req.method === 'PATCH') {
@@ -193,6 +195,11 @@ async function checkUpdate(page, admin = false) {
     assert.equal(manifest.display,'standalone');
     for (const icon of manifest.icons) assert((await desk.page.request.get(origin + '/' + icon.src)).ok());
     assert.equal(await desk.page.locator('#content .table-wrap table').last().evaluate(table => getComputedStyle(table).display), 'table');
+    await desk.page.locator('#nav [data-view="messages"]').click();
+    await desk.page.getByRole('button',{name:'Collègue de recette',exact:true}).click();
+    assert(await desk.page.locator('.chat-sidebar').isVisible());
+    assert(await desk.page.locator('.chat-thread').isVisible());
+    assert(!(await desk.page.locator('[data-chat-back]').isVisible()));
     await desk.page.locator('#nav [data-view="parts"]').click();
     const catalogue = desk.page.locator('#content table');
     const headers = await catalogue.locator('thead th').allTextContents();
@@ -259,6 +266,22 @@ async function checkUpdate(page, admin = false) {
       await tap(p, tab);
       await p.waitForFunction(expected => document.documentElement.dataset.tmView === expected, view);
       assert.equal(await tab.getAttribute('aria-current'),'page');
+      if (view === 'messages') {
+        const peer = p.getByRole('button',{name:'Collègue de recette',exact:true});
+        await peer.waitFor();
+        assert(!(await p.locator('.chat-thread').isVisible()));
+        await peer.click();
+        assert(!(await p.locator('.chat-sidebar').isVisible()));
+        await p.locator('[data-chat-name]').getByText('Collègue de recette',{exact:true}).waitFor();
+        await p.locator('#chatBody').fill('Brouillon de recette');
+        await p.getByRole('button',{name:'Retour aux contacts'}).click();
+        await peer.waitFor();
+        assert(!(await p.locator('.chat-thread').isVisible()));
+        await peer.click();
+        assert.equal(await p.locator('#chatBody').inputValue(), 'Brouillon de recette');
+        await p.locator('#chatBody').fill('');
+        await p.getByRole('button',{name:'Retour aux contacts'}).click();
+      }
       if (view === 'reports') {
         await p.locator('.weekly-subject-table th', {hasText:'Dernière mise à jour'}).waitFor({state:'attached'});
         await p.getByRole('button',{name:/Modifier la date de réunion de Sujet de recette/}).click();

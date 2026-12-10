@@ -7,6 +7,7 @@
   const formatDate = new Intl.DateTimeFormat('fr-FR', {dateStyle:'short', timeStyle:'short'});
   const date = value => value ? formatDate.format(new Date(value)) : '';
   const me = () => cloud?.getUserId();
+  const narrowChat = matchMedia('(max-width: 720px), (max-width: 960px) and (max-height: 520px) and (pointer: coarse)');
   const isActive = () => view === 'messages' && Boolean(userId && userId === me()) && Boolean(content.querySelector('.chat-layout'));
   let userId, selected, members = [], summaries = [], stream, summaryTimer, refreshThread = false, live = false, batchRead = null;
   let generation = 0, selection = 0, hasOlder = false, historyLoading = false, olderLoading = false, sending = false;
@@ -91,11 +92,12 @@
     const peer = contacts().find(item => item.id === selected);
     const thread = content.querySelector('[data-chat-thread]');
     if (!thread) return;
+    thread.closest('.chat-layout').dataset.chatPane = peer ? 'thread' : 'contacts';
     if (!peer) {
       thread.innerHTML = '<p class="empty">Choisissez un collègue pour ouvrir une conversation.</p>';
       return;
     }
-    thread.innerHTML = `<div class="chat-thread-head"><h3 data-chat-name>${escape(peer.name)}</h3><span>Conversation privée</span></div>
+    thread.innerHTML = `<div class="chat-thread-head"><button type="button" class="chat-mobile-back secondary" data-chat-back aria-label="Retour aux contacts">← Retour</button><h3 data-chat-name>${escape(peer.name)}</h3><span>Conversation privée</span></div>
       <button type="button" class="link-btn chat-older" data-chat-older hidden>Charger les messages précédents</button>
       <div class="chat-history" data-chat-history role="log" aria-label="Messages de la conversation" aria-live="polite" tabindex="0"></div>
       <p class="message-error" data-chat-error role="alert"></p>
@@ -318,6 +320,7 @@
       return;
     }
     if (content.querySelector('.chat-layout')) return;
+    if (narrowChat.matches && selected) selectPeer(null);
     content.innerHTML = `<div class="chat-layout card"><aside class="chat-sidebar" aria-label="Collègues">
       <div class="chat-sidebar-head"><h3>Collègues</h3><span data-chat-connection></span></div>
       <p class="message-error" data-chat-sync-error role="status"></p><div class="chat-contacts" data-chat-contacts></div></aside>
@@ -340,8 +343,27 @@
   window.openMailbox = showMailbox;
   window.closeMailbox = closeMailbox;
 
+  function selectPeer(peer) {
+    selected = peer;
+    selection++;
+    messages.clear();
+    historyLoading = Boolean(peer);
+    hasOlder = olderLoading = false;
+    readWatermark = 0;
+  }
+
+  function backToContacts() {
+    const previous = selected;
+    if (!previous) return;
+    selectPeer(null);
+    renderContacts();
+    renderThread();
+    [...content.querySelectorAll('[data-chat-peer]')].find(button => button.dataset.chatPeer === previous)?.focus();
+  }
+
   content.addEventListener('click', event => {
     if (!isActive()) return;
+    if (event.target.closest('[data-chat-back]')) { backToContacts(); return; }
     const photo = event.target.closest('[data-chat-open-photo]');
     if (photo) { void openPhoto(photo); return; }
     if (event.target.closest('[data-chat-pick-photo]')) { content.querySelector('[data-chat-photo-input]')?.click(); return; }
@@ -353,14 +375,10 @@
     }
     const peer = event.target.closest('[data-chat-peer]')?.dataset.chatPeer;
     if (peer && peer !== selected) {
-      selected = peer;
-      selection++;
-      messages.clear();
-      historyLoading = true;
-      hasOlder = olderLoading = false;
-      readWatermark = 0;
+      selectPeer(peer);
       renderContacts();
       renderThread();
+      if (narrowChat.matches) content.querySelector('[data-chat-back]')?.focus({preventScroll:true});
       void loadHistory('initial');
     } else if (event.target.closest('[data-chat-older]')) void loadHistory('older');
   });
