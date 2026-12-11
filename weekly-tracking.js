@@ -168,6 +168,8 @@
     .weekly-options label {display:flex;align-items:baseline;gap:8px;overflow-wrap:anywhere}
     .weekly-dialog {width:min(760px,calc(100% - 28px));max-height:90dvh;padding:22px;border:1px solid #d9e5de;border-radius:16px;color:inherit}
     .weekly-dialog::backdrop {background:#102e25a8}
+    .weekly-dialog:has(.weekly-large-editor) {width:min(920px,calc(100% - 24px))}
+    .weekly-form .weekly-large-editor textarea {min-height:min(310px,42dvh);font-size:16px;resize:vertical}
     .weekly-form {display:grid;gap:14px}
     .weekly-form input:not([type=checkbox]),.weekly-form textarea,.weekly-form select {width:100%;font:inherit;padding:8px;border:1px solid #c7d6ce;border-radius:8px}
     .weekly-form textarea {min-height:72px;resize:vertical}
@@ -1394,7 +1396,7 @@
         ${editable ? `<button type="button" class="primary-btn" data-weekly-add-problem>＋ ${addDiscussionPointLabel}</button>` : ''}
       </div></div>
       <div class="weekly-problem-section-body" id="weekly-problem-section-body"${sectionCollapsed ? ' hidden' : ''}>
-      ${editable ? '<p class="sub">Double-cliquez sur une cellule ou appuyez sur Entrée pour la modifier.</p>' : ''}
+      ${editable ? '<p class="sub">Cliquez sur un texte pour ouvrir son éditeur. Pour les autres champs, double-cliquez ou appuyez sur Entrée.</p>' : ''}
       <div class="table-wrap"><table class="weekly-meeting-table" role="table" aria-label="Comptes rendus de réunion">
         <thead><tr>${problemColumns.map(([, label]) => `<th scope="col">${label}</th>`).join('')}${editable ? '<th scope="col">Édition</th>' : ''}</tr></thead>
         <tbody role="rowgroup">${problems.map(problem => {
@@ -1713,55 +1715,68 @@
     }
   }
 
-  async function uploadMeetingPhotos(files, key, problemId) {
-    const photoField = photoFields.get(key);
+  const largeMeetingFields = new Set(['description', 'analysis', 'solutions', 'comment']);
+  function openLargeMeetingEditor(key, label, problem, findProblem, meetingId) {
     const cloud = window.MoldCloud;
-    const projectId = selectedId;
-    const meetingId = selectedMeetingId;
-    const findProblem = () => problemIn(findProject(projectId)?.meetings?.find(meeting => meeting.id === meetingId), problemId);
-    if (!photoField || !files.length || !canEdit() || !cloud?.canManageAttachments?.() || !findProblem() || pendingPhotoUploads.has(meetingId)) return;
-    if (files.some(file => !file.size || !photoTypes.includes(file.type) || file.size > 3 * 1024 * 1024)) {
-      toast('Collez une image JPG, PNG ou WebP de 3 Mo maximum.');
-      return;
-    }
-    const uploaded = [];
-    pendingPhotoUploads.add(meetingId);
-    const areaForProblem = () => {
-      if (view !== 'reports' || selectedId !== projectId || selectedMeetingId !== meetingId) return null;
-      const row = [...content.querySelectorAll('[data-weekly-problem]')].find(item => (item.dataset.weeklyProblem || '') === (problemId || ''));
-      return row?.querySelector(`[data-weekly-attachment-area="${key}"]`);
-    };
-    areaForProblem()?.setAttribute('aria-busy', 'true');
-    try {
+    const photoField = photoFields.get(key);
+    const canPaste = photoField && cloud?.canManageAttachments?.();
+    const staged = [];
+    showForm(`Modifier · ${escape(label)}`, `<label class="weekly-large-editor">${escape(label)}${meetingFieldInput(key, label, problem[key])}</label>
+      ${canPaste ? '<p class="sub">Collez une image dans le champ (Ctrl+V / ⌘+V). Elle sera ajoutée à l’enregistrement.</p><ul data-weekly-staged-images hidden></ul><p class="weekly-error" data-weekly-paste-error role="status" hidden></p>' : ''}`,
+      async form => {
+        if (staged.length && !cloud.canManageAttachments?.()) throw new Error('Vous ne pouvez plus joindre d’images.');
+        const uploaded = [];
+        if (staged.length) pendingPhotoUploads.add(meetingId);
+        try {
+          for (const file of staged) uploaded.push(await cloud.uploadPannePhoto(`reunion-${meetingId}-${newId()}`, file));
+          const current = findProblem();
+          if (!canEdit() || !current) throw new Error('Ce compte rendu ne peut plus être modifié.');
+          const oldText = current[key];
+          const oldPhotos = photoField ? current[photoField] : undefined;
+          current[key] = String(form.get(key) || '').trim();
+          if (uploaded.length) current[photoField] = [...(oldPhotos || []), ...uploaded];
+          try { save(); }
+          catch (error) {
+            current[key] = oldText;
+            if (uploaded.length) current[photoField] = oldPhotos;
+            throw error;
+          }
+        } catch (error) {
+          await Promise.allSettled(uploaded.map(file => cloud.removePannePhoto(file.path)));
+          throw error;
+        } finally {
+          if (staged.length) pendingPhotoUploads.delete(meetingId);
+        }
+      }, {lockDuringSave: true});
+    const editor = dialog.querySelector('[data-weekly-field-input]');
+    if (canPaste) editor.addEventListener('paste', event => {
+      if (!event.clipboardData) return;
+      const fromItems = [...(event.clipboardData.items || [])].map(item => item.kind === 'file' ? item.getAsFile() : null).filter(Boolean);
+      const files = (fromItems.length ? fromItems : [...event.clipboardData.files]).filter(file => file.type.startsWith('image/'));
+      if (!files.length) return;
+      event.preventDefault();
+      if (editor.form.querySelector('[type=submit]').disabled) return;
+      const error = dialog.querySelector('[data-weekly-paste-error]');
+      if (files.some(file => !file.size || !photoTypes.includes(file.type) || file.size > 3 * 1024 * 1024)) {
+        error.textContent = 'Collez une image JPG, PNG ou WebP de 3 Mo maximum.';
+        error.hidden = false;
+        return;
+      }
+      error.hidden = true;
+      staged.push(...files);
+      const list = dialog.querySelector('[data-weekly-staged-images]');
+      list.hidden = false;
       for (const file of files) {
-        const owner = `reunion-${meetingId}-${newId()}`;
-        uploaded.push(await cloud.uploadPannePhoto(owner, file));
+        const item = document.createElement('li');
+        item.textContent = file.name || 'Image collée';
+        list.append(item);
       }
-      const problem = findProblem();
-      if (!problem || !canEdit() || !cloud.canManageAttachments()) throw new Error('Le compte rendu ne peut plus être modifié.');
-      const previous = problem[photoField];
-      problem[photoField] = [...(previous || []), ...uploaded];
-      try { save(); }
-      catch (error) { problem[photoField] = previous; throw error; }
-      toast('Images ajoutées');
-    } catch (error) {
-      await Promise.allSettled(uploaded.map(file => cloud.removePannePhoto(file.path)));
-      toast(error.message);
-    } finally {
-      pendingPhotoUploads.delete(meetingId);
-      const area = areaForProblem();
-      const meeting = findProject(projectId)?.meetings?.find(item => item.id === meetingId);
-      const problem = problemIn(meeting, problemId);
-      if (area && problem) {
-        area.outerHTML = meetingPhotos(meeting, problem, key);
-        const updated = areaForProblem();
-        if (updated) loadWeeklyAttachments(updated);
-      }
-    }
+    });
+    editor.focus();
   }
 
   function startCellEdit(cell) {
-    if (view !== 'reports' || !canEdit()) return;
+    if (view !== 'reports' || !canEdit() || dialog.open) return;
     if (pendingPhotoUploads.has(selectedMeetingId)) return;
     const active = content.querySelector('.weekly-cell-form [data-weekly-field-input]');
     if (active) { active.focus(); return; }
@@ -1773,6 +1788,10 @@
     const meeting = findMeeting();
     const problem = problemIn(meeting, problemId);
     if (!field || !problem) return;
+    if (largeMeetingFields.has(key)) {
+      openLargeMeetingEditor(key, field[1], problem, () => problemIn(findMeeting(), problemId), meetingId);
+      return;
+    }
 
     const text = cell.querySelector('[data-weekly-note-text]');
     text.innerHTML = `<form class="weekly-cell-form">${meetingFieldInput(key, field[1], problem[key])}
@@ -1805,8 +1824,8 @@
     input.focus();
   }
 
-  function showForm(title, body, commit, {readOnly = false, canSubmit = canEdit, submitLabel = 'Enregistrer', success = 'Enregistrement effectué', afterSave} = {}) {
-    dialog.innerHTML = `<form class="weekly-form"><h2 id="weekly-dialog-title">${title}</h2>${body}
+  function showForm(title, body, commit, {readOnly = false, canSubmit = canEdit, submitLabel = 'Enregistrer', success = 'Enregistrement effectué', afterSave, lockDuringSave = false} = {}) {
+    dialog.innerHTML = `<form class="weekly-form"${lockDuringSave ? ' data-weekly-lock-while-saving' : ''}><h2 id="weekly-dialog-title">${title}</h2>${body}
       <p class="weekly-error" role="alert" hidden></p><div class="weekly-actions"><button type="button" class="back-btn" data-weekly-cancel>Annuler</button><button type="submit" class="primary-btn">${submitLabel}</button></div></form>`;
     dialog.querySelector('[data-weekly-cancel]').onclick = () => dialog.close();
     dialog.querySelector('form').onsubmit = async event => {
@@ -1816,6 +1835,8 @@
       const submit = form.querySelector('[type=submit]');
       if (submit.disabled) return;
       submit.disabled = true;
+      const cancel = form.querySelector('[data-weekly-cancel]');
+      if (lockDuringSave) cancel.disabled = true;
       try {
         await commit(new FormData(form));
         if (form.isConnected) dialog.close();
@@ -1823,11 +1844,12 @@
         if (success) toast(success);
         afterSave?.();
       } catch (error) {
-        const message = form.querySelector('.weekly-error');
+        const message = form.querySelector('.weekly-error[role="alert"]');
         message.hidden = false;
         message.textContent = error.message;
       } finally {
         submit.disabled = false;
+        if (lockDuringSave) cancel.disabled = false;
       }
     };
     dialog.showModal();
@@ -2478,19 +2500,11 @@
     const cell = event.target.closest('[data-weekly-note]');
     if (cell && !event.target.closest('.weekly-cell-form, .weekly-photos, [data-weekly-toggle-problem]')) startCellEdit(cell);
   });
-  content.addEventListener('paste', event => {
-    if (view !== 'reports' || !canEdit() || !window.MoldCloud?.canManageAttachments?.()) return;
-    const editor = event.target;
-    if (!editor.matches?.('.weekly-cell-form textarea[data-weekly-field-input]') || !event.clipboardData) return;
-    const cell = editor.closest('td[data-weekly-note]');
-    const key = cell?.dataset.weeklyNote;
-    if (!photoFields.has(key) || cell.closest('[inert]')) return;
-    const fromItems = [...(event.clipboardData.items || [])].map(item => item.kind === 'file' ? item.getAsFile() : null).filter(Boolean);
-    const files = (fromItems.length ? fromItems : [...event.clipboardData.files]).filter(file => file.type.startsWith('image/'));
-    if (!files.length) return;
-    event.preventDefault();
-    if (pendingPhotoUploads.has(selectedMeetingId)) { toast('Attendez la fin de l’importation des images.'); return; }
-    void uploadMeetingPhotos(files, key, cell.closest('[data-weekly-problem]')?.dataset.weeklyProblem);
+  content.addEventListener('click', event => {
+    const cell = event.target.closest('td[data-weekly-note]');
+    if (!cell || !largeMeetingFields.has(cell.dataset.weeklyNote) || cell.closest('[inert]') ||
+      event.target.closest('.weekly-photos, button, a')) return;
+    startCellEdit(cell);
   });
   content.addEventListener('change', event => {
     if (view === 'dashboard' && event.target.matches('[data-weekly-global-filter]')) {
@@ -2540,7 +2554,13 @@
     if (event.target.closest('[data-weekly-close-planning]')) dialog.close();
     else openDashboardWeeklyItem(event.target.closest('[data-weekly-from-dashboard]'));
   });
-  dialog.addEventListener('close', hideProblemComment);
+  dialog.addEventListener('close', () => {
+    hideProblemComment();
+    if (!dialog.open && dialog.querySelector('.weekly-large-editor')) dialog.replaceChildren();
+  });
+  dialog.addEventListener('cancel', event => {
+    if (dialog.querySelector('[data-weekly-lock-while-saving] [type=submit]:disabled')) event.preventDefault();
+  });
   dialog.addEventListener('input', event => {
     if (!event.target.matches('[data-weekly-filter]')) return;
     const term = searchText(event.target.value.trim());

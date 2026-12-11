@@ -303,26 +303,35 @@ async function checkUpdate(page, admin = false) {
         const description = p.locator('[data-weekly-problem]:not([data-collapsed]) td[data-weekly-note="description"]');
         assert.equal(await description.locator('input[type="file"]').count(), 0);
         assert.equal(await description.getByRole('textbox').count(), 0);
-        await description.locator('[data-weekly-note-text]').dblclick();
-        const editor = description.locator('[data-weekly-field-input]');
+        await description.locator('[data-weekly-note-text]').click();
+        const editDialog = p.getByRole('dialog',{name:'Modifier · Description'});
+        const editor = editDialog.getByRole('textbox',{name:'Description'});
         await editor.fill('Texte non enregistré');
-        assert.equal(await description.getByRole('textbox').count(), 1);
+        assert.equal(await description.getByRole('textbox').count(), 0);
         assert(await editor.evaluate(field => {
           const clipboardData = new DataTransfer();
           clipboardData.setData('text/plain','Texte');
           return field.dispatchEvent(new ClipboardEvent('paste',{clipboardData,bubbles:true,cancelable:true}));
         }));
         const image = Array.from(await fs.readFile(path.join(root,'pwa-icons','icon-192.png')));
-        const cancelled = await editor.evaluate((field, bytes) => {
+        const paste = () => editor.evaluate((field, bytes) => {
           const clipboardData = new DataTransfer();
           clipboardData.items.add(new File([Uint8Array.from(bytes)],'capture.png',{type:'image/png'}));
           return !field.dispatchEvent(new ClipboardEvent('paste',{clipboardData,bubbles:true,cancelable:true}));
         }, image);
-        assert(cancelled);
+        assert(await paste());
+        await editDialog.getByText('capture.png',{exact:true}).waitFor();
+        await editDialog.getByRole('button',{name:'Annuler',exact:true}).click();
+        assert.equal(await description.getByLabel('Ouvrir capture.png').count(), 0);
+        assert(!(await description.textContent()).includes('Texte non enregistré'));
+        await description.locator('[data-weekly-note-text]').click();
+        await editor.fill('Texte enregistré');
+        assert(await paste());
+        await editDialog.getByRole('button',{name:'Enregistrer',exact:true}).click();
+        await editDialog.waitFor({state:'hidden'});
         await description.getByLabel('Ouvrir capture.png').waitFor();
-        assert.equal(await editor.inputValue(), 'Texte non enregistré');
+        await description.getByText('Texte enregistré',{exact:true}).waitFor();
         assert(await description.getByLabel('Télécharger document.pdf').isVisible());
-        await description.getByRole('button',{name:'Annuler',exact:true}).click();
       }
     }
     for (const [label, view] of [['Projets de développement','projects'],['Achats','purchases'],['Pannes et réparations','repairs']]) {
