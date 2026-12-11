@@ -311,9 +311,6 @@
     .weekly-photos .weekly-document-link {display:inline-flex;gap:4px;padding:5px 7px;border-radius:6px;background:#e8f2ec;color:#155740}
     .weekly-document-link:not([href]) {opacity:.65}
     .weekly-photos img {display:block;width:88px;height:66px;object-fit:contain;border-radius:6px;background:#eef6f1}
-    .weekly-paste-image {display:block;width:100%;margin-top:8px;padding:8px;border:1px dashed #9ab8a7;border-radius:8px;color:#155740;background:transparent;font:inherit;resize:none;cursor:text}
-    .weekly-paste-image::placeholder {color:#155740;opacity:1}
-    .weekly-paste-image:focus-visible {outline:2px solid #155740;outline-offset:2px}
     .weekly-project-link {text-align:left}
     .weekly-participants {display:grid;gap:4px;overflow-wrap:anywhere}
     .weekly-subject-date {display:inline-flex;align-items:center;flex-wrap:wrap;gap:6px}
@@ -1676,8 +1673,7 @@
       return isWeeklyDocument(file)
         ? `<a class="weekly-document-link" data-weekly-document="${escape(file.path)}" data-weekly-document-name="${name}" target="_blank" rel="noopener noreferrer" aria-label="Télécharger ${name}"><span aria-hidden="true">↓</span>${name}</a>`
         : `<div class="weekly-photo-item"><a data-weekly-photo="${escape(file.path)}" target="_blank" rel="noopener noreferrer" aria-label="Ouvrir ${name}"><span>${name}</span></a>${editable ? `<button type="button" class="relation-link weekly-photo-remove" data-weekly-remove-photo="${escape(file.path)}" data-weekly-photo-field="${key}" aria-label="Supprimer ${name}"${busy ? ' disabled' : ''}>Supprimer</button>` : ''}</div>`;
-    }).join('')}</div>` : ''}
-      ${editable ? `<textarea class="weekly-paste-image" rows="2" data-weekly-paste-image="${key}" aria-label="Coller une image" placeholder="${busy ? 'Importation…' : 'Coller une image · Ctrl/⌘ + V'}"></textarea>` : ''}</div>`;
+    }).join('')}</div>` : ''}</div>`;
   }
 
   function removeMeetingPhoto(key, path, problemId) {
@@ -1735,8 +1731,7 @@
       const row = [...content.querySelectorAll('[data-weekly-problem]')].find(item => (item.dataset.weeklyProblem || '') === (problemId || ''));
       return row?.querySelector(`[data-weekly-attachment-area="${key}"]`);
     };
-    const initialZone = areaForProblem()?.querySelector('[data-weekly-paste-image]');
-    if (initialZone) initialZone.placeholder = 'Importation…';
+    areaForProblem()?.setAttribute('aria-busy', 'true');
     try {
       for (const file of files) {
         const owner = `reunion-${meetingId}-${newId()}`;
@@ -1758,13 +1753,9 @@
       const meeting = findProject(projectId)?.meetings?.find(item => item.id === meetingId);
       const problem = problemIn(meeting, problemId);
       if (area && problem) {
-        const zoneFocused = area.contains(document.activeElement);
         area.outerHTML = meetingPhotos(meeting, problem, key);
         const updated = areaForProblem();
-        if (updated) {
-          loadWeeklyAttachments(updated);
-          if (zoneFocused) updated.querySelector('[data-weekly-paste-image]')?.focus({preventScroll:true});
-        }
+        if (updated) loadWeeklyAttachments(updated);
       }
     }
   }
@@ -2485,25 +2476,21 @@
       return;
     }
     const cell = event.target.closest('[data-weekly-note]');
-    if (cell && !event.target.closest('.weekly-cell-form, .weekly-photos, .weekly-paste-image, [data-weekly-toggle-problem]')) startCellEdit(cell);
+    if (cell && !event.target.closest('.weekly-cell-form, .weekly-photos, [data-weekly-toggle-problem]')) startCellEdit(cell);
   });
   content.addEventListener('paste', event => {
     if (view !== 'reports' || !canEdit() || !window.MoldCloud?.canManageAttachments?.()) return;
-    const cell = event.target.closest('td[data-weekly-note]');
-    const zone = cell?.querySelector('[data-weekly-paste-image]');
-    if (!zone || cell.closest('[inert]') || !event.clipboardData) return;
+    const editor = event.target;
+    if (!editor.matches?.('.weekly-cell-form textarea[data-weekly-field-input]') || !event.clipboardData) return;
+    const cell = editor.closest('td[data-weekly-note]');
+    const key = cell?.dataset.weeklyNote;
+    if (!photoFields.has(key) || cell.closest('[inert]')) return;
     const fromItems = [...(event.clipboardData.items || [])].map(item => item.kind === 'file' ? item.getAsFile() : null).filter(Boolean);
     const files = (fromItems.length ? fromItems : [...event.clipboardData.files]).filter(file => file.type.startsWith('image/'));
-    if (!files.length) {
-      if (event.target === zone) event.preventDefault();
-      return;
-    }
+    if (!files.length) return;
     event.preventDefault();
     if (pendingPhotoUploads.has(selectedMeetingId)) { toast('Attendez la fin de l’importation des images.'); return; }
-    void uploadMeetingPhotos(files, zone.dataset.weeklyPasteImage, cell.closest('[data-weekly-problem]')?.dataset.weeklyProblem);
-  });
-  content.addEventListener('beforeinput', event => {
-    if (event.target.matches?.('[data-weekly-paste-image]')) event.preventDefault();
+    void uploadMeetingPhotos(files, key, cell.closest('[data-weekly-problem]')?.dataset.weeklyProblem);
   });
   content.addEventListener('change', event => {
     if (view === 'dashboard' && event.target.matches('[data-weekly-global-filter]')) {

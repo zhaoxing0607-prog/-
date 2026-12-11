@@ -302,10 +302,16 @@ async function checkUpdate(page, admin = false) {
         await p.waitForFunction(() => !!document.querySelector('[data-weekly-problem]:not([data-collapsed])'));
         const description = p.locator('[data-weekly-problem]:not([data-collapsed]) td[data-weekly-note="description"]');
         assert.equal(await description.locator('input[type="file"]').count(), 0);
-        await description.getByRole('textbox',{name:'Coller une image'}).waitFor();
+        assert.equal(await description.getByRole('textbox').count(), 0);
         await description.locator('[data-weekly-note-text]').dblclick();
         const editor = description.locator('[data-weekly-field-input]');
         await editor.fill('Texte non enregistré');
+        assert.equal(await description.getByRole('textbox').count(), 1);
+        assert(await editor.evaluate(field => {
+          const clipboardData = new DataTransfer();
+          clipboardData.setData('text/plain','Texte');
+          return field.dispatchEvent(new ClipboardEvent('paste',{clipboardData,bubbles:true,cancelable:true}));
+        }));
         const image = Array.from(await fs.readFile(path.join(root,'pwa-icons','icon-192.png')));
         const cancelled = await editor.evaluate((field, bytes) => {
           const clipboardData = new DataTransfer();
