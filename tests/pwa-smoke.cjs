@@ -185,6 +185,11 @@ async function checkUpdate(page, admin = false) {
     const deskFirstCard = desk.page.locator('#content > :visible').first();
     assert(await deskFirstCard.evaluate(card => card.matches('.my-related-hero')));
     await deskFirstCard.getByRole('heading', {name:'Test Mobile', exact:true}).waitFor();
+    const appCard = desk.page.getByRole('region',{name:'Application mobile ToolManager'});
+    assert(await appCard.isVisible());
+    const installLink = appCard.getByRole('link',{name:/Ouvrir le lien d’installation/});
+    assert.equal(await installLink.getAttribute('href'),'https://pwa-preview.expedit-toolmanager.pages.dev/');
+    assert.equal(await installLink.getAttribute('target'),'_blank');
     for (const title of ['Mes fabrications', 'Mes réparations', 'Mes achats', 'Mes mémos']) {
       assert(await desk.page.getByRole('heading',{name:title,exact:true,includeHidden:true}).isHidden());
     }
@@ -248,6 +253,7 @@ async function checkUpdate(page, admin = false) {
     assert(!(await p.locator('.sidebar').isVisible()));
     const overview = p.locator('.tm-personal-overview');
     await overview.getByRole('heading',{name:'Test Mobile',exact:true}).waitFor();
+    assert(await p.getByRole('link',{name:/Ouvrir le lien d’installation/}).isVisible());
     for (const title of ['Mes fabrications', 'Mes réparations', 'Mes achats', 'Mes mémos']) {
       assert(await p.getByRole('heading',{name:title,exact:true,includeHidden:true}).isHidden());
     }

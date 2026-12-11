@@ -212,3 +212,16 @@ h1{font-family:inherit;font-size:22px;letter-spacing:-.5px}.search{width:min(280
   .part-document-viewer-panel header>div:first-child{min-width:0}
   .part-document-viewer-panel header #partDocumentViewerDownload:not([hidden]){display:inline-block}
 }
+.dashboard-mobile-app {
+  display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap;
+  gap: 12px; margin: 0 0 16px; padding: 14px 16px;
+}
+.dashboard-mobile-app > div { flex: 1 1 320px; min-width: 0; }
+.dashboard-mobile-app h3 { margin: 0 0 4px; font-size: 15px; }
+.dashboard-mobile-app p { margin: 0; color: var(--muted); line-height: 1.45; }
+.dashboard-mobile-app-link {
+  display: grid; align-content: center; gap: 3px; max-width: 100%; min-height: 44px;
+  padding: 7px 12px; border-radius: 9px; color: #155740; background: #e4f2e9;
+  overflow-wrap: anywhere;
+}
+.dashboard-mobile-app-link small { font-size: 10px; }

@@ -2170,6 +2170,14 @@
     if (meeting) return meetingDetail(project, meeting);
     return project ? detail(project) : overview();
   };
+  const dashboardMobileAppCard = () => `<section class="card dashboard-mobile-app" aria-labelledby="dashboard-mobile-app-title">
+    <div><h3 id="dashboard-mobile-app-title">Application mobile ToolManager</h3>
+      <p>Ouvrez le lien sur votre téléphone. Sur Android (Chrome), choisissez « Installer l’application ». Sur iPhone (Safari), choisissez « Partager », puis « Sur l’écran d’accueil ».</p>
+    </div>
+    <a class="dashboard-mobile-app-link" href="https://pwa-preview.expedit-toolmanager.pages.dev/" target="_blank" rel="noopener noreferrer">
+      <strong>Ouvrir le lien d’installation</strong><small>pwa-preview.expedit-toolmanager.pages.dev</small>
+    </a>
+  </section>`;
   const renderBase = render;
   render = () => {
     hideProblemComment();
@@ -2178,7 +2186,7 @@
     if (view === 'dashboard') {
       if (document.querySelector('link[href^="pwa-mobile.css"]')) content.insertAdjacentHTML('afterbegin', mobilePersonalOverview());
       const personalCard = content.querySelector(':scope > .my-related-hero');
-      const weeklyCards = personalWeeklyTopics() + dashboardActionTimeline() + dashboardGlobalPlanning() + dashboardTeamRoles();
+      const weeklyCards = dashboardMobileAppCard() + personalWeeklyTopics() + dashboardActionTimeline() + dashboardGlobalPlanning() + dashboardTeamRoles();
       if (personalCard) personalCard.insertAdjacentHTML('afterend', weeklyCards);
       else content.insertAdjacentHTML('beforeend', weeklyCards);
     }
