@@ -332,6 +332,18 @@ async function checkUpdate(page, admin = false) {
         await description.getByLabel('Ouvrir capture.png').waitFor();
         await description.getByText('Texte enregistré',{exact:true}).waitFor();
         assert(await description.getByLabel('Télécharger document.pdf').isVisible());
+        const title = p.locator('.weekly-problem-title[data-weekly-note="issues"]');
+        const titleDialog = p.getByRole('dialog',{name:'Modifier · Titre du point de discussion'});
+        await title.click();
+        const titleInput = titleDialog.getByRole('textbox',{name:'Titre du point de discussion'});
+        assert.equal(await titleInput.inputValue(), 'Problème de recette');
+        await titleInput.fill('Titre annulé');
+        await titleDialog.getByRole('button',{name:'Annuler',exact:true}).click();
+        assert.equal(await title.textContent(), 'Problème de recette');
+        await title.click();
+        await titleInput.fill('Nouveau titre de recette');
+        await titleDialog.getByRole('button',{name:'Enregistrer',exact:true}).click();
+        await title.getByText('Nouveau titre de recette',{exact:true}).waitFor();
       }
     }
     for (const [label, view] of [['Projets de développement','projects'],['Achats','purchases'],['Pannes et réparations','repairs']]) {

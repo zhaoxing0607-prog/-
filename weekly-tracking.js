@@ -1715,7 +1715,7 @@
     }
   }
 
-  const largeMeetingFields = new Set(['description', 'analysis', 'solutions', 'comment']);
+  const largeMeetingFields = new Set(['issues', 'description', 'analysis', 'solutions', 'comment']);
   function openLargeMeetingEditor(key, label, problem, findProblem, meetingId) {
     const cloud = window.MoldCloud;
     const photoField = photoFields.get(key);
@@ -1789,7 +1789,7 @@
     const problem = problemIn(meeting, problemId);
     if (!field || !problem) return;
     if (largeMeetingFields.has(key)) {
-      openLargeMeetingEditor(key, field[1], problem, () => problemIn(findMeeting(), problemId), meetingId);
+      openLargeMeetingEditor(key, key === 'issues' ? 'Titre du point de discussion' : field[1], problem, () => problemIn(findMeeting(), problemId), meetingId);
       return;
     }
 
@@ -2501,8 +2501,8 @@
     if (cell && !event.target.closest('.weekly-cell-form, .weekly-photos, [data-weekly-toggle-problem]')) startCellEdit(cell);
   });
   content.addEventListener('click', event => {
-    const cell = event.target.closest('td[data-weekly-note]');
-    if (!cell || !largeMeetingFields.has(cell.dataset.weeklyNote) || cell.closest('[inert]') ||
+    const cell = event.target.closest('[data-weekly-note]');
+    if (!cell?.closest('.weekly-meeting-table') || !largeMeetingFields.has(cell.dataset.weeklyNote) || cell.closest('[inert]') ||
       event.target.closest('.weekly-photos, button, a')) return;
     startCellEdit(cell);
   });
