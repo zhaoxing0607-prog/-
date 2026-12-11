@@ -505,21 +505,28 @@
     });
   }
 
-  function editSubjectMeetingDate(project, meeting, week) {
+  function editSubjectMeetingDate(project, meeting, week = '') {
     const [start, end] = weekBounds(meeting.date);
+    const initialDate = meeting.date;
     showForm(`Modifier la date de réunion · ${escape(project.name)}`, `
-      <label>Date de réunion<input type="date" name="date" required value="${escape(meeting.date)}" min="${start}" max="${end}"></label>
-      <p class="sub">Semaine ${week} : du ${shortDate(start)} au ${shortDate(end)}.</p>`, form => {
+      <label>Date de réunion<input type="date" name="date" required value="${escape(initialDate)}"${week ? ` min="${start}" max="${end}"` : ''}></label>
+      ${week ? `<p class="sub">Semaine ${week} : du ${shortDate(start)} au ${shortDate(end)}.</p>` :
+        '<button type="button" class="link-btn" data-weekly-set-today>Aujourd’hui</button><p class="sub">La semaine du compte rendu suit la date choisie. Son contenu est conservé.</p>'}`, form => {
       const date = form.get('date');
-      if (weekLabel(date) !== week) throw new Error('Choisissez une date dans la semaine sélectionnée.');
+      const targetWeek = weekLabel(date);
+      if (targetWeek === '—') throw new Error('Choisissez une date valide.');
+      if (week && targetWeek !== week) throw new Error('Choisissez une date dans la semaine sélectionnée.');
       const current = findProject(project.id)?.meetings?.find(item => item.id === meeting.id);
-      if (!current || weekLabel(current.date) !== week) throw new Error('Ce compte rendu n’est plus disponible dans cette semaine.');
+      if (!current || current.date !== initialDate) throw new Error('Ce compte rendu a changé. Rouvrez l’éditeur pour réessayer.');
       const previousDate = current.date;
       if (date === previousDate) return;
       current.date = date;
       try { save(); }
       catch (error) { current.date = previousDate; throw error; }
     }, {success: 'Date de réunion mise à jour'});
+    dialog.querySelector('[data-weekly-set-today]')?.addEventListener('click', () => {
+      dialog.querySelector('[name="date"]').value = productionDateTime(new Date(), false).date;
+    });
   }
 
   function editWeek(week) {
@@ -2413,7 +2420,7 @@
     const editDate = event.target.closest('[data-weekly-edit-date]');
     if (editDate) {
       const subject = listedSubjects().find(({project}) => project.id === editDate.dataset.weeklyEditDate);
-      if (subject?.meeting && canEdit()) editSubjectMeetingDate(subject.project, subject.meeting, weekLabel(subject.meeting.date));
+      if (subject?.meeting && canEdit()) editSubjectMeetingDate(subject.project, subject.meeting, selectedWeek);
       return;
     }
     const editRow = event.target.closest('[data-weekly-edit-row]');
