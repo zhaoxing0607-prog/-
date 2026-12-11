@@ -17,6 +17,7 @@ const fixture = {
   purchases: [{id:'CG-TEST',part:'Achat de recette',status:'Consultation'}],
   weeklyTrackingProjects: [{id:'SUJET-TEST',name:'Sujet de recette',perimeter:'creil',meetings:[
     {id:'CR-TEST',date:'2026-12-04',issues:'Problème de recette',problemState:'Test',
+      photos:[{path:'recette/document.pdf',name:'document.pdf',bucket:'achat-attachments'}],
       actions:[
         {text:'Vérifier le montage',actor:'Test Mobile',targetWeek:'2026-W49'},
         {text:'Essai terminé',actor:'Test Mobile',targetWeek:'2026-W49',completed:true},
@@ -299,6 +300,23 @@ async function checkUpdate(page, admin = false) {
         await p.locator('.weekly-timeline-tasks').getByText(/Vérifier le montage/).waitFor();
         await p.locator('.weekly-timeline-tasks:visible [data-weekly-jump-problem]').first().click();
         await p.waitForFunction(() => !!document.querySelector('[data-weekly-problem]:not([data-collapsed])'));
+        const description = p.locator('[data-weekly-problem]:not([data-collapsed]) td[data-weekly-note="description"]');
+        assert.equal(await description.locator('input[type="file"]').count(), 0);
+        await description.getByRole('textbox',{name:'Coller une image'}).waitFor();
+        await description.locator('[data-weekly-note-text]').dblclick();
+        const editor = description.locator('[data-weekly-field-input]');
+        await editor.fill('Texte non enregistré');
+        const image = Array.from(await fs.readFile(path.join(root,'pwa-icons','icon-192.png')));
+        const cancelled = await editor.evaluate((field, bytes) => {
+          const clipboardData = new DataTransfer();
+          clipboardData.items.add(new File([Uint8Array.from(bytes)],'capture.png',{type:'image/png'}));
+          return !field.dispatchEvent(new ClipboardEvent('paste',{clipboardData,bubbles:true,cancelable:true}));
+        }, image);
+        assert(cancelled);
+        await description.getByLabel('Ouvrir capture.png').waitFor();
+        assert.equal(await editor.inputValue(), 'Texte non enregistré');
+        assert(await description.getByLabel('Télécharger document.pdf').isVisible());
+        await description.getByRole('button',{name:'Annuler',exact:true}).click();
       }
     }
     for (const [label, view] of [['Projets de développement','projects'],['Achats','purchases'],['Pannes et réparations','repairs']]) {

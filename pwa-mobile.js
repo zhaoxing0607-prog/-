@@ -135,7 +135,7 @@
     schedule();
   }
 
-  const cameraFields = '#repairPhotosInput, #projectLogPhotoInput, .achat-attachment-input, [data-weekly-photo-input]';
+  const cameraFields = '#repairPhotosInput, #projectLogPhotoInput, .achat-attachment-input';
   window.ToolManagerUpdate?.addGuard(() => Boolean(document.querySelector('.tm-camera-button:disabled')));
   const processed = new WeakSet();
   const maxBytes = 3 * 1024 * 1024;
@@ -170,7 +170,7 @@
     camera.setAttribute('capture', 'environment');
     camera.hidden = true;
     const photo = button('Prendre une photo', 'tm-camera-button', () => {
-      if (original.disabled || original.previousElementSibling?.matches('[data-weekly-add-photos]:disabled')) return;
+      if (original.disabled) return;
       feedback.textContent = '';
       camera.click();
     });
@@ -186,7 +186,7 @@
       photo.disabled = true;
       try {
         const file = await cameraFile(selected);
-        if (!original.isConnected || original.disabled || original.previousElementSibling?.matches('[data-weekly-add-photos]:disabled')) return;
+        if (!original.isConnected || original.disabled) return;
         const files = new DataTransfer();
         files.items.add(file);
         original.files = files.files;

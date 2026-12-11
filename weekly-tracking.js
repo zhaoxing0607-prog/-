@@ -56,7 +56,6 @@
   window.ToolManagerUpdate?.addGuard(() => pendingPhotoUploads.size > 0);
   const pendingProjectReportDeletes = new Set();
   const photoTypes = ['image/jpeg', 'image/png', 'image/webp'];
-  const weeklyDocumentExtensions = ['pdf', 'doc', 'docx', 'xls', 'xlsx', 'ppt', 'pptx', 'txt', 'csv', 'zip', 'dwg'];
   const projectReportExtensions = ['pdf', 'doc', 'docx', 'xls', 'xlsx', 'ppt', 'pptx', 'txt', 'csv', 'jpg', 'jpeg', 'png', 'webp', 'tif', 'tiff'];
   const projectReportMaxSize = 10 * 1024 * 1024;
   const canManageProjectReports = () => canEdit() && Boolean(window.MoldCloud?.canManageAttachments?.());
@@ -312,7 +311,9 @@
     .weekly-photos .weekly-document-link {display:inline-flex;gap:4px;padding:5px 7px;border-radius:6px;background:#e8f2ec;color:#155740}
     .weekly-document-link:not([href]) {opacity:.65}
     .weekly-photos img {display:block;width:88px;height:66px;object-fit:contain;border-radius:6px;background:#eef6f1}
-    .weekly-add-photos {display:block;margin-top:8px;text-align:left;white-space:normal}
+    .weekly-paste-image {display:block;width:100%;margin-top:8px;padding:8px;border:1px dashed #9ab8a7;border-radius:8px;color:#155740;background:transparent;font:inherit;resize:none;cursor:text}
+    .weekly-paste-image::placeholder {color:#155740;opacity:1}
+    .weekly-paste-image:focus-visible {outline:2px solid #155740;outline-offset:2px}
     .weekly-project-link {text-align:left}
     .weekly-participants {display:grid;gap:4px;overflow-wrap:anywhere}
     .weekly-subject-date {display:inline-flex;align-items:center;flex-wrap:wrap;gap:6px}
@@ -1670,13 +1671,13 @@
     const busy = pendingPhotoUploads.has(meeting.id);
     const editable = canEdit() && window.MoldCloud?.canManageAttachments?.();
     const attachments = (problem[photoFields.get(key)] || []).filter(photo => photo.path);
-    return `${attachments.length ? `<div class="weekly-photos">${attachments.map(file => {
+    return `<div data-weekly-attachment-area="${key}">${attachments.length ? `<div class="weekly-photos">${attachments.map(file => {
       const name = escape(file.name || (isWeeklyDocument(file) ? 'Document' : 'Photo'));
       return isWeeklyDocument(file)
         ? `<a class="weekly-document-link" data-weekly-document="${escape(file.path)}" data-weekly-document-name="${name}" target="_blank" rel="noopener noreferrer" aria-label="Télécharger ${name}"><span aria-hidden="true">↓</span>${name}</a>`
         : `<div class="weekly-photo-item"><a data-weekly-photo="${escape(file.path)}" target="_blank" rel="noopener noreferrer" aria-label="Ouvrir ${name}"><span>${name}</span></a>${editable ? `<button type="button" class="relation-link weekly-photo-remove" data-weekly-remove-photo="${escape(file.path)}" data-weekly-photo-field="${key}" aria-label="Supprimer ${name}"${busy ? ' disabled' : ''}>Supprimer</button>` : ''}</div>`;
     }).join('')}</div>` : ''}
-      ${editable ? `<button type="button" class="relation-link weekly-add-photos" data-weekly-add-photos ${busy ? 'disabled' : ''}>${busy ? 'Importation…' : '＋ Ajouter des fichiers'}</button><input type="file" data-weekly-photo-input="${key}" accept="${[...photoTypes, ...weeklyDocumentExtensions.map(ext => '.' + ext)].join(',')}" multiple hidden>` : ''}`;
+      ${editable ? `<textarea class="weekly-paste-image" rows="2" data-weekly-paste-image="${key}" aria-label="Coller une image" placeholder="${busy ? 'Importation…' : 'Coller une image · Ctrl/⌘ + V'}"></textarea>` : ''}</div>`;
   }
 
   function removeMeetingPhoto(key, path, problemId) {
@@ -1695,8 +1696,8 @@
     toast('Photo retirée du compte rendu.');
   }
 
-  function loadWeeklyAttachments() {
-    for (const link of content.querySelectorAll('[data-weekly-document]')) {
+  function loadWeeklyAttachments(root = content) {
+    for (const link of root.querySelectorAll('[data-weekly-document]')) {
       window.MoldCloud?.achatAttachmentUrl?.(link.dataset.weeklyDocument).then(url => {
         if (!link.isConnected || !url) return;
         const download = new URL(url, document.baseURI);
@@ -1704,7 +1705,7 @@
         link.href = download.href;
       }).catch(() => {});
     }
-    for (const link of content.querySelectorAll('[data-weekly-photo]')) {
+    for (const link of root.querySelectorAll('[data-weekly-photo]')) {
       window.MoldCloud?.pannePhotoUrl?.(link.dataset.weeklyPhoto).then(url => {
         if (!link.isConnected || !url) return;
         const image = document.createElement('img');
@@ -1723,24 +1724,23 @@
     const meetingId = selectedMeetingId;
     const findProblem = () => problemIn(findProject(projectId)?.meetings?.find(meeting => meeting.id === meetingId), problemId);
     if (!photoField || !files.length || !canEdit() || !cloud?.canManageAttachments?.() || !findProblem() || pendingPhotoUploads.has(meetingId)) return;
-    if (files.some(file => !file.size || (photoTypes.includes(file.type)
-      ? file.size > 3 * 1024 * 1024
-      : !weeklyDocumentExtensions.some(ext => file.name.toLowerCase().endsWith('.' + ext)) || file.size > 10 * 1024 * 1024))) {
-      toast('Images JPG, PNG ou WebP : 3 Mo max. Documents compatibles : 10 Mo max.');
+    if (files.some(file => !file.size || !photoTypes.includes(file.type) || file.size > 3 * 1024 * 1024)) {
+      toast('Collez une image JPG, PNG ou WebP de 3 Mo maximum.');
       return;
     }
-    const refresh = () => { if (view === 'reports' && selectedId === projectId && selectedMeetingId === meetingId) render(); };
     const uploaded = [];
     pendingPhotoUploads.add(meetingId);
-    refresh();
+    const areaForProblem = () => {
+      if (view !== 'reports' || selectedId !== projectId || selectedMeetingId !== meetingId) return null;
+      const row = [...content.querySelectorAll('[data-weekly-problem]')].find(item => (item.dataset.weeklyProblem || '') === (problemId || ''));
+      return row?.querySelector(`[data-weekly-attachment-area="${key}"]`);
+    };
+    const initialZone = areaForProblem()?.querySelector('[data-weekly-paste-image]');
+    if (initialZone) initialZone.placeholder = 'Importation…';
     try {
       for (const file of files) {
         const owner = `reunion-${meetingId}-${newId()}`;
-        if (photoTypes.includes(file.type)) uploaded.push(await cloud.uploadPannePhoto(owner, file));
-        else {
-          const documentFile = new File([file], file.name, {type:'application/octet-stream', lastModified:file.lastModified});
-          uploaded.push({...await cloud.uploadAchatAttachment(owner, documentFile), bucket:'achat-attachments'});
-        }
+        uploaded.push(await cloud.uploadPannePhoto(owner, file));
       }
       const problem = findProblem();
       if (!problem || !canEdit() || !cloud.canManageAttachments()) throw new Error('Le compte rendu ne peut plus être modifié.');
@@ -1748,13 +1748,24 @@
       problem[photoField] = [...(previous || []), ...uploaded];
       try { save(); }
       catch (error) { problem[photoField] = previous; throw error; }
-      toast('Fichiers ajoutés');
+      toast('Images ajoutées');
     } catch (error) {
-      await Promise.allSettled(uploaded.map(file => isWeeklyDocument(file) ? cloud.removeAchatAttachment(file.path) : cloud.removePannePhoto(file.path)));
+      await Promise.allSettled(uploaded.map(file => cloud.removePannePhoto(file.path)));
       toast(error.message);
     } finally {
       pendingPhotoUploads.delete(meetingId);
-      refresh();
+      const area = areaForProblem();
+      const meeting = findProject(projectId)?.meetings?.find(item => item.id === meetingId);
+      const problem = problemIn(meeting, problemId);
+      if (area && problem) {
+        const zoneFocused = area.contains(document.activeElement);
+        area.outerHTML = meetingPhotos(meeting, problem, key);
+        const updated = areaForProblem();
+        if (updated) {
+          loadWeeklyAttachments(updated);
+          if (zoneFocused) updated.querySelector('[data-weekly-paste-image]')?.focus({preventScroll:true});
+        }
+      }
     }
   }
 
@@ -2299,19 +2310,12 @@
     }
     const weekEdit = event.target.closest('[data-weekly-edit-week]');
     if (weekEdit) { if (canEdit()) editWeek(weekEdit.dataset.weeklyEditWeek); return; }
-    const addPhotos = event.target.closest('[data-weekly-add-photos]');
     const removePhoto = event.target.closest('[data-weekly-remove-photo]');
     if (removePhoto) {
       const row = removePhoto.closest('[data-weekly-problem]');
       const editor = content.querySelector('.weekly-cell-form [data-weekly-field-input]');
       if (editor) { editor.focus(); return; }
       if (row) removeMeetingPhoto(removePhoto.dataset.weeklyPhotoField, removePhoto.dataset.weeklyRemovePhoto, row.dataset.weeklyProblem);
-      return;
-    }
-    if (addPhotos) {
-      const editor = content.querySelector('.weekly-cell-form [data-weekly-field-input]');
-      if (editor) { editor.focus(); return; }
-      addPhotos.closest('td')?.querySelector('[data-weekly-photo-input]')?.click();
       return;
     }
     const project = findProject(selectedId);
@@ -2481,7 +2485,25 @@
       return;
     }
     const cell = event.target.closest('[data-weekly-note]');
-    if (cell && !event.target.closest('.weekly-cell-form, .weekly-photos, .weekly-add-photos, [data-weekly-toggle-problem]')) startCellEdit(cell);
+    if (cell && !event.target.closest('.weekly-cell-form, .weekly-photos, .weekly-paste-image, [data-weekly-toggle-problem]')) startCellEdit(cell);
+  });
+  content.addEventListener('paste', event => {
+    if (view !== 'reports' || !canEdit() || !window.MoldCloud?.canManageAttachments?.()) return;
+    const cell = event.target.closest('td[data-weekly-note]');
+    const zone = cell?.querySelector('[data-weekly-paste-image]');
+    if (!zone || cell.closest('[inert]') || !event.clipboardData) return;
+    const fromItems = [...(event.clipboardData.items || [])].map(item => item.kind === 'file' ? item.getAsFile() : null).filter(Boolean);
+    const files = (fromItems.length ? fromItems : [...event.clipboardData.files]).filter(file => file.type.startsWith('image/'));
+    if (!files.length) {
+      if (event.target === zone) event.preventDefault();
+      return;
+    }
+    event.preventDefault();
+    if (pendingPhotoUploads.has(selectedMeetingId)) { toast('Attendez la fin de l’importation des images.'); return; }
+    void uploadMeetingPhotos(files, zone.dataset.weeklyPasteImage, cell.closest('[data-weekly-problem]')?.dataset.weeklyProblem);
+  });
+  content.addEventListener('beforeinput', event => {
+    if (event.target.matches?.('[data-weekly-paste-image]')) event.preventDefault();
   });
   content.addEventListener('change', event => {
     if (view === 'dashboard' && event.target.matches('[data-weekly-global-filter]')) {
@@ -2508,9 +2530,6 @@
       render();
       content.querySelector('[data-weekly-filter-week]')?.focus();
       return;
-    }
-    if (view === 'reports' && event.target.matches('[data-weekly-photo-input]')) {
-      uploadMeetingPhotos([...event.target.files], event.target.dataset.weeklyPhotoInput, event.target.closest('[data-weekly-problem]')?.dataset.weeklyProblem);
     }
   });
   content.addEventListener('keydown', event => {

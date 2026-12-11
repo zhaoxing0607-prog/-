@@ -149,7 +149,6 @@
 
   .tm-camera-control { display: grid; justify-items: start; gap: 4px; margin-block: 4px; }
   .tm-camera-feedback:not(:empty) { color: #a62824; }
-  [data-weekly-add-photos]:disabled + input + .tm-camera-control { display: none; }
   .tm-mobile-ready .my-related-grid { grid-template-columns: minmax(0, 1fr); }
   .tm-mobile-ready .tm-personal-overview {
     display: block;
