@@ -188,6 +188,7 @@
     .weekly-operation-flow-node[data-status="issue"] {background:#fae1dc;border-color:#eeaea1;color:#962c25}
     .weekly-operation-flow-node small {font-size:11px;font-weight:650}
     .weekly-operation-problems {display:flex;flex-wrap:wrap;gap:4px}
+    .weekly-operation-problems:empty {display:none}
     .weekly-operation-problems > *,.weekly-problem-number {border:1px solid #b9cec2;border-radius:6px;padding:3px 6px;background:#fff;color:#155740;font-size:.8rem;font-weight:700}
     button.weekly-operation-problem {cursor:pointer}
     button.weekly-operation-problem:hover {background:#d5eadf}
@@ -1459,9 +1460,10 @@
     if (!item) throw new Error('Cette opération a changé. Rouvrez l’éditeur pour réessayer.');
     return {operation:item.name, operationId:item.id};
   }
-  function operationFlowProblems(operations, meeting) {
+  function openOperationFlowProblems(operations, meeting) {
     const groups = new Map();
     if (meeting) problemsForMeeting(meeting).forEach((problem, index) => {
+      if (problemStateLabel(problem.problemState) === 'Terminé') return;
       const operation = linkedDiscussionOperation(problem, operations);
       if (!operation) return;
       if (!groups.has(operation.id)) groups.set(operation.id, []);
@@ -1470,25 +1472,24 @@
     return groups;
   }
 
-  const operationHasOpenProblems = (problems = []) => problems.some(({problem}) => problemStateLabel(problem.problemState) !== 'Terminé');
   const operationStatusLabel = isOpen => isOpen ? 'Avec problème' : 'Sans problème';
   const discussionNumber = index => `N° ${index + 1}`;
+  const operationProblemReferences = (problems, link) => problems.map(({problem, index}) => link
+    ? `<button type="button" class="weekly-operation-problem" data-weekly-jump-problem="${index}" aria-label="Ouvrir le point de discussion ${discussionNumber(index)}" title="${escape(problem.issues)}">${discussionNumber(index)}</button>`
+    : `<span title="${escape(problem.issues)}">${discussionNumber(index)}</span>`).join('');
 
   function operationFlowMarkup(project, meeting) {
     const operations = operationFlowEntries(project);
-    const groups = operationFlowProblems(operations, meeting || sortedMeetings(project)[0]);
+    const groups = openOperationFlowProblems(operations, meeting || sortedMeetings(project)[0]);
     const editable = canEdit();
     return `<section class="weekly-role-summary weekly-operation-flow" aria-label="Schéma cinématique">
       <div class="card-head"><h4>Schéma cinématique</h4>${editable ? '<button type="button" class="link-btn" data-weekly-edit-operation-flow>Modifier les opérations</button>' : ''}</div>
       ${operations.length ? `<p class="sub">${meeting ? 'État calculé à partir des points de discussion ci-dessous.' : 'État calculé à partir des points de discussion du dernier compte rendu.'}</p>
         <ol class="weekly-operation-flow-list" tabindex="0" aria-label="Ordre des opérations">${operations.map(({name, id}, index) => {
         const problems = groups.get(id) || [];
-        const isOpen = operationHasOpenProblems(problems);
+        const isOpen = problems.length > 0;
         const tag = editable ? 'button' : 'div';
-        const references = problems.map(({problem, index:problemIndex}) => meeting
-          ? `<button type="button" class="weekly-operation-problem" data-weekly-jump-problem="${problemIndex}" aria-label="Ouvrir le point de discussion ${discussionNumber(problemIndex)}" title="${escape(problem.issues)}">${discussionNumber(problemIndex)}</button>`
-          : `<span title="${escape(problem.issues)}">${discussionNumber(problemIndex)}</span>`).join('');
-        return `<li>${index ? '<span aria-hidden="true" class="weekly-operation-flow-arrow">→</span>' : ''}<${tag} class="weekly-operation-flow-node" data-status="${isOpen ? 'issue' : 'ok'}"${editable ? ` type="button" data-weekly-edit-operation-flow="${index}"` : ''}><small>${operationFlowLabel(index)}</small><strong>${escape(name)}</strong><small data-weekly-operation-status>${operationStatusLabel(isOpen)}</small></${tag}>${references ? `<div class="weekly-operation-problems">${references}</div>` : ''}</li>`;
+        return `<li>${index ? '<span aria-hidden="true" class="weekly-operation-flow-arrow">→</span>' : ''}<${tag} class="weekly-operation-flow-node" data-status="${isOpen ? 'issue' : 'ok'}"${editable ? ` type="button" data-weekly-edit-operation-flow="${index}"` : ''}><small>${operationFlowLabel(index)}</small><strong>${escape(name)}</strong><small data-weekly-operation-status>${operationStatusLabel(isOpen)}</small></${tag}><div class="weekly-operation-problems">${operationProblemReferences(problems, Boolean(meeting))}</div></li>`;
       }).join('')}</ol>` : '<p class="sub">Aucune opération définie.</p>'}
     </section>`;
   }
@@ -1496,11 +1497,13 @@
   function refreshOperationFlowStatus(project, meeting) {
     if (!project || !meeting) return;
     const operations = operationFlowEntries(project);
-    const groups = operationFlowProblems(operations, meeting);
+    const groups = openOperationFlowProblems(operations, meeting);
     content.querySelectorAll('.weekly-operation-flow-node').forEach((node, index) => {
-      const isOpen = operationHasOpenProblems(groups.get(operations[index]?.id));
+      const problems = groups.get(operations[index]?.id) || [];
+      const isOpen = problems.length > 0;
       node.dataset.status = isOpen ? 'issue' : 'ok';
       node.querySelector('[data-weekly-operation-status]').textContent = operationStatusLabel(isOpen);
+      node.nextElementSibling.innerHTML = operationProblemReferences(problems, true);
     });
   }
 

@@ -366,7 +366,17 @@ async function checkUpdate(page, admin = false) {
     await stateCell.getByRole('button',{name:'Enregistrer',exact:true}).click();
     await nodes.nth(1).getByText('Sans problème',{exact:true}).waitFor();
     assert.equal(await nodes.nth(1).getAttribute('data-status'),'ok');
-    assert.equal(await problemReference.count(),1);
+    assert.equal(await problemReference.count(),0);
+    assert(await problemRow.getByText('N° 1',{exact:true}).isVisible());
+    await stateCell.press('Enter');
+    await stateCell.getByRole('combobox').selectOption('Bloqué');
+    await stateCell.getByRole('button',{name:'Enregistrer',exact:true}).click();
+    await problemReference.waitFor();
+    assert.equal(await nodes.nth(1).getAttribute('data-status'),'issue');
+    await stateCell.press('Enter');
+    await stateCell.getByRole('combobox').selectOption('Terminé');
+    await stateCell.getByRole('button',{name:'Enregistrer',exact:true}).click();
+    await problemReference.waitFor({state:'detached'});
     await comment.getByText('Dernière modification : 11/12/2026 à 13:45',{exact:true}).waitFor();
     assert((await comment.textContent()).includes('Conclusion modifiée'));
     const actionList = problemRow.locator('.weekly-action-list');
@@ -391,6 +401,15 @@ async function checkUpdate(page, admin = false) {
     await editActions.getByRole('button',{name:'Enregistrer',exact:true}).click();
     await firstAction.getByText('Action renommée',{exact:false}).waitFor();
     assert(await firstAction.getByText('Commentaire de la première action').isVisible());
+    await desk.page.getByRole('button',{name:/Ajouter un point de discussion/}).click();
+    await newPoint.getByRole('textbox',{name:'Point de discussion',exact:true}).fill('Deuxième problème ouvert');
+    await newPointChoice.selectOption({label:'Opération 20 · Contrôle final'});
+    await newPoint.getByRole('button',{name:'Enregistrer',exact:true}).click();
+    await flow.getByRole('button',{name:'Ouvrir le point de discussion N° 2'}).click();
+    assert.equal(await problemReference.count(),0);
+    assert.equal(await nodes.nth(1).getAttribute('data-status'),'issue');
+    const secondPoint = problemRow.filter({hasText:'Deuxième problème ouvert'});
+    assert.equal(await secondPoint.locator('[data-weekly-toggle-problem]').getAttribute('aria-expanded'),'true');
     await desk.context.close();
 
     const phone = await open(browser,'admin',devices['iPhone 13']);
