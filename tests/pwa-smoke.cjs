@@ -46,9 +46,10 @@ const reportFixture = {...fixture, weeklyTrackingProjects:[
           {text:'Action de cette semaine à exclure',actor:'Élodie Martin',targetWeek:'2026-W50'}],
         additionalProblems:[{id:'pdf-empty',issues:'Titre sans conclusion',operationId:'step-1',comment:'   '}]}
     ]},
-  {id:'PDF-EMPTY',name:'Presse sans relevé',perimeter:'creil',meetings:[
+  {id:'PDF-EMPTY',name:'Presse sans relevé',perimeter:'creil',projectLead:'Luc Test',pilot:'Sophie Test',meetings:[
     {id:'pdf-empty-meeting',date:'2026-12-10',issues:'Vérification de la stabilité de la presse après le redémarrage de la ligne de production',problemState:'Bloqué',comment:'Consigne confirmée.'}
   ]},
+  {id:'PDF-NEW',name:'Nouveau sujet sans compte rendu',perimeter:'creil',meetings:[]},
   {id:'PDF-VIRY',name:'Ligne Viry confidentielle',perimeter:'viry',meetings:[
     {id:'pdf-viry-meeting',date:'2026-12-11',issues:'Sujet Viry',comment:'Conclusion Viry',
       actions:[{text:'Tâche Viry',actor:'Autre personne',targetWeek:'2026-W51'}]}
@@ -59,6 +60,7 @@ const mailDirectory = [
   {user_id:'00000000-0000-0000-0000-000000000002',display_name:'Luc Test',email:'luc@example.test'},
   {user_id:'00000000-0000-0000-0000-000000000003',display_name:'Sans adresse',email:null},
   {user_id:'00000000-0000-0000-0000-000000000004',display_name:'Autre personne',email:'viry@example.test'},
+  {user_id:'00000000-0000-0000-0000-000000000005',display_name:'Sophie Test',email:'sophie@example.test'},
 ];
 let requestedMailIds = [];
 let reads = [], writes = [], failRead = false, failWrite = false;
@@ -200,27 +202,23 @@ async function checkWeeklyExport(browser) {
     const mailScope = chooser.getByRole('combobox',{name:'Périmètre',exact:true});
     assert.deepEqual(await mailScope.locator('option').allTextContents(),['Tous les périmètres','Creil','Viry']);
     assert.equal(await mailScope.inputValue(),'creil');
-    assert.equal(await chooser.getByRole('radio').count(),2);
-    await chooser.getByRole('radio',{name:'ST24 - Ligne de découpe',exact:true}).check();
+    assert.equal(await chooser.getByRole('radio').count(),0);
+    await chooser.getByText('3 sujets inclus dans le compte rendu.',{exact:true}).waitFor();
     await mailScope.selectOption('');
-    assert.equal(await chooser.getByRole('radio').count(),3);
-    assert.equal(await chooser.locator('input[name="project"]:checked').count(),0);
+    await chooser.getByText('4 sujets inclus dans le compte rendu.',{exact:true}).waitFor();
     await mailScope.selectOption('viry');
-    assert.equal(await chooser.getByRole('radio').count(),1);
-    assert(await chooser.getByRole('radio',{name:'Ligne Viry confidentielle',exact:true}).isVisible());
+    await chooser.getByText('1 sujet inclus dans le compte rendu.',{exact:true}).waitFor();
     await mailScope.selectOption('creil');
-    assert.equal(await chooser.getByRole('radio',{name:'Ligne Viry confidentielle',exact:true}).count(),0);
-    await chooser.getByRole('radio',{name:'ST24 - Ligne de découpe',exact:true}).check();
     await chooser.getByRole('button',{name:'Continuer',exact:true}).click();
     const draft = page.getByRole('dialog',{name:'Brouillon du compte rendu'});
     await draft.waitFor();
-    assert.deepEqual(new Set(requestedMailIds),new Set(mailDirectory.slice(0,3).map(item=>item.user_id)));
-    assert.equal(await draft.getByRole('checkbox').count(),2);
+    assert.deepEqual(new Set(requestedMailIds),new Set(mailDirectory.filter(item=>item.email!=='viry@example.test').map(item=>item.user_id)));
+    assert.equal(await draft.getByRole('checkbox').count(),3);
     await draft.getByText('Adresse indisponible : Sans adresse.').waitFor();
     await draft.getByRole('checkbox',{name:/Luc Test/}).uncheck();
     const message = draft.getByRole('textbox',{name:'Message',exact:true});
     assert.match(await message.inputValue(),/Veuillez trouver ci-joint le compte rendu de cette semaine/);
-    assert.match(await message.inputValue(),/Élodie Martin : Contrôler la stabilité/);
+    assert.match(await message.inputValue(),/Élodie Martin : \[ST24 - Ligne de découpe\] Contrôler la stabilité/);
     assert.doesNotMatch(await message.inputValue(),/Tâche Viry|à exclure/);
     await message.fill((await message.inputValue())+'\nMessage modifié.');
     await draft.locator('input[type=file]').setInputFiles({name:'Note atelier.txt',mimeType:'text/plain',buffer:Buffer.from('Note ajoutée')});
@@ -231,7 +229,7 @@ async function checkWeeklyExport(browser) {
     const [eml] = await Promise.all([page.waitForEvent('download'),draft.getByRole('button',{name:'Télécharger le brouillon'}).click()]);
     assert.match(eml.suggestedFilename(),/\.eml$/);
     const mime = await fs.readFile(await eml.path(),'utf8');
-    assert.match(mime,/^X-Unsent: 1\r\nFrom: be@pageot\.eu\r\nTo: elodie@example\.test\r\n/);
+    assert.match(mime,/^X-Unsent: 1\r\nFrom: be@pageot\.eu\r\nTo: elodie@example\.test,\r\n sophie@example\.test\r\n/);
     assert.doesNotMatch(mime,/luc@example\.test|viry@example\.test/);
     const parts = mime.split('--'+mime.match(/boundary="([^"]+)"/)[1]).slice(1,-1);
     const decodePart = part => Buffer.from(part.slice(part.indexOf('\r\n\r\n')+4),'base64');
@@ -241,7 +239,7 @@ async function checkWeeklyExport(browser) {
     assert.match(parts[2],/filename="Note-atelier\.txt"/);
     assert.equal(decodePart(parts[2]).toString(),'Note ajoutée');
     const attached = await page.evaluate(() => window.attachedWeeklyReport);
-    assert.deepEqual(attached.groups.flatMap(group => group.subjects.map(item=>item.name)),['ST24 - Ligne de découpe']);
+    assert.deepEqual(attached.groups.flatMap(group => group.subjects.map(item=>item.name)),['ST24 - Ligne de découpe','Presse sans relevé','Nouveau sujet sans compte rendu']);
     assert.deepEqual(attached.actions,report.actions);
   } finally { await context.close(); }
 }
