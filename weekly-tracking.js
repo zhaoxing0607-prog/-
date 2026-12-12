@@ -1572,7 +1572,7 @@
   }
 
   function addProblem(project, meeting) {
-    showForm(addDiscussionPointLabel, `<label>Point de discussion<input name="issues" required></label><label>Opération${meetingFieldInput('operation', 'Opération')}</label><label>Priorité ${meetingFieldInput('priority', 'Priorité')}</label><label>Date de résolution prévue ${meetingFieldInput('resolutionDueDate', 'Date de résolution prévue')}</label><label>${discussionPointStateLabel} ${meetingFieldInput('problemState', discussionPointStateLabel)}</label>`, form => {
+    showForm(addDiscussionPointLabel, `<label>Point de discussion<input name="issues" required></label>${discussionOperationFields(project)}<label>Priorité ${meetingFieldInput('priority', 'Priorité')}</label><label>Date de résolution prévue ${meetingFieldInput('resolutionDueDate', 'Date de résolution prévue')}</label><label>${discussionPointStateLabel} ${meetingFieldInput('problemState', discussionPointStateLabel)}</label>`, form => {
       const issues = form.get('issues').trim();
       const operation = form.get('operation').trim();
       const priority = form.get('priority') || '';
@@ -1836,6 +1836,16 @@
     return [...new Set([
       ...roles.map(([key]) => project[key]), ...(meeting.attendees || []), meeting.actor
     ].map(name => (name || '').trim()).filter(Boolean))];
+  }
+
+  function discussionOperationFields(project, value = '') {
+    const flow = Array.isArray(project.operationFlow) ? project.operationFlow : [];
+    const names = [...new Set(flow.map(item => String(item?.name || '').trim()).filter(Boolean))];
+    return `<label>Opération${meetingFieldInput('operation', 'Opération', value)}</label>
+      ${names.length ? `<label>Opération du schéma<select data-weekly-operation-choice>
+        <option value="" disabled${names.includes(value) ? '' : ' selected'}>Choisir une opération définie</option>
+        ${names.map(name => `<option value="${escape(name)}"${name === value ? ' selected' : ''}>${escape(name)}</option>`).join('')}
+      </select></label>` : ''}`;
   }
 
   function meetingFieldInput(key, label, value = '') {
@@ -2317,7 +2327,7 @@
       <label>Date de réunion<input type="date" name="date" required value="${escape(initialDate)}"${dateLimits}></label>
       ${meeting ? '' : '<p class="sub" data-weekly-copy-source aria-live="polite"></p>'}
       <div class="weekly-attendees">${checklist('attendees', 'Participants à la réunion', [...names].map(id => ({id})), attendees)}</div>
-      ${problem ? meetingEditorFields.map(([key, label]) => `<label>${label}${meetingFieldInput(key, label, problem[key])}</label>`).join('') : ''}`, form => {
+      ${problem ? meetingEditorFields.map(([key, label]) => key === 'operation' ? discussionOperationFields(project, problem.operation) : `<label>${label}${meetingFieldInput(key, label, problem[key])}</label>`).join('') : ''}`, form => {
       const current = findProject(project.id);
       if (!current) throw new Error('Ce projet est introuvable.');
       const meetings = current.meetings ||= [];
@@ -2774,10 +2784,20 @@
     if (dialog.querySelector('[data-weekly-lock-while-saving] [type=submit]:disabled')) event.preventDefault();
   });
   dialog.addEventListener('input', event => {
+    if (event.target.matches('[name="operation"]')) {
+      const choice = event.target.form?.querySelector('[data-weekly-operation-choice]');
+      if (choice) choice.value = [...choice.options].some(option => option.value === event.target.value) ? event.target.value : '';
+      return;
+    }
     if (!event.target.matches('[data-weekly-filter]')) return;
     const term = searchText(event.target.value.trim());
     event.target.parentElement.querySelectorAll('.weekly-options label').forEach(label => {
       label.hidden = !searchText(label.textContent).includes(term);
     });
+  });
+  dialog.addEventListener('change', event => {
+    if (!event.target.matches('[data-weekly-operation-choice]') || !event.target.value) return;
+    const input = event.target.form?.elements.namedItem('operation');
+    if (input) input.value = event.target.value;
   });
 })();

@@ -292,6 +292,13 @@ async function checkUpdate(page, admin = false) {
     assert.deepEqual(writes.at(-1).data.weeklyTrackingProjects[0].operationFlow, [
       {name:'OP20 · Contrôle',status:'issue'}, {name:'OP10 · Découpe',status:'ok'},
     ]);
+    await desk.page.getByRole('button',{name:/Ajouter un point de discussion/}).click();
+    const newPoint = desk.page.getByRole('dialog',{name:'Ajouter un point de discussion'});
+    const newPointChoice = newPoint.getByRole('combobox',{name:'Opération du schéma'});
+    assert.deepEqual(await newPointChoice.locator('option:not(:disabled)').allTextContents(), ['OP20 · Contrôle','OP10 · Découpe']);
+    await newPointChoice.selectOption('OP10 · Découpe');
+    assert.equal(await newPoint.getByRole('textbox',{name:'Opération',exact:true}).inputValue(),'OP10 · Découpe');
+    await newPoint.getByRole('button',{name:'Annuler',exact:true}).click();
     const problemRow = desk.page.locator('[data-weekly-problem]');
     await problemRow.getByRole('button',{name:/Afficher les détails/}).click();
     const positions = await problemRow.evaluate(row => ['description','analysis','solutions','comment']
@@ -326,7 +333,11 @@ async function checkUpdate(page, admin = false) {
     assert.equal(await problemToggle.getAttribute('aria-expanded'), 'false');
     await operationBadge.click();
     assert(await editReport.getByRole('textbox',{name:'Opération',exact:true}).evaluate(input => input === document.activeElement));
-    await editReport.getByRole('button',{name:'Annuler',exact:true}).click();
+    const editChoice = editReport.getByRole('combobox',{name:'Opération du schéma'});
+    assert.equal(await editChoice.inputValue(),'');
+    await editChoice.selectOption('OP20 · Contrôle');
+    await editReport.getByRole('button',{name:'Enregistrer',exact:true}).click();
+    await operationBadge.getByText('OP20 · Contrôle',{exact:true}).waitFor();
     await problemToggle.click();
     await comment.getByText('Dernière modification : 11/12/2026 à 13:45',{exact:true}).waitFor();
     assert((await comment.textContent()).includes('Conclusion modifiée'));
