@@ -267,7 +267,12 @@
     .weekly-problem-section-body > .sub {margin:4px 0 10px}
     .weekly-meeting-table td[data-field-label="${discussionPointsLabel}"] {background:#eaf4ee;white-space:normal}
     .weekly-problem-title > [data-weekly-note-text] {font-size:clamp(17px,1.4vw,21px);line-height:1.3;font-weight:750;color:#123e2f;white-space:pre-wrap}
-    .weekly-problem-operation {display:inline-block;margin-top:5px;padding:3px 8px;border-radius:7px;background:#d7ebe0;color:#155740;overflow-wrap:anywhere}
+    .weekly-problem-identity {min-width:0}
+    .weekly-problem-operation {display:inline-flex;align-items:baseline;flex-wrap:wrap;gap:4px 8px;max-width:100%;margin-top:5px;padding:5px 10px;border:1px solid #63917b;border-radius:7px;background:#d5eadf;color:#124c36;font:inherit;font-weight:800;text-align:left;overflow-wrap:anywhere}
+    .weekly-problem-operation > small {font-size:10px;font-weight:800;letter-spacing:.07em;text-transform:uppercase}
+    button.weekly-problem-operation {cursor:pointer}
+    button.weekly-problem-operation:hover,.weekly-problem-operation:focus-visible {background:#bbdecd}
+    .weekly-problem-edit {border:1px solid #63917b;border-radius:7px;min-height:40px;padding:6px 10px}
     .weekly-problem-meta {display:grid;gap:8px;margin-top:12px;padding-top:10px;border-top:1px solid #d2e3d9;white-space:normal}
     .weekly-problem-meta[data-weekly-problem-detail][inert] {display:none}
     .weekly-problem-meta-label {display:block;margin-bottom:4px;font-size:11px;font-weight:700;color:#42574d}
@@ -1433,10 +1438,15 @@
               const note = fieldKey => `<div data-weekly-note-text>${meetingFieldMarkup(problem, fieldKey, meeting.date)}</div>`;
               if (key === 'issues') return `<td role="cell" data-field-label="${label}" class="weekly-meeting-note" colspan="${collapsed ? problemColumns.length + Number(editable) : 1}">
                 <div class="weekly-problem-row-head">
-                  <div class="weekly-problem-title"${editAttrs(key, label)}>${note(key)}${problem.operation ? `<span class="weekly-problem-operation">Opération : ${escape(problem.operation)}</span>` : ''}</div>
+                  <div class="weekly-problem-identity">
+                    <div class="weekly-problem-title"${editAttrs(key, label)}>${note(key)}</div>
+                    ${editable ? `<button type="button" class="weekly-problem-operation" data-weekly-meeting="${escape(meeting.id)}" data-weekly-focus-operation aria-label="Modifier l’opération"><small>Opération</small><span>${escape(problem.operation || '—')}</span></button>` :
+                      problem.operation ? `<span class="weekly-problem-operation"><small>Opération</small><span>${escape(problem.operation)}</span></span>` : ''}
+                  </div>
                   <div class="weekly-problem-row-controls">
                     <div class="weekly-problem-row-state"${editAttrs('problemState', discussionPointStateLabel)}><span class="weekly-problem-meta-label">${discussionPointStateLabel}</span>${note('problemState')}</div>
                     <button type="button" class="weekly-problem-toggle" data-weekly-toggle-problem aria-expanded="${!collapsed}">${problemToggleLabel(collapsed)}</button>
+                    ${editable ? `<button type="button" class="relation-link weekly-problem-edit" data-weekly-meeting="${escape(meeting.id)}">Modifier</button>` : ''}
                   </div>
                 </div>
                 <div class="weekly-problem-meta"${detail}>${problemSummaryFields.filter(([fieldKey]) => fieldKey !== 'problemState').map(([fieldKey, fieldLabel]) => `<div${editAttrs(fieldKey, fieldLabel)}><span class="weekly-problem-meta-label">${fieldLabel}</span>${note(fieldKey)}</div>`).join('')}</div>
@@ -1444,7 +1454,7 @@
               if (key === 'actions') return `<td role="cell" data-field-label="${label}"${detail}><div>${actionCell(problem, project, editable)}</div></td>`;
               return `<td role="cell" data-field-label="${label}" class="weekly-meeting-note"${detail}${editAttrs(key, label)}>${note(key)}${photoFields.has(key) ? meetingPhotos(meeting, problem, key) : ''}</td>`;
             }).join('')}
-            ${editable ? `<td role="cell"${detail}><div class="weekly-problem-actions"><button type="button" class="relation-link" data-weekly-meeting="${escape(meeting.id)}">Modifier</button>${problemId || hasProblemContent(problem) ? '<button type="button" class="relation-link weekly-remove-problem" data-weekly-remove-problem>Supprimer</button>' : ''}</div></td>` : ''}</tr>`;
+            ${editable ? `<td role="cell"${detail}><div class="weekly-problem-actions">${problemId || hasProblemContent(problem) ? '<button type="button" class="relation-link weekly-remove-problem" data-weekly-remove-problem>Supprimer</button>' : ''}</div></td>` : ''}</tr>`;
         }).join('') || `<tr><td colspan="${problemColumns.length + Number(editable)}">Aucun point de discussion renseigné.${editable ? ` <button type="button" class="link-btn" data-weekly-meeting="${escape(meeting.id)}">Modifier la réunion</button>` : ''}</td></tr>`}</tbody>
       </table></div></div></section>
       <div data-weekly-planning>${meetingActionTimeline(project, problems)}</div>
@@ -2583,7 +2593,12 @@
       if (event.target.closest('[data-weekly-edit]')) projectForm(project);
       const button = event.target.closest('[data-weekly-meeting]');
       const meeting = project.meetings?.find(item => item.id === button?.dataset.weeklyMeeting);
-      if (meeting) meetingForm(project, meeting, button.closest('[data-weekly-problem]')?.dataset.weeklyProblem);
+      if (meeting && !dialog.open) {
+        const editor = content.querySelector('.weekly-cell-form [data-weekly-field-input]');
+        if (editor) { editor.focus(); return; }
+        meetingForm(project, meeting, button.closest('[data-weekly-problem]')?.dataset.weeklyProblem);
+        if (button.hasAttribute('data-weekly-focus-operation')) dialog.querySelector('[name="operation"]')?.focus();
+      }
     }
   });
   $('#globalSearch').addEventListener('input', () => {

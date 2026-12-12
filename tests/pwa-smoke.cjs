@@ -287,14 +287,23 @@ async function checkUpdate(page, admin = false) {
     await commentDialog.getByRole('textbox',{name:'Conclusion'}).fill('Conclusion modifiée');
     await commentDialog.getByRole('button',{name:'Enregistrer',exact:true}).click();
     await comment.getByText('Dernière modification : 11/12/2026 à 13:45',{exact:true}).waitFor();
-    await problemRow.locator('[data-weekly-meeting]').click();
+    const problemToggle = problemRow.locator('[data-weekly-toggle-problem]');
+    await problemToggle.click();
+    assert.equal(await problemToggle.getAttribute('aria-expanded'), 'false');
+    await problemRow.getByRole('button',{name:'Modifier',exact:true}).click();
     const editReport = desk.page.getByRole('dialog',{name:'Modifier le compte rendu'});
     for (const field of ['Description','Analyse','Solution','Conclusion']) {
       assert.equal(await editReport.getByRole('textbox',{name:field,exact:true}).count(),0);
     }
     await editReport.getByRole('textbox',{name:'Opération',exact:true}).fill('OP20 · Contrôle intermédiaire');
     await editReport.getByRole('button',{name:'Enregistrer',exact:true}).click();
-    await problemRow.getByText('Opération : OP20 · Contrôle intermédiaire',{exact:true}).waitFor();
+    const operationBadge = problemRow.getByRole('button',{name:'Modifier l’opération',exact:true});
+    await operationBadge.getByText('OP20 · Contrôle intermédiaire',{exact:true}).waitFor();
+    assert.equal(await problemToggle.getAttribute('aria-expanded'), 'false');
+    await operationBadge.click();
+    assert(await editReport.getByRole('textbox',{name:'Opération',exact:true}).evaluate(input => input === document.activeElement));
+    await editReport.getByRole('button',{name:'Annuler',exact:true}).click();
+    await problemToggle.click();
     await comment.getByText('Dernière modification : 11/12/2026 à 13:45',{exact:true}).waitFor();
     assert((await comment.textContent()).includes('Conclusion modifiée'));
     const actionList = problemRow.locator('.weekly-action-list');
