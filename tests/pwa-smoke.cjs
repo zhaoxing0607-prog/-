@@ -410,6 +410,31 @@ async function checkUpdate(page, admin = false) {
     assert.equal(await nodes.nth(1).getAttribute('data-status'),'issue');
     const secondPoint = problemRow.filter({hasText:'Deuxième problème ouvert'});
     assert.equal(await secondPoint.locator('[data-weekly-toggle-problem]').getAttribute('aria-expanded'),'true');
+    await secondPoint.locator('[data-weekly-toggle-problem]').click();
+    const deletePoint = secondPoint.getByRole('button',{name:'Supprimer',exact:true});
+    assert(await deletePoint.isVisible());
+    const [deletePrompt] = await Promise.all([
+      desk.page.waitForEvent('dialog').then(async prompt => {
+        const message = prompt.message();
+        await prompt.dismiss();
+        return message;
+      }),
+      deletePoint.click(),
+    ]);
+    assert.match(deletePrompt,/Deuxième problème ouvert/);
+    assert(await secondPoint.isVisible());
+    await Promise.all([
+      desk.page.waitForEvent('dialog').then(prompt => prompt.accept()),
+      deletePoint.click(),
+    ]);
+    await secondPoint.waitFor({state:'detached'});
+    await problemRow.getByText('Problème de recette',{exact:true}).waitFor();
+    await nodes.nth(1).getByText('Sans problème',{exact:true}).waitFor();
+    assert.equal(await flow.getByRole('button',{name:'Ouvrir le point de discussion N° 2'}).count(),0);
+    await desk.page.getByText('Synchronisé · Administrateur',{exact:true}).waitFor();
+    const savedMeeting = writes.at(-1).data.weeklyTrackingProjects[0].meetings[0];
+    assert.equal(savedMeeting.id,'CR-TEST');
+    assert.equal(savedMeeting.additionalProblems.length,0);
     await desk.context.close();
 
     const phone = await open(browser,'admin',devices['iPhone 13']);

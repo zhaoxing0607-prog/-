@@ -148,8 +148,6 @@
     .weekly-timeline-tasks {margin:8px 0 0;padding-left:20px}
     .weekly-timeline-tasks li {white-space:pre-wrap;overflow-wrap:anywhere}
     .weekly-actor-role {display:block;margin-top:4px}
-    .weekly-problem-actions {display:grid;justify-items:start;gap:6px}
-    .weekly-problem-actions .weekly-remove-problem {color:#9b352e}
     .weekly-action-list {display:grid;gap:8px;margin:0 0 8px;padding-left:18px;min-width:150px}
     .weekly-action-list li::marker {font-weight:700;color:#155740}
     .weekly-action-list .weekly-actor-role {white-space:normal}
@@ -290,7 +288,9 @@
     .weekly-problem-operation > small {font-size:10px;font-weight:800;letter-spacing:.07em;text-transform:uppercase}
     button.weekly-problem-operation {cursor:pointer}
     button.weekly-problem-operation:hover,.weekly-problem-operation:focus-visible {background:#bbdecd}
-    .weekly-problem-edit {border:1px solid #63917b;border-radius:7px;min-height:40px;padding:6px 10px}
+    .weekly-problem-edit,.weekly-problem-delete {border:1px solid #63917b;border-radius:7px;min-height:40px;padding:6px 10px}
+    .weekly-problem-delete {border-color:#d6a39c;color:#9b352e}
+    .weekly-problem-delete:hover {background:#fde7e5}
     .weekly-problem-meta {display:grid;gap:8px;margin-top:12px;padding-top:10px;border-top:1px solid #d2e3d9;white-space:normal}
     .weekly-problem-meta[data-weekly-problem-detail][inert] {display:none}
     .weekly-problem-meta-label {display:block;margin-bottom:4px;font-size:11px;font-weight:700;color:#42574d}
@@ -1592,7 +1592,7 @@
       <div class="weekly-problem-section-body" id="weekly-problem-section-body"${sectionCollapsed ? ' hidden' : ''}>
       ${editable ? '<p class="sub">Cliquez sur un texte pour ouvrir son éditeur. Pour les autres champs, double-cliquez ou appuyez sur Entrée.</p>' : ''}
       <div class="table-wrap"><table class="weekly-meeting-table" role="table" aria-label="Comptes rendus de réunion">
-        <thead><tr>${problemColumns.map(([, label]) => `<th scope="col">${label}</th>`).join('')}${editable ? '<th scope="col">Édition</th>' : ''}</tr></thead>
+        <thead><tr>${problemColumns.map(([, label]) => `<th scope="col">${label}</th>`).join('')}</tr></thead>
         <tbody role="rowgroup">${problems.map((problem, index) => {
           const operation = linkedDiscussionOperation(problem, operations);
           const operationLabel = operation ? operationFlowLabel(operation.index) : 'Opération';
@@ -1604,7 +1604,7 @@
             ${problemColumns.map(([key, label]) => {
               const editAttrs = (fieldKey, fieldLabel) => editable ? ` tabindex="0" title="Modifier · ${fieldLabel}" data-weekly-note="${fieldKey}" data-meeting-id="${escape(meeting.id)}"` : '';
               const note = fieldKey => `<div data-weekly-note-text>${meetingFieldMarkup(problem, fieldKey, meeting.date)}</div>`;
-              if (key === 'issues') return `<td role="cell" data-field-label="${label}" class="weekly-meeting-note" colspan="${collapsed ? problemColumns.length + Number(editable) : 1}">
+              if (key === 'issues') return `<td role="cell" data-field-label="${label}" class="weekly-meeting-note" colspan="${collapsed ? problemColumns.length : 1}">
                 <div class="weekly-problem-row-head">
                   <div class="weekly-problem-identity">
                     <span class="weekly-problem-number">${discussionNumber(index)}</span>
@@ -1616,15 +1616,15 @@
                     <div class="weekly-problem-row-state"${editAttrs('problemState', discussionPointStateLabel)}><span class="weekly-problem-meta-label">${discussionPointStateLabel}</span>${note('problemState')}</div>
                     <button type="button" class="weekly-problem-toggle" data-weekly-toggle-problem aria-expanded="${!collapsed}">${problemToggleLabel(collapsed)}</button>
                     ${editable ? `<button type="button" class="relation-link weekly-problem-edit" data-weekly-meeting="${escape(meeting.id)}">Modifier</button>` : ''}
+                    ${editable ? `<button type="button" class="relation-link weekly-problem-delete" data-weekly-remove-problem title="Supprimer le point de discussion ${discussionNumber(index)}">Supprimer</button>` : ''}
                   </div>
                 </div>
                 <div class="weekly-problem-meta"${detail}>${problemSummaryFields.filter(([fieldKey]) => fieldKey !== 'problemState').map(([fieldKey, fieldLabel]) => `<div${editAttrs(fieldKey, fieldLabel)}><span class="weekly-problem-meta-label">${fieldLabel}</span>${note(fieldKey)}</div>`).join('')}</div>
               </td>`;
               if (key === 'actions') return `<td role="cell" data-field-label="${label}"${detail}><div>${actionCell(problem, project, editable)}</div></td>`;
               return `<td role="cell" data-field-label="${label}" class="weekly-meeting-note"${detail}${editAttrs(key, label)}>${note(key)}${photoFields.has(key) ? meetingPhotos(meeting, problem, key) : ''}</td>`;
-            }).join('')}
-            ${editable ? `<td role="cell"${detail}><div class="weekly-problem-actions">${problemId || hasProblemContent(problem) ? '<button type="button" class="relation-link weekly-remove-problem" data-weekly-remove-problem>Supprimer</button>' : ''}</div></td>` : ''}</tr>`;
-        }).join('') || `<tr><td colspan="${problemColumns.length + Number(editable)}">Aucun point de discussion renseigné.${editable ? ` <button type="button" class="link-btn" data-weekly-meeting="${escape(meeting.id)}">Modifier la réunion</button>` : ''}</td></tr>`}</tbody>
+            }).join('')}</tr>`;
+        }).join('') || `<tr><td colspan="${problemColumns.length}">Aucun point de discussion renseigné.${editable ? ` <button type="button" class="link-btn" data-weekly-meeting="${escape(meeting.id)}">Modifier la réunion</button>` : ''}</td></tr>`}</tbody>
       </table></div></div></section>
       <div data-weekly-planning>${meetingActionTimeline(project, problems)}</div>
       <div class="weekly-meeting-support">
