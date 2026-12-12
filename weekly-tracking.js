@@ -179,14 +179,19 @@
     .weekly-dialog {width:min(760px,calc(100% - 28px));max-height:90dvh;padding:22px;border:1px solid #d9e5de;border-radius:16px;color:inherit}
     .weekly-dialog::backdrop {background:#102e25a8}
     .weekly-operation-flow-list {display:flex;align-items:stretch;gap:26px;list-style:none;padding:6px 6px 10px;margin:0;overflow-x:auto}
-    .weekly-operation-flow-list li {position:relative;flex:0 0 min(230px,78vw);min-width:0}
+    .weekly-operation-flow-list li {position:relative;flex:0 0 min(230px,78vw);min-width:0;display:flex;flex-direction:column;gap:6px}
     .weekly-operation-flow-arrow {position:absolute;inset-inline-start:-22px;top:50%;transform:translateY(-50%);color:#155740;font-weight:800}
-    .weekly-operation-flow-node {display:grid;align-content:center;gap:4px;width:100%;height:100%;min-height:84px;padding:8px 11px;text-align:left;border:1px solid #b9cec2;border-radius:9px;background:#fff;color:#155740;font:inherit;overflow-wrap:anywhere}
+    .weekly-operation-flow-node {display:grid;align-content:center;gap:4px;width:100%;flex:1;min-height:84px;padding:8px 11px;text-align:left;border:1px solid #b9cec2;border-radius:9px;background:#fff;color:#155740;font:inherit;overflow-wrap:anywhere}
     button.weekly-operation-flow-node {cursor:pointer}
     button.weekly-operation-flow-node:hover {box-shadow:inset 0 0 0 1px #155740}
     .weekly-operation-flow-node[data-status="ok"] {background:#e2f2e7;border-color:#a6d0b4}
     .weekly-operation-flow-node[data-status="issue"] {background:#fae1dc;border-color:#eeaea1;color:#962c25}
     .weekly-operation-flow-node small {font-size:11px;font-weight:650}
+    .weekly-operation-problems {display:flex;flex-wrap:wrap;gap:4px}
+    .weekly-operation-problems > *,.weekly-problem-number {border:1px solid #b9cec2;border-radius:6px;padding:3px 6px;background:#fff;color:#155740;font-size:.8rem;font-weight:700}
+    button.weekly-operation-problem {cursor:pointer}
+    button.weekly-operation-problem:hover {background:#d5eadf}
+    .weekly-problem-number {display:inline-block;margin-bottom:4px}
     .weekly-operation-flow-editor {display:grid;gap:10px}
     .weekly-operation-flow-editor fieldset {min-width:0}
     .weekly-operation-flow-editor-controls {display:flex;flex-wrap:wrap;gap:5px 12px}
@@ -1422,7 +1427,6 @@
     if (planning && meeting) planning.innerHTML = meetingActionTimeline(project, problemsForMeeting(meeting));
   }
 
-  const operationFlowStates = new Map([['unknown', 'À vérifier'], ['ok', 'Sans problème'], ['issue', 'Avec problème']]);
   const operationFlowLabel = index => `Opération ${(index + 1) * 10}`;
   const operationFlowEntries = project => (Array.isArray(project.operationFlow) ? project.operationFlow : [])
     .map((item, index) => ({...item, id:item.id || `legacy:${index}:${item.name}`, index}));
@@ -1455,17 +1459,49 @@
     if (!item) throw new Error('Cette opération a changé. Rouvrez l’éditeur pour réessayer.');
     return {operation:item.name, operationId:item.id};
   }
-  function operationFlowMarkup(project) {
-    const operations = Array.isArray(project.operationFlow) ? project.operationFlow : [];
+  function operationFlowProblems(operations, meeting) {
+    const groups = new Map();
+    if (meeting) problemsForMeeting(meeting).forEach((problem, index) => {
+      const operation = linkedDiscussionOperation(problem, operations);
+      if (!operation) return;
+      if (!groups.has(operation.id)) groups.set(operation.id, []);
+      groups.get(operation.id).push({problem, index});
+    });
+    return groups;
+  }
+
+  const operationHasOpenProblems = (problems = []) => problems.some(({problem}) => problemStateLabel(problem.problemState) !== 'Terminé');
+  const operationStatusLabel = isOpen => isOpen ? 'Avec problème' : 'Sans problème';
+  const discussionNumber = index => `N° ${index + 1}`;
+
+  function operationFlowMarkup(project, meeting) {
+    const operations = operationFlowEntries(project);
+    const groups = operationFlowProblems(operations, meeting || sortedMeetings(project)[0]);
     const editable = canEdit();
     return `<section class="weekly-role-summary weekly-operation-flow" aria-label="Schéma cinématique">
       <div class="card-head"><h4>Schéma cinématique</h4>${editable ? '<button type="button" class="link-btn" data-weekly-edit-operation-flow>Modifier les opérations</button>' : ''}</div>
-      ${operations.length ? `<ol class="weekly-operation-flow-list" tabindex="0" aria-label="Ordre des opérations">${operations.map(({name, status}, index) => {
-        const state = operationFlowStates.has(status) ? status : 'unknown';
+      ${operations.length ? `<p class="sub">${meeting ? 'État calculé à partir des points de discussion ci-dessous.' : 'État calculé à partir des points de discussion du dernier compte rendu.'}</p>
+        <ol class="weekly-operation-flow-list" tabindex="0" aria-label="Ordre des opérations">${operations.map(({name, id}, index) => {
+        const problems = groups.get(id) || [];
+        const isOpen = operationHasOpenProblems(problems);
         const tag = editable ? 'button' : 'div';
-        return `<li>${index ? '<span aria-hidden="true" class="weekly-operation-flow-arrow">→</span>' : ''}<${tag} class="weekly-operation-flow-node" data-status="${state}"${editable ? ` type="button" data-weekly-edit-operation-flow="${index}"` : ''}><small>${operationFlowLabel(index)}</small><strong>${escape(name)}</strong><small>${operationFlowStates.get(state)}</small></${tag}></li>`;
+        const references = problems.map(({problem, index:problemIndex}) => meeting
+          ? `<button type="button" class="weekly-operation-problem" data-weekly-jump-problem="${problemIndex}" aria-label="Ouvrir le point de discussion ${discussionNumber(problemIndex)}" title="${escape(problem.issues)}">${discussionNumber(problemIndex)}</button>`
+          : `<span title="${escape(problem.issues)}">${discussionNumber(problemIndex)}</span>`).join('');
+        return `<li>${index ? '<span aria-hidden="true" class="weekly-operation-flow-arrow">→</span>' : ''}<${tag} class="weekly-operation-flow-node" data-status="${isOpen ? 'issue' : 'ok'}"${editable ? ` type="button" data-weekly-edit-operation-flow="${index}"` : ''}><small>${operationFlowLabel(index)}</small><strong>${escape(name)}</strong><small data-weekly-operation-status>${operationStatusLabel(isOpen)}</small></${tag}>${references ? `<div class="weekly-operation-problems">${references}</div>` : ''}</li>`;
       }).join('')}</ol>` : '<p class="sub">Aucune opération définie.</p>'}
     </section>`;
+  }
+
+  function refreshOperationFlowStatus(project, meeting) {
+    if (!project || !meeting) return;
+    const operations = operationFlowEntries(project);
+    const groups = operationFlowProblems(operations, meeting);
+    content.querySelectorAll('.weekly-operation-flow-node').forEach((node, index) => {
+      const isOpen = operationHasOpenProblems(groups.get(operations[index]?.id));
+      node.dataset.status = isOpen ? 'issue' : 'ok';
+      node.querySelector('[data-weekly-operation-status]').textContent = operationStatusLabel(isOpen);
+    });
   }
 
   function editOperationFlow(project, focusIndex) {
@@ -1474,22 +1510,20 @@
     if (!record) return;
     const original = record.operationFlow;
     const operations = operationFlowEntries(record);
-    const row = ({name = '', status = 'unknown', index} = {}) => `<fieldset data-weekly-flow-row><legend></legend>
+    const row = ({name = '', index} = {}) => `<fieldset data-weekly-flow-row><legend></legend>
       <input type="hidden" name="operationSource" value="${index ?? ''}">
       <label>Nom de l’opération<input name="operationName" required maxlength="120" value="${escape(name)}" placeholder="Ex. OP20 · Contrôle"></label>
-      <label>État<select name="operationStatus">${[...operationFlowStates].map(([value,label]) => `<option value="${value}"${value === status ? ' selected' : ''}>${label}</option>`).join('')}</select></label>
       <div class="weekly-operation-flow-editor-controls"><button type="button" class="link-btn" data-weekly-flow-up>↑ Monter</button><button type="button" class="link-btn" data-weekly-flow-down>↓ Descendre</button><button type="button" class="link-btn" data-weekly-flow-remove>Retirer</button></div></fieldset>`;
-    showForm('Schéma cinématique', `<div class="weekly-operation-flow-editor" data-weekly-flow-rows>${operations.length ? operations.map(item => row(item)).join('') : row()}</div><div><button type="button" class="link-btn" data-weekly-flow-add>＋ Ajouter une opération</button></div>`, form => {
+    showForm('Schéma cinématique', `<p class="sub">L’état des opérations est calculé automatiquement à partir des points de discussion associés.</p><div class="weekly-operation-flow-editor" data-weekly-flow-rows>${operations.length ? operations.map(item => row(item)).join('') : row()}</div><div><button type="button" class="link-btn" data-weekly-flow-add>＋ Ajouter une opération</button></div>`, form => {
       const current = findProject(project.id);
       if (current !== record || current.operationFlow !== original) throw new Error('Le schéma a changé. Rouvrez l’éditeur pour réessayer.');
       const names = form.getAll('operationName');
-      const statuses = form.getAll('operationStatus');
       const sources = form.getAll('operationSource');
-      const values = names.map((value, index) => ({
-        id: (sources[index] === '' ? undefined : operations[Number(sources[index])]?.id) || newId(),
-        name:String(value).trim(), status:statuses[index]
-      }));
-      if (values.some(item => !item.name || !operationFlowStates.has(item.status))) throw new Error('Renseignez le nom et l’état de chaque opération.');
+      const values = names.map((value, index) => {
+        const item = sources[index] === '' ? undefined : operations[Number(sources[index])];
+        return {id:item?.id || newId(), name:String(value).trim(), status:item?.status || 'unknown'};
+      });
+      if (values.some(item => !item.name)) throw new Error('Renseignez le nom de chaque opération.');
       const nextById = new Map(values.map(item => [item.id, item]));
       const previousLinks = [];
       for (const meeting of current.meetings || []) {
@@ -1532,7 +1566,7 @@
       renumber();
     });
     renumber();
-    if (focusIndex !== '') rows.children[Number(focusIndex)]?.querySelector('select')?.focus();
+    if (focusIndex !== '') rows.children[Number(focusIndex)]?.querySelector('[name="operationName"]')?.focus();
   }
 
   function meetingDetail(project, meeting) {
@@ -1546,7 +1580,7 @@
       ${projectReportSection(project)}
       <div class="weekly-meeting-roles">${roleSummary(project)}</div>
       ${projectRequirements(project)}
-      ${operationFlowMarkup(project)}
+      ${operationFlowMarkup(project, meeting)}
       <section class="weekly-problem-section" aria-labelledby="weekly-problem-heading">
       <div class="card-head"><h4 class="weekly-problem-heading" id="weekly-problem-heading">${discussionPointsLabel}</h4><div class="weekly-problem-section-actions">
         <button type="button" class="relation-link" data-weekly-toggle-problem-section aria-controls="weekly-problem-section-body" aria-expanded="${!sectionCollapsed}">${discussionSectionToggleLabel(sectionCollapsed)}</button>
@@ -1556,7 +1590,7 @@
       ${editable ? '<p class="sub">Cliquez sur un texte pour ouvrir son éditeur. Pour les autres champs, double-cliquez ou appuyez sur Entrée.</p>' : ''}
       <div class="table-wrap"><table class="weekly-meeting-table" role="table" aria-label="Comptes rendus de réunion">
         <thead><tr>${problemColumns.map(([, label]) => `<th scope="col">${label}</th>`).join('')}${editable ? '<th scope="col">Édition</th>' : ''}</tr></thead>
-        <tbody role="rowgroup">${problems.map(problem => {
+        <tbody role="rowgroup">${problems.map((problem, index) => {
           const operation = linkedDiscussionOperation(problem, operations);
           const operationLabel = operation ? operationFlowLabel(operation.index) : 'Opération';
           const operationName = operation?.name || problem.operation;
@@ -1570,6 +1604,7 @@
               if (key === 'issues') return `<td role="cell" data-field-label="${label}" class="weekly-meeting-note" colspan="${collapsed ? problemColumns.length + Number(editable) : 1}">
                 <div class="weekly-problem-row-head">
                   <div class="weekly-problem-identity">
+                    <span class="weekly-problem-number">${discussionNumber(index)}</span>
                     <div class="weekly-problem-title"${editAttrs(key, label)}>${note(key)}</div>
                     ${editable ? `<button type="button" class="weekly-problem-operation" data-weekly-meeting="${escape(meeting.id)}" data-weekly-focus-operation aria-label="Modifier l’opération"><small>${operationLabel}</small><span>${escape(operationName || '—')}</span></button>` :
                       operationName ? `<span class="weekly-problem-operation"><small>${operationLabel}</small><span>${escape(operationName)}</span></span>` : ''}
@@ -2076,6 +2111,7 @@
       if (['resolutionDueDate', 'problemState', 'issues'].includes(key) && selectedMeetingId === meetingId) {
         refreshMeetingPlanning(findProject(selectedId));
       }
+      if (key === 'problemState') refreshOperationFlowStatus(findProject(projectId), findMeeting());
       toast('Enregistrement effectué');
     };
     input.focus();
