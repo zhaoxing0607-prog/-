@@ -153,7 +153,12 @@
     .weekly-action-list .weekly-actor-role {white-space:normal}
     .weekly-action-line {display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,260px),1fr));gap:8px 18px}
     .weekly-action-comment {min-width:0;white-space:pre-wrap;overflow-wrap:anywhere}
-    .weekly-action-comment button {display:block;margin-top:3px}
+    .weekly-action-comment-trigger {display:block;max-width:100%;margin-top:3px;text-align:left;white-space:pre-wrap;overflow-wrap:anywhere}
+    .weekly-action-comment-trigger[data-filled] {color:inherit;font-weight:400}
+    .weekly-action-comment-trigger[data-filled]:hover {background:#e2f0e8}
+    .weekly-action-comment-trigger:not([data-filled]) {min-inline-size:3rem;padding:4px 8px;border-bottom:1px dashed #9ab8a7}
+    @media (pointer:coarse) {.weekly-action-comment-trigger {min-block-size:44px}}
+    .weekly-action-comment .weekly-cell-form textarea {min-height:64px}
     .weekly-action-week {display:table;max-width:100%;margin-top:5px;padding:4px 8px;border:1px solid #a9ccba;border-radius:8px;background:#e1f1e8;color:#11452f;font-weight:700;line-height:1.35;white-space:normal}
     .weekly-action-week[data-unset] {border-color:#d6dfda;background:#f1f4f2;color:#43554c}
     .weekly-action-state {display:inline-block;margin:4px 0 0;padding:2px 6px;border-radius:6px;background:#fde7e5;color:#8f2924;font-size:11px;font-weight:700;white-space:nowrap}
@@ -1576,6 +1581,12 @@
     return action.completed === true ? '<span class="weekly-action-state" data-completed>✓ Terminée</span>' : '<span class="weekly-action-state">À faire</span>';
   }
 
+  function actionCommentMarkup(action, index, editable) {
+    const comment = Boolean(action.comment?.trim());
+    if (!editable) return comment ? meetingFieldMarkup(action, 'comment') : '';
+    return `<button type="button" class="relation-link weekly-action-comment-trigger" data-weekly-action-comment="${index}"${comment ? ' data-filled' : ''} title="Modifier le commentaire" aria-label="Action ${index + 1} · Modifier le commentaire">${comment ? meetingFieldMarkup(action, 'comment') : '—'}</button>`;
+  }
+
   function actionCell(problem, project, editable) {
     const actions = actionsFor(problem);
     const items = actions.map((action, index) => {
@@ -1584,25 +1595,40 @@
         return labels.length ? `${name} (${labels.join(' · ')})` : name;
       });
       const comment = Boolean(action.comment?.trim());
-      const label = comment ? 'Modifier le commentaire' : '＋ Ajouter un commentaire';
       return `<li><div class="weekly-action-line"><div>${escape(action.text || '—')}<span class="sub weekly-actor-role">${escape(assigned.join(', ') || 'Non attribué')}</span><span class="weekly-action-week"${action.targetWeek ? '' : ' data-unset'}>Semaine cible : ${escape(action.targetWeek || 'Non définie')}</span>${actionState(action)}</div>
-        ${comment || editable ? `<div class="weekly-action-comment">${comment ? meetingFieldMarkup(action, 'comment') : ''}${editable ? `<button type="button" class="relation-link" data-weekly-action-comment="${index}" aria-label="Action ${index + 1} · ${label}">${label}</button>` : ''}</div>` : ''}</div></li>`;
+        ${comment || editable ? `<div class="weekly-action-comment">${actionCommentMarkup(action, index, editable)}</div>` : ''}</div></li>`;
     }).join('');
     return `${items ? `<ol class="weekly-action-list">${items}</ol>` : ''}${editable ? `<button type="button" class="relation-link" data-weekly-edit-actions>${items ? 'Modifier les actions' : '＋ Ajouter une action'}</button>` : items ? '' : '—'}`;
   }
 
-  function editActionComment(project, meeting, problemId, index) {
+  function editActionComment(project, meeting, problemId, index, container) {
     if (dialog.open || !canEdit() || !Number.isInteger(index) || index < 0) return;
     const problem = problemIn(meeting, problemId);
     const action = actionsFor(problem)[index];
-    if (!action) return;
+    if (!action || !container) return;
     const originalActions = problem.actions;
-    showForm(`Commentaire · Action ${index + 1}`, `<p class="sub">${escape(action.text || 'Action')}</p>
-      <label class="weekly-large-editor">Commentaire<textarea name="comment">${escape(action.comment)}</textarea></label>`, form => {
+    container.innerHTML = `<form class="weekly-cell-form"><textarea name="comment" data-weekly-field-input aria-label="Commentaire de l’action ${index + 1}">${escape(action.comment)}</textarea>
+      <div class="weekly-actions"><button type="button" class="back-btn">Annuler</button><button type="submit" class="primary-btn">Enregistrer</button></div></form>`;
+    const form = container.querySelector('form');
+    const editor = form.elements.namedItem('comment');
+    const finish = record => {
+      container.innerHTML = actionCommentMarkup(record, index, canEdit());
+      container.querySelector('button')?.focus({preventScroll:true});
+    };
+    form.querySelector('[type=button]').onclick = () => finish(action);
+    form.onkeydown = event => {
+      if (event.key === 'Escape') { event.preventDefault(); finish(action); }
+    };
+    form.onsubmit = event => {
+      event.preventDefault();
+      if (!canEdit()) return;
       const current = problemIn(findProject(project.id)?.meetings?.find(item => item.id === meeting.id), problemId);
-      if (!current || current !== problem || current.actions !== originalActions) throw new Error('Cette action a changé. Rouvrez l’éditeur pour réessayer.');
-      const value = String(form.get('comment') || '').trim();
-      if (value === String(action.comment || '').trim()) return;
+      if (!current || current !== problem || current.actions !== originalActions) {
+        toast('Cette action a changé. Rouvrez l’éditeur pour réessayer.');
+        return;
+      }
+      const value = editor.value.trim();
+      if (value === String(action.comment || '').trim()) { finish(action); return; }
       const next = {...action};
       setMeetingText(next, 'comment', value);
       current.actions = actionsFor(current).map((item, position) => position === index ? next : item);
@@ -1610,10 +1636,13 @@
       catch (error) {
         if (originalActions === undefined) delete current.actions;
         else current.actions = originalActions;
-        throw error;
+        toast(error.message);
+        return;
       }
-    });
-    dialog.querySelector('[name="comment"]').focus();
+      finish(next);
+      toast('Commentaire enregistré');
+    };
+    editor.focus({preventScroll:true});
   }
 
   function editActions(project, meeting, problemId) {
@@ -2508,7 +2537,7 @@
         const editor = content.querySelector('.weekly-cell-form [data-weekly-field-input]');
         if (editor) { editor.focus(); return; }
         const meeting = project.meetings?.find(item => item.id === selectedMeetingId);
-        if (meeting && !pendingPhotoUploads.has(meeting.id)) editActionComment(project, meeting, actionComment.closest('[data-weekly-problem]')?.dataset.weeklyProblem, Number(actionComment.dataset.weeklyActionComment));
+        if (meeting && !pendingPhotoUploads.has(meeting.id)) editActionComment(project, meeting, actionComment.closest('[data-weekly-problem]')?.dataset.weeklyProblem, Number(actionComment.dataset.weeklyActionComment), actionComment.closest('.weekly-action-comment'));
         return;
       }
       const actions = event.target.closest('[data-weekly-edit-actions]');
