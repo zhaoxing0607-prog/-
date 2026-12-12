@@ -178,6 +178,18 @@
     .weekly-options label {display:flex;align-items:baseline;gap:8px;overflow-wrap:anywhere}
     .weekly-dialog {width:min(760px,calc(100% - 28px));max-height:90dvh;padding:22px;border:1px solid #d9e5de;border-radius:16px;color:inherit}
     .weekly-dialog::backdrop {background:#102e25a8}
+    .weekly-operation-flow-list {display:flex;align-items:stretch;gap:26px;list-style:none;padding:6px 6px 10px;margin:0;overflow-x:auto}
+    .weekly-operation-flow-list li {position:relative;flex:0 0 min(230px,78vw);min-width:0}
+    .weekly-operation-flow-arrow {position:absolute;inset-inline-start:-22px;top:50%;transform:translateY(-50%);color:#155740;font-weight:800}
+    .weekly-operation-flow-node {display:grid;align-content:center;gap:4px;width:100%;height:100%;min-height:84px;padding:8px 11px;text-align:left;border:1px solid #b9cec2;border-radius:9px;background:#fff;color:#155740;font:inherit;overflow-wrap:anywhere}
+    button.weekly-operation-flow-node {cursor:pointer}
+    button.weekly-operation-flow-node:hover {box-shadow:inset 0 0 0 1px #155740}
+    .weekly-operation-flow-node[data-status="ok"] {background:#e2f2e7;border-color:#a6d0b4}
+    .weekly-operation-flow-node[data-status="issue"] {background:#fae1dc;border-color:#eeaea1;color:#962c25}
+    .weekly-operation-flow-node small {font-size:11px;font-weight:650}
+    .weekly-operation-flow-editor {display:grid;gap:10px}
+    .weekly-operation-flow-editor fieldset {min-width:0}
+    .weekly-operation-flow-editor-controls {display:flex;flex-wrap:wrap;gap:5px 12px}
     .weekly-dialog:has(.weekly-large-editor) {width:min(920px,calc(100% - 24px))}
     .weekly-form .weekly-large-editor textarea {min-height:min(310px,42dvh);font-size:16px;resize:vertical}
     .weekly-form {display:grid;gap:14px}
@@ -1169,6 +1181,7 @@
         ${projectReportSection(project)}
         ${roleSummary(project)}
         ${projectRequirements(project)}
+        ${operationFlowMarkup(project)}
         ${subjectRelations(project)}
         ${expenseSection(project)}
       </section>
@@ -1409,6 +1422,69 @@
     if (planning && meeting) planning.innerHTML = meetingActionTimeline(project, problemsForMeeting(meeting));
   }
 
+  const operationFlowStates = new Map([['unknown', 'À vérifier'], ['ok', 'Sans problème'], ['issue', 'Avec problème']]);
+  function operationFlowMarkup(project) {
+    const operations = Array.isArray(project.operationFlow) ? project.operationFlow : [];
+    const editable = canEdit();
+    return `<section class="weekly-role-summary weekly-operation-flow" aria-label="Schéma cinématique">
+      <div class="card-head"><h4>Schéma cinématique</h4>${editable ? '<button type="button" class="link-btn" data-weekly-edit-operation-flow>Modifier les opérations</button>' : ''}</div>
+      ${operations.length ? `<ol class="weekly-operation-flow-list" tabindex="0" aria-label="Ordre des opérations">${operations.map(({name, status}, index) => {
+        const state = operationFlowStates.has(status) ? status : 'unknown';
+        const tag = editable ? 'button' : 'div';
+        return `<li>${index ? '<span aria-hidden="true" class="weekly-operation-flow-arrow">→</span>' : ''}<${tag} class="weekly-operation-flow-node" data-status="${state}"${editable ? ` type="button" data-weekly-edit-operation-flow="${index}"` : ''}><small>Opération ${index + 1}</small><strong>${escape(name)}</strong><small>${operationFlowStates.get(state)}</small></${tag}></li>`;
+      }).join('')}</ol>` : '<p class="sub">Aucune opération définie.</p>'}
+    </section>`;
+  }
+
+  function editOperationFlow(project, focusIndex) {
+    if (dialog.open || !canEdit()) return;
+    const record = findProject(project.id);
+    if (!record) return;
+    const original = record.operationFlow;
+    const operations = Array.isArray(original) ? original : [];
+    const row = ({name = '', status = 'unknown'} = {}) => `<fieldset data-weekly-flow-row><legend></legend>
+      <label>Nom de l’opération<input name="operationName" required maxlength="120" value="${escape(name)}" placeholder="Ex. OP20 · Contrôle"></label>
+      <label>État<select name="operationStatus">${[...operationFlowStates].map(([value,label]) => `<option value="${value}"${value === status ? ' selected' : ''}>${label}</option>`).join('')}</select></label>
+      <div class="weekly-operation-flow-editor-controls"><button type="button" class="link-btn" data-weekly-flow-up>↑ Monter</button><button type="button" class="link-btn" data-weekly-flow-down>↓ Descendre</button><button type="button" class="link-btn" data-weekly-flow-remove>Retirer</button></div></fieldset>`;
+    showForm('Schéma cinématique', `<div class="weekly-operation-flow-editor" data-weekly-flow-rows>${operations.length ? operations.map(item => row(item)).join('') : row()}</div><div><button type="button" class="link-btn" data-weekly-flow-add>＋ Ajouter une opération</button></div>`, form => {
+      const current = findProject(project.id);
+      if (current !== record || current.operationFlow !== original) throw new Error('Le schéma a changé. Rouvrez l’éditeur pour réessayer.');
+      const names = form.getAll('operationName');
+      const statuses = form.getAll('operationStatus');
+      const values = names.map((value, index) => ({name:String(value).trim(),status:statuses[index]}));
+      if (values.some(item => !item.name || !operationFlowStates.has(item.status))) throw new Error('Renseignez le nom et l’état de chaque opération.');
+      current.operationFlow = values;
+      try { save(); }
+      catch (error) {
+        if (original === undefined) delete current.operationFlow;
+        else current.operationFlow = original;
+        throw error;
+      }
+    });
+    const form = dialog.querySelector('form');
+    const rows = form.querySelector('[data-weekly-flow-rows]');
+    const renumber = () => [...rows.children].forEach((item, index) => {
+      item.querySelector('legend').textContent = `Opération ${index + 1}`;
+      item.querySelector('[data-weekly-flow-up]').disabled = index === 0;
+      item.querySelector('[data-weekly-flow-down]').disabled = index === rows.children.length - 1;
+    });
+    form.addEventListener('click', event => {
+      if (event.target.closest('[data-weekly-flow-add]')) {
+        rows.insertAdjacentHTML('beforeend', row());
+        rows.lastElementChild.querySelector('input').focus();
+      } else {
+        const item = event.target.closest('[data-weekly-flow-row]');
+        if (!item) return;
+        if (event.target.closest('[data-weekly-flow-remove]')) item.remove();
+        else if (event.target.closest('[data-weekly-flow-up]') && item.previousElementSibling) rows.insertBefore(item, item.previousElementSibling);
+        else if (event.target.closest('[data-weekly-flow-down]') && item.nextElementSibling) rows.insertBefore(item.nextElementSibling, item);
+      }
+      renumber();
+    });
+    renumber();
+    if (focusIndex !== '') rows.children[Number(focusIndex)]?.querySelector('select')?.focus();
+  }
+
   function meetingDetail(project, meeting) {
     const editable = canEdit();
     const problems = problemsForMeeting(meeting);
@@ -1419,6 +1495,7 @@
       ${projectReportSection(project)}
       <div class="weekly-meeting-roles">${roleSummary(project)}</div>
       ${projectRequirements(project)}
+      ${operationFlowMarkup(project)}
       <section class="weekly-problem-section" aria-labelledby="weekly-problem-heading">
       <div class="card-head"><h4 class="weekly-problem-heading" id="weekly-problem-heading">${discussionPointsLabel}</h4><div class="weekly-problem-section-actions">
         <button type="button" class="relation-link" data-weekly-toggle-problem-section aria-controls="weekly-problem-section-body" aria-expanded="${!sectionCollapsed}">${discussionSectionToggleLabel(sectionCollapsed)}</button>
@@ -2577,6 +2654,13 @@
       if (remove) {
         const row = remove.closest('[data-weekly-problem]');
         if (row) removeProblem(project, selectedMeetingId, row.dataset.weeklyProblem);
+        return;
+      }
+      const editOperation = event.target.closest('[data-weekly-edit-operation-flow]');
+      if (editOperation) {
+        const editor = content.querySelector('.weekly-cell-form [data-weekly-field-input]');
+        if (editor) { editor.focus(); return; }
+        editOperationFlow(project, editOperation.dataset.weeklyEditOperationFlow);
         return;
       }
       if (event.target.closest('[data-weekly-add-problem]')) {

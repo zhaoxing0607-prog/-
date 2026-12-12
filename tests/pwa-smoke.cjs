@@ -268,6 +268,30 @@ async function checkUpdate(page, admin = false) {
     assert.equal(meetings[0].date,'2026-12-11');
     assert.equal(meetings[0].issues,'Problème de recette');
     await desk.page.getByRole('button',{name:'Sujet de recette',exact:true}).click();
+    const flow = desk.page.getByRole('region',{name:'Schéma cinématique'});
+    await flow.getByRole('button',{name:'Modifier les opérations'}).click();
+    const flowEditor = desk.page.getByRole('dialog',{name:'Schéma cinématique'});
+    const flowRows = flowEditor.locator('[data-weekly-flow-row]');
+    await flowRows.first().locator('[name="operationName"]').fill('OP10 · Découpe');
+    await flowRows.first().locator('[name="operationStatus"]').selectOption('ok');
+    await flowEditor.getByRole('button',{name:/Ajouter une opération/}).click();
+    await flowRows.nth(1).locator('[name="operationName"]').fill('OP20 · Contrôle');
+    await flowRows.nth(1).locator('[name="operationStatus"]').selectOption('issue');
+    await flowEditor.getByRole('button',{name:'Enregistrer',exact:true}).click();
+    await flow.getByText('Avec problème',{exact:true}).waitFor();
+    const nodes = flow.locator('.weekly-operation-flow-node');
+    assert.equal(await nodes.count(),2);
+    assert(await nodes.nth(1).evaluate(b => b.closest('li').getBoundingClientRect().left > b.closest('li').previousElementSibling.getBoundingClientRect().left));
+    assert.equal(await flow.locator('.weekly-operation-flow-arrow').count(),1);
+    await nodes.nth(1).click();
+    assert(await flowRows.nth(1).locator('[name="operationStatus"]').evaluate(s => s === document.activeElement));
+    await flowRows.nth(1).getByRole('button',{name:/Monter/}).click();
+    await flowEditor.getByRole('button',{name:'Enregistrer',exact:true}).click();
+    await flow.getByRole('button',{name:/Opération 1 OP20/}).waitFor();
+    await desk.page.getByText('Synchronisé · Administrateur',{exact:true}).waitFor();
+    assert.deepEqual(writes.at(-1).data.weeklyTrackingProjects[0].operationFlow, [
+      {name:'OP20 · Contrôle',status:'issue'}, {name:'OP10 · Découpe',status:'ok'},
+    ]);
     const problemRow = desk.page.locator('[data-weekly-problem]');
     await problemRow.getByRole('button',{name:/Afficher les détails/}).click();
     const positions = await problemRow.evaluate(row => ['description','analysis','solutions','comment']
