@@ -16,7 +16,7 @@ const fixture = {
   repairs: [{id:'WX-TEST',mould:'MJ-TEST',issue:'Panne de recette',owner:'Test Mobile',status:'À traiter'}],
   purchases: [{id:'CG-TEST',part:'Achat de recette',status:'Consultation'}],
   weeklyTrackingProjects: [{id:'SUJET-TEST',name:'Sujet de recette',perimeter:'creil',meetings:[
-    {id:'CR-TEST',date:'2026-12-04',issues:'Problème de recette',problemState:'Test',
+    {id:'CR-TEST',date:'2026-12-04',issues:'Problème de recette',problemState:'Test',operation:'OP20 · Contrôle intermédiaire',
       photos:[{path:'recette/document.pdf',name:'document.pdf',bucket:'achat-attachments'}],
       actions:[
         {text:'Vérifier le montage',actor:'Test Mobile',targetWeek:'2026-W49'},
@@ -295,9 +295,10 @@ async function checkUpdate(page, admin = false) {
     await desk.page.getByRole('button',{name:/Ajouter un point de discussion/}).click();
     const newPoint = desk.page.getByRole('dialog',{name:'Ajouter un point de discussion'});
     const newPointChoice = newPoint.getByRole('combobox',{name:'Opération du schéma'});
-    assert.deepEqual(await newPointChoice.locator('option:not(:disabled)').allTextContents(), ['OP20 · Contrôle','OP10 · Découpe']);
+    assert.deepEqual(await newPointChoice.locator('option:not([value=""])').allTextContents(), ['OP20 · Contrôle','OP10 · Découpe']);
+    assert.equal(await newPoint.locator('input[name="operation"]').count(),0);
     await newPointChoice.selectOption('OP10 · Découpe');
-    assert.equal(await newPoint.getByRole('textbox',{name:'Opération',exact:true}).inputValue(),'OP10 · Découpe');
+    assert.equal(await newPointChoice.inputValue(),'OP10 · Découpe');
     await newPoint.getByRole('button',{name:'Annuler',exact:true}).click();
     const problemRow = desk.page.locator('[data-weekly-problem]');
     await problemRow.getByRole('button',{name:/Afficher les détails/}).click();
@@ -326,15 +327,17 @@ async function checkUpdate(page, admin = false) {
     for (const field of ['Description','Analyse','Solution','Conclusion']) {
       assert.equal(await editReport.getByRole('textbox',{name:field,exact:true}).count(),0);
     }
-    await editReport.getByRole('textbox',{name:'Opération',exact:true}).fill('OP20 · Contrôle intermédiaire');
+    const editChoice = editReport.getByRole('combobox',{name:'Opération du schéma'});
+    assert.equal(await editReport.locator('input[name="operation"]').count(),0);
+    assert.equal(await editChoice.inputValue(),'OP20 · Contrôle intermédiaire');
+    await editChoice.getByRole('option',{name:'OP20 · Contrôle intermédiaire (hors schéma)'}).waitFor({state:'attached'});
     await editReport.getByRole('button',{name:'Enregistrer',exact:true}).click();
     const operationBadge = problemRow.getByRole('button',{name:'Modifier l’opération',exact:true});
     await operationBadge.getByText('OP20 · Contrôle intermédiaire',{exact:true}).waitFor();
     assert.equal(await problemToggle.getAttribute('aria-expanded'), 'false');
     await operationBadge.click();
-    assert(await editReport.getByRole('textbox',{name:'Opération',exact:true}).evaluate(input => input === document.activeElement));
-    const editChoice = editReport.getByRole('combobox',{name:'Opération du schéma'});
-    assert.equal(await editChoice.inputValue(),'');
+    assert(await editChoice.evaluate(select => select === document.activeElement));
+    assert.equal(await editChoice.inputValue(),'OP20 · Contrôle intermédiaire');
     await editChoice.selectOption('OP20 · Contrôle');
     await editReport.getByRole('button',{name:'Enregistrer',exact:true}).click();
     await operationBadge.getByText('OP20 · Contrôle',{exact:true}).waitFor();

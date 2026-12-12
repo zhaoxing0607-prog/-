@@ -1841,16 +1841,15 @@
   function discussionOperationFields(project, value = '') {
     const flow = Array.isArray(project.operationFlow) ? project.operationFlow : [];
     const names = [...new Set(flow.map(item => String(item?.name || '').trim()).filter(Boolean))];
-    return `<label>Opération${meetingFieldInput('operation', 'Opération', value)}</label>
-      ${names.length ? `<label>Opération du schéma<select data-weekly-operation-choice>
-        <option value="" disabled${names.includes(value) ? '' : ' selected'}>Choisir une opération définie</option>
+    return `<label>Opération du schéma<select name="operation" data-weekly-operation-choice>
+        <option value="">${names.length ? 'Aucune opération associée' : 'Aucune opération définie dans le schéma'}</option>
+        ${value && !names.includes(value) ? `<option value="${escape(value)}" selected>${escape(value)} (hors schéma)</option>` : ''}
         ${names.map(name => `<option value="${escape(name)}"${name === value ? ' selected' : ''}>${escape(name)}</option>`).join('')}
-      </select></label>` : ''}`;
+      </select></label>`;
   }
 
   function meetingFieldInput(key, label, value = '') {
     const attributes = `name="${key}" aria-label="${label}" data-weekly-field-input`;
-    if (key === 'operation') return `<input type="text" ${attributes} maxlength="120" placeholder="Ex. OP20 · Contrôle" value="${escape(value)}">`;
     if (key === 'resolutionDueDate') return `<input type="date" ${attributes} value="${escape(value)}">`;
     if (key === 'problemState') return `<select ${attributes}>${problemStates.map(state => `<option value="${escape(state)}"${problemStateLabel(value) === state ? ' selected' : ''}>${escape(state)}</option>`).join('')}</select>`;
     if (key === 'priority') {
@@ -2784,20 +2783,10 @@
     if (dialog.querySelector('[data-weekly-lock-while-saving] [type=submit]:disabled')) event.preventDefault();
   });
   dialog.addEventListener('input', event => {
-    if (event.target.matches('[name="operation"]')) {
-      const choice = event.target.form?.querySelector('[data-weekly-operation-choice]');
-      if (choice) choice.value = [...choice.options].some(option => option.value === event.target.value) ? event.target.value : '';
-      return;
-    }
     if (!event.target.matches('[data-weekly-filter]')) return;
     const term = searchText(event.target.value.trim());
     event.target.parentElement.querySelectorAll('.weekly-options label').forEach(label => {
       label.hidden = !searchText(label.textContent).includes(term);
     });
-  });
-  dialog.addEventListener('change', event => {
-    if (!event.target.matches('[data-weekly-operation-choice]') || !event.target.value) return;
-    const input = event.target.form?.elements.namedItem('operation');
-    if (input) input.value = event.target.value;
   });
 })();
