@@ -38,7 +38,7 @@
   const meetingColumns = [...meetingFields.slice(0, -1), ['actions', 'Actions et acteurs'], meetingFields.at(-1)];
   const problemSummaryFields = meetingFields.filter(([key]) => ['priority', 'resolutionDueDate', 'problemState'].includes(key));
   const problemColumns = meetingColumns.filter(([key]) => key !== 'operation' && !problemSummaryFields.some(([summaryKey]) => key === summaryKey));
-  const problemKeys = [...meetingFields.map(([key]) => key), 'commentDate', 'conclusionUpdatedAt', 'startedOn', 'progress', 'actions', 'action', 'actor', ...photoFields.values(), 'issuePhotos'];
+  const problemKeys = [...meetingFields.map(([key]) => key), 'operationId', 'commentDate', 'conclusionUpdatedAt', 'startedOn', 'progress', 'actions', 'action', 'actor', ...photoFields.values(), 'issuePhotos'];
   const actionsFor = problem => Array.isArray(problem?.actions) ? problem.actions
     : (problem?.action || problem?.actor) ? [{text: problem.action || '', actor: problem.actor || ''}] : [];
   function uniqueActorNames(values) {
@@ -51,7 +51,7 @@
     return [...names.values()];
   }
   const actionActors = action => uniqueActorNames(Array.isArray(action.actors) ? action.actors : [action.actor]);
-  const hasProblemContent = problem => problemKeys.some(key => !['startedOn', 'commentDate', 'conclusionUpdatedAt'].includes(key) &&
+  const hasProblemContent = problem => problemKeys.some(key => !['operationId', 'startedOn', 'commentDate', 'conclusionUpdatedAt'].includes(key) &&
     (key === 'problemState' ? problemStateLabel(problem[key]) !== defaultProblemState || legacyActiveProblemStates.has(problem[key])
       : Array.isArray(problem[key]) ? problem[key].length > 0 : Boolean(problem[key])));
   const pendingPhotoUploads = new Set();
@@ -1424,6 +1424,37 @@
 
   const operationFlowStates = new Map([['unknown', 'À vérifier'], ['ok', 'Sans problème'], ['issue', 'Avec problème']]);
   const operationFlowLabel = index => `Opération ${(index + 1) * 10}`;
+  const operationFlowEntries = project => (Array.isArray(project.operationFlow) ? project.operationFlow : [])
+    .map((item, index) => ({...item, id:item.id || `legacy:${index}:${item.name}`, index}));
+
+  function linkedDiscussionOperation(problem, entries) {
+    if (problem.operationId) return entries.find(item => item.id === problem.operationId);
+    if (!problem.operation) return undefined;
+    const normalize = value => searchText(value).replace(/[^\p{L}\p{N}]+/gu, ' ').trim();
+    const name = normalize(problem.operation);
+    if (!name) return undefined;
+    const exact = entries.filter(item => normalize(item.name) === name);
+    if (exact.length) return exact.length === 1 ? exact[0] : undefined;
+    const stripCode = value => value.replace(/^(?:op(?:eration)?\s*)\d+\s+/, '');
+    const matches = entries.filter(item => stripCode(normalize(item.name)) === stripCode(name));
+    return matches.length === 1 ? matches[0] : undefined;
+  }
+
+  function setDiscussionOperation(problem, selection) {
+    for (const key of ['operation', 'operationId']) {
+      if (selection[key] === undefined) delete problem[key];
+      else problem[key] = selection[key];
+    }
+  }
+
+  function readDiscussionOperation(project, form, problem = {}) {
+    const choice = form.get('operation');
+    if (!choice) return {};
+    if (choice === 'keep') return {operation:problem.operation, operationId:problem.operationId};
+    const item = operationFlowEntries(project).find(entry => `flow:${entry.id}` === choice);
+    if (!item) throw new Error('Cette opération a changé. Rouvrez l’éditeur pour réessayer.');
+    return {operation:item.name, operationId:item.id};
+  }
   function operationFlowMarkup(project) {
     const operations = Array.isArray(project.operationFlow) ? project.operationFlow : [];
     const editable = canEdit();
@@ -1442,8 +1473,9 @@
     const record = findProject(project.id);
     if (!record) return;
     const original = record.operationFlow;
-    const operations = Array.isArray(original) ? original : [];
-    const row = ({name = '', status = 'unknown'} = {}) => `<fieldset data-weekly-flow-row><legend></legend>
+    const operations = operationFlowEntries(record);
+    const row = ({name = '', status = 'unknown', index} = {}) => `<fieldset data-weekly-flow-row><legend></legend>
+      <input type="hidden" name="operationSource" value="${index ?? ''}">
       <label>Nom de l’opération<input name="operationName" required maxlength="120" value="${escape(name)}" placeholder="Ex. OP20 · Contrôle"></label>
       <label>État<select name="operationStatus">${[...operationFlowStates].map(([value,label]) => `<option value="${value}"${value === status ? ' selected' : ''}>${label}</option>`).join('')}</select></label>
       <div class="weekly-operation-flow-editor-controls"><button type="button" class="link-btn" data-weekly-flow-up>↑ Monter</button><button type="button" class="link-btn" data-weekly-flow-down>↓ Descendre</button><button type="button" class="link-btn" data-weekly-flow-remove>Retirer</button></div></fieldset>`;
@@ -1452,11 +1484,28 @@
       if (current !== record || current.operationFlow !== original) throw new Error('Le schéma a changé. Rouvrez l’éditeur pour réessayer.');
       const names = form.getAll('operationName');
       const statuses = form.getAll('operationStatus');
-      const values = names.map((value, index) => ({name:String(value).trim(),status:statuses[index]}));
+      const sources = form.getAll('operationSource');
+      const values = names.map((value, index) => ({
+        id: (sources[index] === '' ? undefined : operations[Number(sources[index])]?.id) || newId(),
+        name:String(value).trim(), status:statuses[index]
+      }));
       if (values.some(item => !item.name || !operationFlowStates.has(item.status))) throw new Error('Renseignez le nom et l’état de chaque opération.');
+      const nextById = new Map(values.map(item => [item.id, item]));
+      const previousLinks = [];
+      for (const meeting of current.meetings || []) {
+        for (const problem of problemsForMeeting(meeting)) {
+          const item = linkedDiscussionOperation(problem, operations);
+          if (!item) continue;
+          const name = nextById.get(item.id)?.name || item.name;
+          if (problem.operationId === item.id && problem.operation === name) continue;
+          previousLinks.push([problem, {operation:problem.operation, operationId:problem.operationId}]);
+          setDiscussionOperation(problem, {operation:name, operationId:item.id});
+        }
+      }
       current.operationFlow = values;
       try { save(); }
       catch (error) {
+        for (const [problem, previous] of previousLinks) setDiscussionOperation(problem, previous);
         if (original === undefined) delete current.operationFlow;
         else current.operationFlow = original;
         throw error;
@@ -1489,6 +1538,7 @@
   function meetingDetail(project, meeting) {
     const editable = canEdit();
     const problems = problemsForMeeting(meeting);
+    const operations = operationFlowEntries(project);
     const sectionCollapsed = collapsedProblemSections.has(meeting.id);
     const relations = subjectRelations(project, true);
     return `<div class="weekly-stack"><div><button type="button" class="back-btn" data-weekly-back-meetings>← Retour aux sujets</button></div>
@@ -1507,6 +1557,9 @@
       <div class="table-wrap"><table class="weekly-meeting-table" role="table" aria-label="Comptes rendus de réunion">
         <thead><tr>${problemColumns.map(([, label]) => `<th scope="col">${label}</th>`).join('')}${editable ? '<th scope="col">Édition</th>' : ''}</tr></thead>
         <tbody role="rowgroup">${problems.map(problem => {
+          const operation = linkedDiscussionOperation(problem, operations);
+          const operationLabel = operation ? operationFlowLabel(operation.index) : 'Opération';
+          const operationName = operation?.name || problem.operation;
           const problemId = problem === meeting ? '' : escape(problem.id);
           const collapsed = collapsedProblems.get(meeting.id)?.has(problem === meeting ? '' : problem.id) || false;
           const detail = ` data-weekly-problem-detail${collapsed ? ' inert' : ''}`;
@@ -1518,8 +1571,8 @@
                 <div class="weekly-problem-row-head">
                   <div class="weekly-problem-identity">
                     <div class="weekly-problem-title"${editAttrs(key, label)}>${note(key)}</div>
-                    ${editable ? `<button type="button" class="weekly-problem-operation" data-weekly-meeting="${escape(meeting.id)}" data-weekly-focus-operation aria-label="Modifier l’opération"><small>Opération</small><span>${escape(problem.operation || '—')}</span></button>` :
-                      problem.operation ? `<span class="weekly-problem-operation"><small>Opération</small><span>${escape(problem.operation)}</span></span>` : ''}
+                    ${editable ? `<button type="button" class="weekly-problem-operation" data-weekly-meeting="${escape(meeting.id)}" data-weekly-focus-operation aria-label="Modifier l’opération"><small>${operationLabel}</small><span>${escape(operationName || '—')}</span></button>` :
+                      operationName ? `<span class="weekly-problem-operation"><small>${operationLabel}</small><span>${escape(operationName)}</span></span>` : ''}
                   </div>
                   <div class="weekly-problem-row-controls">
                     <div class="weekly-problem-row-state"${editAttrs('problemState', discussionPointStateLabel)}><span class="weekly-problem-meta-label">${discussionPointStateLabel}</span>${note('problemState')}</div>
@@ -1575,29 +1628,31 @@
   function addProblem(project, meeting) {
     showForm(addDiscussionPointLabel, `<label>Point de discussion<input name="issues" required></label>${discussionOperationFields(project)}<label>Priorité ${meetingFieldInput('priority', 'Priorité')}</label><label>Date de résolution prévue ${meetingFieldInput('resolutionDueDate', 'Date de résolution prévue')}</label><label>${discussionPointStateLabel} ${meetingFieldInput('problemState', discussionPointStateLabel)}</label>`, form => {
       const issues = form.get('issues').trim();
-      const operation = form.get('operation').trim();
       const priority = form.get('priority') || '';
       const resolutionDueDate = form.get('resolutionDueDate') || '';
       const problemState = problemStateLabel(form.get('problemState'));
       if (!issues) throw new Error('Renseignez le point de discussion.');
-      const current = findProject(project.id)?.meetings?.find(item => item.id === meeting.id);
+      const currentProject = findProject(project.id);
+      const current = currentProject?.meetings?.find(item => item.id === meeting.id);
       if (!current) throw new Error('Ce compte rendu est introuvable.');
+      const operation = readDiscussionOperation(currentProject, form);
       if (!hasProblemContent(current) && !current.additionalProblems?.length) {
         const previousStart = current.startedOn;
         const previousState = current.problemState;
         current.issues = issues;
-        if (operation) current.operation = operation;
+        const previousOperation = {operation:current.operation, operationId:current.operationId};
+        setDiscussionOperation(current, operation);
         current.startedOn = current.date;
         current.problemState = problemState;
         if (priority) current.priority = priority;
         if (resolutionDueDate) current.resolutionDueDate = resolutionDueDate;
         try { save(); }
-        catch (error) { delete current.issues; delete current.operation; delete current.priority; delete current.resolutionDueDate; if (previousStart === undefined) delete current.startedOn; else current.startedOn = previousStart; if (previousState === undefined) delete current.problemState; else current.problemState = previousState; throw error; }
+        catch (error) { delete current.issues; setDiscussionOperation(current, previousOperation); delete current.priority; delete current.resolutionDueDate; if (previousStart === undefined) delete current.startedOn; else current.startedOn = previousStart; if (previousState === undefined) delete current.problemState; else current.problemState = previousState; throw error; }
         collapsedProblemSections.delete(meeting.id);
         return;
       }
       const previous = current.additionalProblems;
-      current.additionalProblems = [...(previous || []), {id: newId(), issues, operation, priority, resolutionDueDate, problemState, startedOn: current.date}];
+      current.additionalProblems = [...(previous || []), {id: newId(), issues, ...operation, priority, resolutionDueDate, problemState, startedOn: current.date}];
       try { save(); }
       catch (error) { current.additionalProblems = previous; throw error; }
       collapsedProblemSections.delete(meeting.id);
@@ -1839,13 +1894,13 @@
     ].map(name => (name || '').trim()).filter(Boolean))];
   }
 
-  function discussionOperationFields(project, value = '') {
-    const flow = Array.isArray(project.operationFlow) ? project.operationFlow : [];
-    const names = [...new Set(flow.map(item => String(item?.name || '').trim()).filter(Boolean))];
+  function discussionOperationFields(project, problem = {}) {
+    const entries = operationFlowEntries(project);
+    const selected = linkedDiscussionOperation(problem, entries);
     return `<label>Opération du schéma<select name="operation" data-weekly-operation-choice>
-        <option value="">${names.length ? 'Aucune opération associée' : 'Aucune opération définie dans le schéma'}</option>
-        ${value && !names.includes(value) ? `<option value="${escape(value)}" selected>${escape(value)} (hors schéma)</option>` : ''}
-        ${names.map(name => `<option value="${escape(name)}"${name === value ? ' selected' : ''}>${escape(name)}</option>`).join('')}
+        <option value="">${entries.length ? 'Aucune opération associée' : 'Aucune opération définie dans le schéma'}</option>
+        ${problem.operation && !selected ? `<option value="keep" selected>${escape(problem.operation)} (hors schéma)</option>` : ''}
+        ${entries.map(item => `<option value="flow:${escape(item.id)}"${item === selected ? ' selected' : ''}>${operationFlowLabel(item.index)} · ${escape(item.name)}</option>`).join('')}
       </select></label>`;
   }
 
@@ -2327,7 +2382,7 @@
       <label>Date de réunion<input type="date" name="date" required value="${escape(initialDate)}"${dateLimits}></label>
       ${meeting ? '' : '<p class="sub" data-weekly-copy-source aria-live="polite"></p>'}
       <div class="weekly-attendees">${checklist('attendees', 'Participants à la réunion', [...names].map(id => ({id})), attendees)}</div>
-      ${problem ? meetingEditorFields.map(([key, label]) => key === 'operation' ? discussionOperationFields(project, problem.operation) : `<label>${label}${meetingFieldInput(key, label, problem[key])}</label>`).join('') : ''}`, form => {
+      ${problem ? meetingEditorFields.map(([key, label]) => key === 'operation' ? discussionOperationFields(project, problem) : `<label>${label}${meetingFieldInput(key, label, problem[key])}</label>`).join('') : ''}`, form => {
       const current = findProject(project.id);
       if (!current) throw new Error('Ce projet est introuvable.');
       const meetings = current.meetings ||= [];
@@ -2348,8 +2403,10 @@
       const record = meetings.find(item => item.id === meeting.id);
       const currentProblem = problemIn(record, problemId);
       if (!record || !currentProblem) throw new Error('Ce compte rendu est introuvable.');
+      const operation = readDiscussionOperation(current, form, currentProblem);
       Object.assign(record, {date, attendees: form.getAll('attendees')});
-      for (const [key] of meetingEditorFields) setMeetingText(currentProblem, key, form.get(key).trim());
+      for (const [key] of meetingEditorFields) if (key !== 'operation') setMeetingText(currentProblem, key, form.get(key).trim());
+      setDiscussionOperation(currentProblem, operation);
       save();
     });
     if (!meeting) {

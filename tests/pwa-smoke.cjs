@@ -291,16 +291,18 @@ async function checkUpdate(page, admin = false) {
     await flowEditor.getByRole('button',{name:'Enregistrer',exact:true}).click();
     await flow.getByRole('button',{name:/Opération 10 OP20/}).waitFor();
     await desk.page.getByText('Synchronisé · Administrateur',{exact:true}).waitFor();
-    assert.deepEqual(writes.at(-1).data.weeklyTrackingProjects[0].operationFlow, [
+    const savedFlow = writes.at(-1).data.weeklyTrackingProjects[0].operationFlow;
+    assert.equal(new Set(savedFlow.map(item => item.id)).size,2);
+    assert.deepEqual(savedFlow.map(({name,status})=>({name,status})), [
       {name:'OP20 · Contrôle',status:'issue'}, {name:'OP10 · Découpe',status:'ok'},
     ]);
     await desk.page.getByRole('button',{name:/Ajouter un point de discussion/}).click();
     const newPoint = desk.page.getByRole('dialog',{name:'Ajouter un point de discussion'});
     const newPointChoice = newPoint.getByRole('combobox',{name:'Opération du schéma'});
-    assert.deepEqual(await newPointChoice.locator('option:not([value=""])').allTextContents(), ['OP20 · Contrôle','OP10 · Découpe']);
+    assert.deepEqual(await newPointChoice.locator('option:not([value=""])').allTextContents(), ['Opération 10 · OP20 · Contrôle','Opération 20 · OP10 · Découpe']);
     assert.equal(await newPoint.locator('input[name="operation"]').count(),0);
-    await newPointChoice.selectOption('OP10 · Découpe');
-    assert.equal(await newPointChoice.inputValue(),'OP10 · Découpe');
+    await newPointChoice.selectOption({label:'Opération 20 · OP10 · Découpe'});
+    assert.equal(await newPointChoice.inputValue(),`flow:${savedFlow[1].id}`);
     await newPoint.getByRole('button',{name:'Annuler',exact:true}).click();
     const problemRow = desk.page.locator('[data-weekly-problem]');
     await problemRow.getByRole('button',{name:/Afficher les détails/}).click();
@@ -331,7 +333,7 @@ async function checkUpdate(page, admin = false) {
     }
     const editChoice = editReport.getByRole('combobox',{name:'Opération du schéma'});
     assert.equal(await editReport.locator('input[name="operation"]').count(),0);
-    assert.equal(await editChoice.inputValue(),'OP20 · Contrôle intermédiaire');
+    assert.equal(await editChoice.inputValue(),'keep');
     await editChoice.getByRole('option',{name:'OP20 · Contrôle intermédiaire (hors schéma)'}).waitFor({state:'attached'});
     await editReport.getByRole('button',{name:'Enregistrer',exact:true}).click();
     const operationBadge = problemRow.getByRole('button',{name:'Modifier l’opération',exact:true});
@@ -339,10 +341,21 @@ async function checkUpdate(page, admin = false) {
     assert.equal(await problemToggle.getAttribute('aria-expanded'), 'false');
     await operationBadge.click();
     assert(await editChoice.evaluate(select => select === document.activeElement));
-    assert.equal(await editChoice.inputValue(),'OP20 · Contrôle intermédiaire');
-    await editChoice.selectOption('OP20 · Contrôle');
+    assert.equal(await editChoice.inputValue(),'keep');
+    await editChoice.selectOption({label:'Opération 10 · OP20 · Contrôle'});
     await editReport.getByRole('button',{name:'Enregistrer',exact:true}).click();
     await operationBadge.getByText('OP20 · Contrôle',{exact:true}).waitFor();
+    await operationBadge.getByText('Opération 10',{exact:true}).waitFor();
+    await flow.getByRole('button',{name:'Modifier les opérations'}).click();
+    await flowRows.first().locator('[name="operationName"]').fill('Contrôle final');
+    await flowRows.first().getByRole('button',{name:/Descendre/}).click();
+    await flowEditor.getByRole('button',{name:'Enregistrer',exact:true}).click();
+    await operationBadge.getByText('Contrôle final',{exact:true}).waitFor();
+    await operationBadge.getByText('Opération 20',{exact:true}).waitFor();
+    await desk.page.getByText('Synchronisé · Administrateur',{exact:true}).waitFor();
+    const linkedMeeting = writes.at(-1).data.weeklyTrackingProjects[0].meetings[0];
+    assert.equal(linkedMeeting.operationId,savedFlow[0].id);
+    assert.equal(linkedMeeting.operation,'Contrôle final');
     await problemToggle.click();
     await comment.getByText('Dernière modification : 11/12/2026 à 13:45',{exact:true}).waitFor();
     assert((await comment.textContent()).includes('Conclusion modifiée'));
