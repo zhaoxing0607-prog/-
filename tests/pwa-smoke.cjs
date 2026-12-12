@@ -197,9 +197,20 @@ async function checkWeeklyExport(browser) {
 
     await page.getByRole('button',{name:'Préparer un e-mail',exact:true}).click();
     const chooser = page.getByRole('dialog',{name:'Préparer un e-mail'});
-    const projectSelect = chooser.getByRole('combobox',{name:'Sujet du compte rendu'});
-    assert.deepEqual(await projectSelect.locator('option:not([value=""])').allTextContents(),['ST24 - Ligne de découpe','Presse sans relevé']);
-    await projectSelect.selectOption('PDF-CREIL');
+    const mailScope = chooser.getByRole('combobox',{name:'Périmètre',exact:true});
+    assert.deepEqual(await mailScope.locator('option').allTextContents(),['Tous les périmètres','Creil','Viry']);
+    assert.equal(await mailScope.inputValue(),'creil');
+    assert.equal(await chooser.getByRole('radio').count(),2);
+    await chooser.getByRole('radio',{name:'ST24 - Ligne de découpe',exact:true}).check();
+    await mailScope.selectOption('');
+    assert.equal(await chooser.getByRole('radio').count(),3);
+    assert.equal(await chooser.locator('input[name="project"]:checked').count(),0);
+    await mailScope.selectOption('viry');
+    assert.equal(await chooser.getByRole('radio').count(),1);
+    assert(await chooser.getByRole('radio',{name:'Ligne Viry confidentielle',exact:true}).isVisible());
+    await mailScope.selectOption('creil');
+    assert.equal(await chooser.getByRole('radio',{name:'Ligne Viry confidentielle',exact:true}).count(),0);
+    await chooser.getByRole('radio',{name:'ST24 - Ligne de découpe',exact:true}).check();
     await chooser.getByRole('button',{name:'Continuer',exact:true}).click();
     const draft = page.getByRole('dialog',{name:'Brouillon du compte rendu'});
     await draft.waitFor();

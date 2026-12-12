@@ -365,6 +365,7 @@
     .weekly-export-button {display:inline-flex;align-items:center;justify-content:center;gap:8px;min-height:42px;padding:8px 13px;font:inherit;font-size:13px;font-weight:700;border:1px solid #acc6b7;border-radius:8px;background:white;color:#155740;cursor:pointer}
     .weekly-export-button:hover {background:#edf6f0}
     .weekly-form .weekly-mail-editor textarea {min-height:180px}
+    .weekly-form .weekly-mail-subjects input[type=radio] {width:auto;flex:0 0 auto}
     .weekly-export-button span {font-size:10px;border-radius:4px;padding:3px 4px;background:#e0efe6;letter-spacing:.05em}
     .weekly-perimeter-label {display:block;margin-top:4px}
     .weekly-overview .weekly-subject-card {padding:0;overflow:hidden;min-width:0}
@@ -1103,16 +1104,17 @@
     const cloud = window.MoldCloud;
     const userId = cloud.getUserId();
     const date = productionDateTime(new Date(), false).date;
-    const perimeter = activePerimeter;
-    const subjects = projects().filter(project => !perimeter || project.perimeter === perimeter);
-    if (!subjects.length) { toast('Aucun sujet dans ce périmètre.'); return; }
+    const scopes = [['', 'Tous les périmètres'], ['creil', 'Creil'], ['viry', 'Viry']];
+    const subjectList = perimeter => projects().filter(project => !perimeter || project.perimeter === perimeter);
     let draft;
-    showForm('Préparer un e-mail', `<label>Sujet du compte rendu<select name="project" required>
-      <option value="">Choisir un sujet</option>${subjects.map(project => `<option value="${escape(project.id)}">${escape(project.name)}</option>`).join('')}
-      </select></label><p class="sub">Un brouillon par sujet, avec uniquement le PDF de ce sujet.</p>`, async form => {
+    showForm('Préparer un e-mail', `<label>Périmètre<select name="perimeter">
+      ${scopes.map(([key,label]) => `<option value="${key}"${activePerimeter === key ? ' selected' : ''}>${label}</option>`).join('')}
+      </select></label><fieldset><legend>Sujets du périmètre</legend><div class="weekly-options weekly-mail-subjects" data-weekly-mail-subjects></div></fieldset>
+      <p class="sub">Un brouillon par sujet, avec uniquement le PDF de ce sujet.</p>`, async form => {
+      const perimeter = form.get('perimeter');
       const projectId = form.get('project');
       const project = findProject(projectId);
-      if (!project || !subjects.some(item => item.id === projectId) || (perimeter && project.perimeter !== perimeter)) throw new Error('Choisissez un sujet de ce périmètre.');
+      if (!scopes.some(([key]) => key === perimeter) || !project || !subjectList(perimeter).includes(project)) throw new Error('Choisissez un sujet de ce périmètre.');
       if (!canPrepareWeeklyMail() || cloud.getUserId() !== userId) throw new Error('Votre session a changé. Relancez la préparation.');
       const from = String(cloud.getMember()?.email || cloud.getUserEmail()).trim();
       if (!window.WeeklyReportEmail.validAddress(from)) throw new Error('Aucune adresse d’expéditeur valide pour votre compte.');
@@ -1123,6 +1125,17 @@
       if (!canPrepareWeeklyMail() || cloud.getUserId() !== userId) throw new Error('Votre session a changé. Relancez la préparation.');
       draft = {name:project.name, report, from, ...contacts};
     }, {readOnly:true, submitLabel:'Continuer', success:'', lockDuringSave:true, afterSave:() => editWeeklyMail(draft, userId)});
+    const chooser = dialog.querySelector('form');
+    const scope = chooser.elements.namedItem('perimeter');
+    const list = chooser.querySelector('[data-weekly-mail-subjects]');
+    const updateSubjects = () => {
+      const subjects = subjectList(scope.value);
+      list.innerHTML = subjects.length ? subjects.map(project =>
+        `<label><input type="radio" name="project" value="${escape(project.id)}" required> ${escape(project.name)}${scope.value ? '' : ` · ${escape(perimeters.get(project.perimeter) || 'À classer')}`}</label>`).join('')
+        : '<p class="sub">Aucun sujet dans ce périmètre.</p>';
+    };
+    scope.addEventListener('change', updateSubjects);
+    updateSubjects();
   }
 
   function editWeeklyMail({name, report, from, recipients, unavailable}, userId) {
