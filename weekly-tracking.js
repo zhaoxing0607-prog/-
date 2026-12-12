@@ -36,7 +36,7 @@
   const meetingColumns = [...meetingFields.slice(0, -1), ['actions', 'Actions et acteurs'], meetingFields.at(-1)];
   const problemSummaryFields = meetingFields.filter(([key]) => ['priority', 'resolutionDueDate', 'problemState'].includes(key));
   const problemColumns = meetingColumns.filter(([key]) => !problemSummaryFields.some(([summaryKey]) => key === summaryKey));
-  const problemKeys = [...meetingFields.map(([key]) => key), 'startedOn', 'progress', 'actions', 'action', 'actor', ...photoFields.values(), 'issuePhotos'];
+  const problemKeys = [...meetingFields.map(([key]) => key), 'commentDate', 'startedOn', 'progress', 'actions', 'action', 'actor', ...photoFields.values(), 'issuePhotos'];
   const actionsFor = problem => Array.isArray(problem?.actions) ? problem.actions
     : (problem?.action || problem?.actor) ? [{text: problem.action || '', actor: problem.actor || ''}] : [];
   function uniqueActorNames(values) {
@@ -49,7 +49,7 @@
     return [...names.values()];
   }
   const actionActors = action => uniqueActorNames(Array.isArray(action.actors) ? action.actors : [action.actor]);
-  const hasProblemContent = problem => problemKeys.some(key => key !== 'startedOn' &&
+  const hasProblemContent = problem => problemKeys.some(key => !['startedOn', 'commentDate'].includes(key) &&
     (key === 'problemState' ? problemStateLabel(problem[key]) !== defaultProblemState || legacyActiveProblemStates.has(problem[key])
       : Array.isArray(problem[key]) ? problem[key].length > 0 : Boolean(problem[key])));
   const pendingPhotoUploads = new Set();
@@ -174,8 +174,14 @@
     .weekly-form input:not([type=checkbox]),.weekly-form textarea,.weekly-form select {width:100%;font:inherit;padding:8px;border:1px solid #c7d6ce;border-radius:8px}
     .weekly-form textarea {min-height:72px;resize:vertical}
     .weekly-actions {display:flex;flex-wrap:wrap;gap:8px;justify-content:flex-end}
-    .weekly-meeting-table {min-width:1080px}
-    .weekly-meeting-table td {vertical-align:top}
+    .weekly-meeting-table {display:block;width:100%;min-width:0}
+    .weekly-meeting-table thead {position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%)}
+    .weekly-meeting-table tbody {display:grid;gap:12px}
+    .weekly-meeting-table tbody > tr {display:block;border:1px solid #d9e5de;border-radius:10px;overflow:hidden}
+    .weekly-meeting-table tbody > tr > td {display:block;width:auto;min-width:0;white-space:normal;vertical-align:top}
+    .weekly-meeting-table td[data-weekly-problem-detail] {border-top:1px solid #d9e5de}
+    .weekly-meeting-table td[data-field-label][data-weekly-problem-detail]::before {content:attr(data-field-label);display:block;margin-bottom:4px;font-weight:700;color:#155740}
+    .weekly-comment-date {display:block;margin-top:8px;color:#51665a;font-size:12px}
     .weekly-meeting-card {min-width:0;grid-template-columns:minmax(0,1fr)}
     .weekly-meeting-card > * {min-width:0}
     .weekly-meeting-planning > h4 {margin:0;color:#123e2f;font-size:clamp(18px,1.5vw,22px);line-height:1.2}
@@ -265,11 +271,10 @@
     .weekly-week-filter {display:flex;align-items:center;gap:6px;color:#42574d;font-size:12px;font-weight:700}
     .weekly-week-filter select {min-height:36px;padding:4px 8px;border:1px solid #acc6b7;border-radius:8px;background:#fff;color:#155740;font:inherit}
     @media (min-width:761px) {
-      .weekly-meeting-table th:first-child {width:20%;min-width:180px}
-      .weekly-meeting-table tr[data-weekly-problem] > td {padding-block:18px}
-      .weekly-meeting-table th + th,
-      .weekly-meeting-table tr[data-weekly-problem] > td + td {border-left:1px solid #b9cec2}
-      .weekly-meeting-table tr[data-weekly-problem] + tr[data-weekly-problem] > td {border-top:2px solid #9db8aa}
+      .weekly-meeting-table tr[data-weekly-problem] > td {padding:14px 18px}
+      .weekly-meeting-table tr[data-weekly-problem] > td[data-field-label][data-weekly-problem-detail] {position:relative;padding-inline-start:185px}
+      .weekly-meeting-table td[data-field-label][data-weekly-problem-detail]::before {position:absolute;inset-inline-start:18px;inset-block-start:14px;max-width:145px}
+      .weekly-meeting-table .weekly-problem-meta {grid-template-columns:repeat(auto-fit,minmax(160px,1fr))}
     }
     .weekly-meeting-support {display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,360px),1fr));gap:10px;align-items:start}
     .weekly-meeting-support > section {min-width:0;padding:10px}
@@ -284,9 +289,9 @@
     .weekly-problem-row-controls .weekly-problem-toggle {margin:0}
     .weekly-problem-row-state {display:grid;gap:3px;min-width:0}
     .weekly-meeting-table tr[data-collapsed] .weekly-problem-row-controls {margin-top:0}
-    .weekly-meeting-table td[data-weekly-problem-detail][inert] {display:none}
+    .weekly-meeting-table [data-weekly-problem-detail][inert] {display:none}
     .weekly-meeting-table tr[data-weekly-problem][data-collapsed] > td:first-child {padding-block:9px}
-    .weekly-meeting-table tr[data-collapsed] .weekly-problem-row-head {display:flex;align-items:center;justify-content:space-between;gap:12px}
+    .weekly-meeting-table .weekly-problem-row-head {display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:12px}
     .weekly-meeting-table tr[data-collapsed] .weekly-problem-title {min-width:0;overflow-wrap:anywhere}
     .weekly-meeting-table tr[data-collapsed] .weekly-problem-title > [data-weekly-note-text] {font-size:14px;white-space:normal}
     .weekly-meeting-table tr[data-collapsed] .weekly-problem-row-head {flex-wrap:wrap}
@@ -295,6 +300,7 @@
     .weekly-meeting-table:has(tr[data-collapsed]):not(:has(tr[data-weekly-problem]:not([data-collapsed]))) thead {display:none}
     .weekly-meeting-note {min-width:130px;white-space:pre-wrap;overflow-wrap:anywhere}
     .weekly-meeting-note [data-weekly-note],.weekly-meeting-note[data-weekly-note] {cursor:text}
+    .weekly-meeting-note [data-weekly-note-text] {white-space:pre-wrap;overflow-wrap:anywhere}
     .weekly-meeting-note [data-weekly-note]:is(:hover,:focus-visible),.weekly-meeting-note[data-weekly-note]:is(:hover,:focus-visible) {background:#eef6f1}
     .weekly-priority {display:inline-block;border:1px solid transparent;border-radius:8px;padding:4px 8px;font-weight:750;line-height:1.3}
     .weekly-priority[data-tone="normal"] {background:#e2f2e7;border-color:#a6d0b4;color:#165636}
@@ -1527,8 +1533,19 @@
     return rows.length ? `<span class="weekly-resolution-summary">${rows.join('')}</span>` : '';
   }
 
+  function setMeetingText(problem, key, value) {
+    if (key === 'comment' && value !== String(problem.comment || '').trim()) {
+      if (value) problem.commentDate = productionDateTime(new Date(), false).date;
+      else delete problem.commentDate;
+    }
+    problem[key] = value;
+  }
+
   function meetingFieldMarkup(problem, key, meetingDate) {
     const value = fieldDisplay(problem, key);
+    if (key === 'comment' && problem?.comment?.trim() && /^\d{4}-\d{2}-\d{2}$/.test(problem.commentDate || '')) {
+      return `${escape(value)}<time class="weekly-comment-date" datetime="${escape(problem.commentDate)}">Commentaire du ${shortDate(problem.commentDate)}</time>`;
+    }
     if (key === 'resolutionDueDate') return escape(value) + resolutionSummary(problem?.resolutionDueDate, problem?.startedOn || meetingDate);
     if (key === 'problemState') return `<span class="weekly-problem-state" data-tone="${problemStateTones[value]}">${escape(value)}</span>`;
     if (key !== 'priority') return escape(value);
@@ -1739,12 +1756,17 @@
           const current = findProblem();
           if (!canEdit() || !current) throw new Error('Ce compte rendu ne peut plus être modifié.');
           const oldText = current[key];
+          const oldCommentDate = current.commentDate;
           const oldPhotos = photoField ? current[photoField] : undefined;
-          current[key] = String(form.get(key) || '').trim();
+          setMeetingText(current, key, String(form.get(key) || '').trim());
           if (uploaded.length) current[photoField] = [...(oldPhotos || []), ...uploaded];
           try { save(); }
           catch (error) {
             current[key] = oldText;
+            if (key === 'comment') {
+              if (oldCommentDate === undefined) delete current.commentDate;
+              else current.commentDate = oldCommentDate;
+            }
             if (uploaded.length) current[photoField] = oldPhotos;
             throw error;
           }
@@ -2154,7 +2176,7 @@
       const currentProblem = problemIn(record, problemId);
       if (!record || !currentProblem) throw new Error('Ce compte rendu est introuvable.');
       Object.assign(record, {date, attendees: form.getAll('attendees')});
-      for (const [key] of meetingFields) currentProblem[key] = form.get(key).trim();
+      for (const [key] of meetingFields) setMeetingText(currentProblem, key, form.get(key).trim());
       save();
     });
     if (!meeting) {

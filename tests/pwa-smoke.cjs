@@ -267,6 +267,20 @@ async function checkUpdate(page, admin = false) {
     assert.equal(meetings[0].id,'CR-TEST');
     assert.equal(meetings[0].date,'2026-12-11');
     assert.equal(meetings[0].issues,'Problème de recette');
+    await desk.page.getByRole('button',{name:'Sujet de recette',exact:true}).click();
+    const problemRow = desk.page.locator('[data-weekly-problem]');
+    await problemRow.getByRole('button',{name:/Afficher les détails/}).click();
+    const positions = await problemRow.evaluate(row => ['description','analysis','solutions','comment']
+      .map(key => row.querySelector(`td[data-weekly-note="${key}"]`).getBoundingClientRect().toJSON()));
+    assert(positions.every((rect, index) => !index || (rect.x === positions[0].x && rect.y > positions[index-1].y)));
+    const comment = problemRow.locator('td[data-weekly-note="comment"]');
+    await comment.click();
+    const commentDialog = desk.page.getByRole('dialog',{name:'Modifier · Commentaire'});
+    await commentDialog.getByRole('textbox',{name:'Commentaire'}).fill('Commentaire de recette');
+    await commentDialog.getByRole('button',{name:'Enregistrer',exact:true}).click();
+    await comment.getByText('Commentaire du 11/12/2026',{exact:true}).waitFor();
+    await desk.page.getByText('Synchronisé · Administrateur',{exact:true}).waitFor();
+    assert.equal(writes.at(-1).data.weeklyTrackingProjects[0].meetings[0].commentDate,'2026-12-11');
     await desk.context.close();
 
     const phone = await open(browser,'admin',devices['iPhone 13']);
