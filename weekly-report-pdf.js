@@ -109,6 +109,27 @@
         y += step;
       }
     }
+    function conclusionHeading(problem) {
+      const badge = problem.resolved ? 'Résolu' : 'En cours de résolution';
+      const available = width - margin * 2;
+      const titleLines = wrap(`${problem.number} · ${problem.title}`, available, 11, true);
+      const lastLine = context.measureText(titleLines.at(-1)).width;
+      font(9, true);
+      const badgeWidth = context.measureText(badge).width + 12;
+      const inline = lastLine + 9 + badgeWidth <= available;
+      ensure(Math.min(titleLines.length * 16 + (inline ? 0 : 16) + 22, height - 58 - 124));
+      for (const [index, title] of titleLines.entries()) {
+        ensure(index === titleLines.length - 1 ? (inline ? 36 : 52) : 16);
+        text(title, margin, y, 11, true);
+        y += 16;
+      }
+      const x = inline ? margin + lastLine + 9 : margin;
+      const baseline = inline ? y - 16 : y;
+      context.fillStyle = problem.resolved ? '#e5f1e8' : '#fff0d9';
+      context.fillRect(x, baseline - 10, badgeWidth, 14);
+      text(badge, x + 6, baseline, 9, true, problem.resolved ? green : '#78420c');
+      if (!inline) y += 16;
+    }
     function schema(operations) {
       const gap = 18;
       const perRow = 4;
@@ -203,8 +224,7 @@
           ensure(66);
           lines('Conclusions des points de discussion', 12, true, green);
           for (const problem of subject.conclusions) {
-            ensure(45);
-            lines(`${problem.number} · ${problem.title}`, 11, true);
+            conclusionHeading(problem);
             lines(problem.conclusion, 10, false, ink, 10);
             y += 5;
           }

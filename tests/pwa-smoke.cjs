@@ -39,7 +39,7 @@ const reportFixture = {...fixture, weeklyTrackingProjects:[
     operationFlow:['Découpe du tissu','Insertion','Aménage NR','Sertissage','Éjection','Contrôle final','Conditionnement'].map((name,index)=>({id:'step-'+index,name})),
     meetings:[
       {id:'pdf-old',date:'2026-12-01',issues:'Ancienne réunion',comment:'Conclusion obsolète'},
-      {id:'pdf-latest',date:'2026-12-11',issues:'Réglage de la découpe',operationId:'step-0',
+      {id:'pdf-latest',date:'2026-12-11',issues:'Réglage de la découpe',operationId:'step-0',problemState:'Terminé',
         comment:'Après les essais sur la ligne, le support est validé. Le suivi reprendra lundi.\nVérifier la stabilité durant la production.',
         actions:[{text:'Contrôler la stabilité du support après redémarrage',actor:'Élodie Martin',targetWeek:'2026-W51'},
           {text:'Action terminée à exclure',actor:'Élodie Martin',targetWeek:'2026-W51',completed:true},
@@ -47,7 +47,7 @@ const reportFixture = {...fixture, weeklyTrackingProjects:[
         additionalProblems:[{id:'pdf-empty',issues:'Titre sans conclusion',operationId:'step-1',comment:'   '}]}
     ]},
   {id:'PDF-EMPTY',name:'Presse sans relevé',perimeter:'creil',meetings:[
-    {id:'pdf-empty-meeting',date:'2026-12-10',issues:'Essai de la presse',comment:'Consigne confirmée.'}
+    {id:'pdf-empty-meeting',date:'2026-12-10',issues:'Vérification de la stabilité de la presse après le redémarrage de la ligne de production',problemState:'Bloqué',comment:'Consigne confirmée.'}
   ]},
   {id:'PDF-VIRY',name:'Ligne Viry confidentielle',perimeter:'viry',meetings:[
     {id:'pdf-viry-meeting',date:'2026-12-11',issues:'Sujet Viry',comment:'Conclusion Viry',
@@ -166,9 +166,12 @@ async function checkWeeklyExport(browser) {
     assert.deepEqual(report.groups.map(group=>group.key),['creil']);
     const [subject, withoutReadings] = report.groups[0].subjects;
     assert.equal(subject.schema.length,7);
-    assert.deepEqual(subject.schema[0].openProblems,['N° 1']);
+    assert.deepEqual(subject.schema[0].openProblems,[]);
+    assert.deepEqual(subject.schema[1].openProblems,['N° 2']);
     assert.equal(subject.conclusions.length,1);
     assert.equal(subject.conclusions[0].title,'Réglage de la découpe');
+    assert.equal(subject.conclusions[0].resolved,true);
+    assert.equal(withoutReadings.conclusions[0].resolved,false);
     assert.equal(subject.readings[0][1],'0 pièces');
     assert.equal(subject.readings[0][2],'11/12/2026 · 10:30');
     assert.equal(withoutReadings.readings.length,0);

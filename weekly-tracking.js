@@ -1032,7 +1032,8 @@
       }));
       const conclusions = problems.flatMap((problem, index) => {
         const conclusion = String(problem.comment ?? '').trim();
-        return conclusion ? [{number: discussionNumber(index), title: problem.issues || 'Sans intitulé', conclusion}] : [];
+        return conclusion ? [{number: discussionNumber(index), title: problem.issues || 'Sans intitulé',
+          resolved: problemStateLabel(problem.problemState) === 'Terminé', conclusion}] : [];
       });
       const actions = problems.flatMap(problem => actionsFor(problem).flatMap(action => {
         if (action.completed === true || String(action.targetWeek ?? '').trim().toUpperCase() !== nextWeek) return [];
