@@ -217,9 +217,7 @@ async function checkWeeklyExport(browser) {
     await draft.getByText('Adresse indisponible : Sans adresse.').waitFor();
     await draft.getByRole('checkbox',{name:/Luc Test/}).uncheck();
     const message = draft.getByRole('textbox',{name:'Message',exact:true});
-    assert.match(await message.inputValue(),/Veuillez trouver ci-joint le compte rendu de cette semaine/);
-    assert.match(await message.inputValue(),/Élodie Martin : \[ST24 - Ligne de découpe\] Contrôler la stabilité/);
-    assert.doesNotMatch(await message.inputValue(),/Tâche Viry|à exclure/);
+    assert.equal(await message.inputValue(),'Bonjour,\n\nVeuillez trouver ci-joint le compte rendu de cette semaine ainsi que le planning prévisionnel des actions pour la semaine prochaine.\n\nCordialement,');
     await message.fill((await message.inputValue())+'\nMessage modifié.');
     await draft.locator('input[type=file]').setInputFiles({name:'Note atelier.txt',mimeType:'text/plain',buffer:Buffer.from('Note ajoutée')});
     await page.evaluate(() => {

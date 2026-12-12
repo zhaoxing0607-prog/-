@@ -1146,9 +1146,7 @@
     const name = report.scope;
     const stem = `Compte-rendu-${report.week}-${email.safeFilename(name).slice(0, 60)}`;
     const pdfName = `${stem}.pdf`;
-    const plan = report.actions.map(item => `- ${item.actor} : [${item.subject}] ${item.action}`).join('\n') || 'Aucune action prévue pour le moment.';
-    const body = `Bonjour,\n\nVeuillez trouver ci-joint le compte rendu de cette semaine (${name}).`
-      + `\n\nVoici la prévision des actions pour la semaine prochaine (${report.nextWeek}, du ${report.nextPeriod}) :\n${plan}\n\nCordialement,`;
+    const body = 'Bonjour,\n\nVeuillez trouver ci-joint le compte rendu de cette semaine ainsi que le planning prévisionnel des actions pour la semaine prochaine.\n\nCordialement,';
     showForm('Brouillon du compte rendu', `<div class="weekly-mail-editor weekly-stack">
       <p class="sub">Expéditeur : ${escape(from)}. Aucun e-mail ne sera envoyé depuis ToolManager.</p>
       <p class="sub">Tous les destinataires cochés recevront le PDF complet : ${escape(name)}.</p>
