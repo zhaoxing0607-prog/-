@@ -364,6 +364,7 @@
     .weekly-perimeters button[aria-pressed=true] {background:#155740;border-color:#155740;color:white}
     .weekly-export-button {display:inline-flex;align-items:center;justify-content:center;gap:8px;min-height:42px;padding:8px 13px;font:inherit;font-size:13px;font-weight:700;border:1px solid #acc6b7;border-radius:8px;background:white;color:#155740;cursor:pointer}
     .weekly-export-button:hover {background:#edf6f0}
+    .weekly-form .weekly-mail-editor textarea {min-height:180px}
     .weekly-export-button span {font-size:10px;border-radius:4px;padding:3px 4px;background:#e0efe6;letter-spacing:.05em}
     .weekly-perimeter-label {display:block;margin-top:4px}
     .weekly-overview .weekly-subject-card {padding:0;overflow:hidden;min-width:0}
@@ -638,6 +639,7 @@
     const navigation = `<nav class="weekly-perimeters" aria-label="Filtrer par périmètre">${[['', 'Tous les périmètres'], ...perimeters].map(([key, label]) =>
       `<button type="button" data-weekly-perimeter="${key}" aria-pressed="${key === activePerimeter}">${label}</button>`).join('')}</nav>`;
     const toolbar = `<div class="card weekly-overview-toolbar">${navigation}<div class="weekly-project-heading-actions">
+      ${canPrepareWeeklyMail() ? '<button type="button" class="weekly-export-button" data-weekly-email>Préparer un e-mail</button>' : ''}
       <button type="button" class="weekly-export-button" data-weekly-export aria-label="Exporter le compte rendu hebdomadaire en PDF"><span aria-hidden="true">PDF</span> Exporter le compte rendu</button></div></div>`;
     const matches = listedSubjects().filter(({project}) => matchesProject(project));
     if (!matches.length) {
@@ -1009,7 +1011,7 @@
     return true;
   }
 
-  async function exportReport(perimeter, date) {
+  async function exportReport(perimeter, date, subjectId = '') {
     const [start, end] = weekBounds(date);
     const nextMonday = new Date(`${start}T00:00:00Z`);
     nextMonday.setUTCDate(nextMonday.getUTCDate() + 7);
@@ -1020,7 +1022,7 @@
       .map(([key, label]) => ({key, label, subjects: []}));
     const cloud = window.MoldCloud;
     const userId = cloud?.getUserId?.();
-    const source = projects().filter(project => !perimeter || project.perimeter === perimeter);
+    const source = projects().filter(project => (!perimeter || project.perimeter === perimeter) && (!subjectId || project.id === subjectId));
     const selected = await Promise.all(source.map(async project => {
       const meeting = sortedMeetings(project).find(item => Number.isFinite(utcDay(item.date)) && item.date <= end);
       const problems = meeting ? problemsForMeeting(meeting) : [];
@@ -1050,13 +1052,111 @@
     }));
     if (userId && cloud.getUserId() !== userId) throw new Error('Votre session a changé. Relancez l’export.');
     for (const subject of selected) {
-      if (!subject.schema.length && !subject.conclusions.length && !subject.readings.length) continue;
+      if (!subjectId && !subject.schema.length && !subject.conclusions.length && !subject.readings.length) continue;
       (groups.find(group => group.key === subject.perimeter) || groups.at(-1))?.subjects.push(subject);
     }
     const actions = selected.flatMap(subject => subject.actions)
       .sort((a, b) => a.actor.localeCompare(b.actor, 'fr') || a.subject.localeCompare(b.subject, 'fr'));
     return {week:weekLabel(date), scope:perimeters.get(perimeter) || 'Tous les périmètres',
       nextWeek, nextPeriod, actions, groups:groups.filter(group => group.subjects.length)};
+  }
+
+  function canPrepareWeeklyMail() {
+    const cloud = window.MoldCloud;
+    return cloud?.enabled && cloud.getRole() === 'admin' && !!cloud.getUserId();
+  }
+
+  async function weeklyMailRecipients(project, date) {
+    const cloud = window.MoldCloud;
+    const [, end] = weekBounds(date);
+    const meeting = sortedMeetings(project).find(item => Number.isFinite(utcDay(item.date)) && item.date <= end);
+    const participants = [...roles.map(([key]) => project[key]), ...(meeting?.attendees || []),
+      ...(meeting ? problemsForMeeting(meeting).flatMap(problem => actionsFor(problem).flatMap(actionActors)) : [])];
+    const names = new Map(participants.map(name => [personKey(name), String(name ?? '').trim()]).filter(([key]) => key));
+    if (!names.size) return {recipients:[], unavailable:[]};
+    const matchesByName = new Map();
+    for (const member of await cloud.listActiveMembers()) {
+      const key = personKey(member.display_name);
+      if (!names.has(key)) continue;
+      if (!matchesByName.has(key)) matchesByName.set(key, new Set());
+      matchesByName.get(key).add(member.user_id);
+    }
+    const uniqueId = key => matchesByName.get(key)?.size === 1 ? [...matchesByName.get(key)][0] : null;
+    const ids = [...names.keys()].map(uniqueId).filter(Boolean);
+    const addresses = new Map((await cloud.listWeeklyMailAddresses(ids)).map(item => [item.user_id, String(item.email || '').trim()]));
+    const recipients = [];
+    const unavailable = [];
+    const seen = new Set();
+    for (const [key, name] of names) {
+      const email = addresses.get(uniqueId(key)) || '';
+      if (!window.WeeklyReportEmail.validAddress(email)) unavailable.push(name);
+      else if (!seen.has(email.toLowerCase())) {
+        seen.add(email.toLowerCase());
+        recipients.push({name, email});
+      }
+    }
+    return {recipients, unavailable};
+  }
+
+  function showWeeklyMail() {
+    if (!canPrepareWeeklyMail() || dialog.open) return;
+    const cloud = window.MoldCloud;
+    const userId = cloud.getUserId();
+    const date = productionDateTime(new Date(), false).date;
+    const perimeter = activePerimeter;
+    const subjects = projects().filter(project => !perimeter || project.perimeter === perimeter);
+    if (!subjects.length) { toast('Aucun sujet dans ce périmètre.'); return; }
+    let draft;
+    showForm('Préparer un e-mail', `<label>Sujet du compte rendu<select name="project" required>
+      <option value="">Choisir un sujet</option>${subjects.map(project => `<option value="${escape(project.id)}">${escape(project.name)}</option>`).join('')}
+      </select></label><p class="sub">Un brouillon par sujet, avec uniquement le PDF de ce sujet.</p>`, async form => {
+      const projectId = form.get('project');
+      const project = findProject(projectId);
+      if (!project || !subjects.some(item => item.id === projectId) || (perimeter && project.perimeter !== perimeter)) throw new Error('Choisissez un sujet de ce périmètre.');
+      if (!canPrepareWeeklyMail() || cloud.getUserId() !== userId) throw new Error('Votre session a changé. Relancez la préparation.');
+      const from = String(cloud.getMember()?.email || cloud.getUserEmail()).trim();
+      if (!window.WeeklyReportEmail.validAddress(from)) throw new Error('Aucune adresse d’expéditeur valide pour votre compte.');
+      const contacts = await weeklyMailRecipients(project, date);
+      if (!canPrepareWeeklyMail() || cloud.getUserId() !== userId) throw new Error('Votre session a changé. Relancez la préparation.');
+      if (!contacts.recipients.length) throw new Error('Aucun intervenant de ce sujet n’a d’adresse e-mail disponible.');
+      const report = await exportReport(project.perimeter || '', date, project.id);
+      if (!canPrepareWeeklyMail() || cloud.getUserId() !== userId) throw new Error('Votre session a changé. Relancez la préparation.');
+      draft = {name:project.name, report, from, ...contacts};
+    }, {readOnly:true, submitLabel:'Continuer', success:'', lockDuringSave:true, afterSave:() => editWeeklyMail(draft, userId)});
+  }
+
+  function editWeeklyMail({name, report, from, recipients, unavailable}, userId) {
+    const email = window.WeeklyReportEmail;
+    const stem = `Compte-rendu-${report.week}-${email.safeFilename(name).slice(0, 60)}`;
+    const pdfName = `${stem}.pdf`;
+    const plan = report.actions.map(item => `- ${item.actor} : ${item.action}`).join('\n') || 'Aucune action prévue pour le moment.';
+    const body = `Bonjour,\n\nVeuillez trouver ci-joint le compte rendu de cette semaine pour le sujet « ${name} ».`
+      + `\n\nVoici la prévision des actions pour la semaine prochaine (${report.nextWeek}, du ${report.nextPeriod}) :\n${plan}\n\nCordialement,`;
+    showForm('Brouillon du compte rendu', `<div class="weekly-mail-editor weekly-stack">
+      <p class="sub">Expéditeur : ${escape(from)}. Aucun e-mail ne sera envoyé depuis ToolManager.</p>
+      <fieldset><legend>Destinataires</legend><div class="weekly-options">${recipients.map(({name, email}) =>
+        checklistOption('recipient', email, `${name} · ${email}`, true)).join('')}</div>
+        ${unavailable.length ? `<p class="sub">Adresse indisponible : ${escape(unavailable.join(', '))}.</p>` : ''}</fieldset>
+      <label>Objet<input name="subject" required maxlength="250" value="${escape(`Compte rendu ${report.week} - ${name}`.slice(0, 250))}"></label>
+      <label>Message<textarea name="message" required>${escape(body)}</textarea></label>
+      <p class="sub">PDF joint automatiquement : <strong>${escape(pdfName)}</strong></p>
+      <label>Ajouter des pièces jointes<input type="file" name="extraAttachments" multiple></label>
+      <p class="sub">Ouvrez le fichier .eml téléchargé dans Thunderbird pour vérifier et envoyer le message.</p>
+    </div>`, async form => {
+      const sessionMatches = () => canPrepareWeeklyMail() && window.MoldCloud.getUserId() === userId;
+      if (!sessionMatches()) throw new Error('Votre session a changé. Relancez la préparation.');
+      const allowed = new Set(recipients.map(item => item.email));
+      const selected = [...new Set(form.getAll('recipient'))];
+      if (!selected.length || selected.some(value => !allowed.has(value))) throw new Error('Sélectionnez au moins un destinataire de ce sujet.');
+      const subject = String(form.get('subject') || '').trim();
+      const message = String(form.get('message') || '').trim();
+      if (!subject || !message) throw new Error('Renseignez l’objet et le message.');
+      const pdf = new File([await window.WeeklyReportPdf.build(report)], pdfName, {type:'application/pdf'});
+      const attachments = [pdf, ...form.getAll('extraAttachments').filter(file => file.name)];
+      const blob = await email.build({from, recipients:selected, subject, body:message, attachments});
+      if (!sessionMatches()) throw new Error('Votre session a changé. Relancez la préparation.');
+      email.download(blob, stem);
+    }, {readOnly:true, submitLabel:'Télécharger le brouillon', success:'Brouillon téléchargé', lockDuringSave:true});
   }
 
   function projectReportSection(project) {
@@ -2592,6 +2692,7 @@
       window.ToolDocumentViewer.open(weeklyPhoto.href, {name, type:'image/jpeg'}).catch(error => toast(error.message));
       return;
     }
+    if (event.target.closest('[data-weekly-email]')) { showWeeklyMail(); return; }
     if (event.target.closest('[data-weekly-export]')) { showWeeklyExport(); return; }
     const jumpProblem = event.target.closest('[data-weekly-jump-problem]');
     if (jumpProblem && selectedMeetingId) {

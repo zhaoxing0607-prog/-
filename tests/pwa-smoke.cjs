@@ -35,7 +35,7 @@ const fixture = {
 };
 const types = {'.html':'text/html', '.css':'text/css', '.js':'text/javascript', '.json':'application/json', '.webmanifest':'application/manifest+json', '.png':'image/png'};
 const reportFixture = {...fixture, weeklyTrackingProjects:[
-  {id:'PDF-CREIL',name:'ST24 - Ligne de découpe',perimeter:'creil',
+  {id:'PDF-CREIL',name:'ST24 - Ligne de découpe',perimeter:'creil',projectLead:'Luc Test',operator:'Sans adresse',
     operationFlow:['Découpe du tissu','Insertion','Aménage NR','Sertissage','Éjection','Contrôle final','Conditionnement'].map((name,index)=>({id:'step-'+index,name})),
     meetings:[
       {id:'pdf-old',date:'2026-12-01',issues:'Ancienne réunion',comment:'Conclusion obsolète'},
@@ -54,6 +54,13 @@ const reportFixture = {...fixture, weeklyTrackingProjects:[
       actions:[{text:'Tâche Viry',actor:'Autre personne',targetWeek:'2026-W51'}]}
   ]}
 ]};
+const mailDirectory = [
+  {user_id:'00000000-0000-0000-0000-000000000001',display_name:'Élodie Martin',email:'elodie@example.test'},
+  {user_id:'00000000-0000-0000-0000-000000000002',display_name:'Luc Test',email:'luc@example.test'},
+  {user_id:'00000000-0000-0000-0000-000000000003',display_name:'Sans adresse',email:null},
+  {user_id:'00000000-0000-0000-0000-000000000004',display_name:'Autre personne',email:'viry@example.test'},
+];
+let requestedMailIds = [];
 let reads = [], writes = [], failRead = false, failWrite = false;
 let origin;
 const server = http.createServer(async (req, res) => {
@@ -69,6 +76,17 @@ const server = http.createServer(async (req, res) => {
       response = uri.searchParams.has('user_id')
         ? [{role:req.headers.authorization === 'Bearer viewer' ? 'viewer' : 'admin',display_name:'Test Mobile',active:true}]
         : [{user_id:'colleague-fixture',display_name:'Collègue de recette'}];
+      if (req.headers.authorization === 'Bearer report') {
+        const filter = uri.searchParams.get('user_id') || '';
+        if (filter.startsWith('in.(')) {
+          requestedMailIds = filter.slice(4,-1).split(',');
+          response = mailDirectory.filter(item => requestedMailIds.includes(item.user_id)).map(({user_id,email})=>({user_id,email}));
+        } else if (filter.startsWith('eq.')) {
+          response = [{role:'admin',display_name:'Test Mobile',email:'be@pageot.eu',active:true}];
+        } else {
+          response = mailDirectory.map(({user_id,display_name})=>({user_id,display_name}));
+        }
+      }
     }
     if (uri.pathname.endsWith('toolmanager_state')) {
       if (req.method === 'PATCH') {
@@ -176,6 +194,44 @@ async function checkWeeklyExport(browser) {
     assert.equal(subject.readings[0][2],'11/12/2026 · 10:30');
     assert.equal(withoutReadings.readings.length,0);
     assert.deepEqual(report.actions,[{actor:'Élodie Martin',subject:subject.name,action:'Contrôler la stabilité du support après redémarrage'}]);
+
+    await page.getByRole('button',{name:'Préparer un e-mail',exact:true}).click();
+    const chooser = page.getByRole('dialog',{name:'Préparer un e-mail'});
+    const projectSelect = chooser.getByRole('combobox',{name:'Sujet du compte rendu'});
+    assert.deepEqual(await projectSelect.locator('option:not([value=""])').allTextContents(),['ST24 - Ligne de découpe','Presse sans relevé']);
+    await projectSelect.selectOption('PDF-CREIL');
+    await chooser.getByRole('button',{name:'Continuer',exact:true}).click();
+    const draft = page.getByRole('dialog',{name:'Brouillon du compte rendu'});
+    await draft.waitFor();
+    assert.deepEqual(new Set(requestedMailIds),new Set(mailDirectory.slice(0,3).map(item=>item.user_id)));
+    assert.equal(await draft.getByRole('checkbox').count(),2);
+    await draft.getByText('Adresse indisponible : Sans adresse.').waitFor();
+    await draft.getByRole('checkbox',{name:/Luc Test/}).uncheck();
+    const message = draft.getByRole('textbox',{name:'Message',exact:true});
+    assert.match(await message.inputValue(),/Veuillez trouver ci-joint le compte rendu de cette semaine/);
+    assert.match(await message.inputValue(),/Élodie Martin : Contrôler la stabilité/);
+    assert.doesNotMatch(await message.inputValue(),/Tâche Viry|à exclure/);
+    await message.fill((await message.inputValue())+'\nMessage modifié.');
+    await draft.locator('input[type=file]').setInputFiles({name:'Note atelier.txt',mimeType:'text/plain',buffer:Buffer.from('Note ajoutée')});
+    await page.evaluate(() => {
+      const build = window.WeeklyReportPdf.build;
+      window.WeeklyReportPdf.build = report => { window.attachedWeeklyReport = report; return build(report); };
+    });
+    const [eml] = await Promise.all([page.waitForEvent('download'),draft.getByRole('button',{name:'Télécharger le brouillon'}).click()]);
+    assert.match(eml.suggestedFilename(),/\.eml$/);
+    const mime = await fs.readFile(await eml.path(),'utf8');
+    assert.match(mime,/^X-Unsent: 1\r\nFrom: be@pageot\.eu\r\nTo: elodie@example\.test\r\n/);
+    assert.doesNotMatch(mime,/luc@example\.test|viry@example\.test/);
+    const parts = mime.split('--'+mime.match(/boundary="([^"]+)"/)[1]).slice(1,-1);
+    const decodePart = part => Buffer.from(part.slice(part.indexOf('\r\n\r\n')+4),'base64');
+    assert.match(decodePart(parts[0]).toString(),/Message modifié\./);
+    assert.match(parts[1],/Content-Type: application\/pdf/);
+    assert.equal(decodePart(parts[1]).subarray(0,8).toString(),'%PDF-1.4');
+    assert.match(parts[2],/filename="Note-atelier\.txt"/);
+    assert.equal(decodePart(parts[2]).toString(),'Note ajoutée');
+    const attached = await page.evaluate(() => window.attachedWeeklyReport);
+    assert.deepEqual(attached.groups.flatMap(group => group.subjects.map(item=>item.name)),['ST24 - Ligne de découpe']);
+    assert.deepEqual(attached.actions,report.actions);
   } finally { await context.close(); }
 }
 
@@ -239,8 +295,8 @@ async function checkUpdate(page, admin = false) {
   await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
   origin = 'http://127.0.0.1:' + server.address().port;
   const browser = await chromium.launch({channel:process.env.TM_BROWSER_CHANNEL || 'msedge'});
-  await checkWeeklyExport(browser);
   try {
+    await checkWeeklyExport(browser);
     const desk = await open(browser,'admin',{viewport:{width:1366,height:900}});
     await desk.page.waitForFunction(() => window.MoldCloud.getRole() === 'admin');
     assert(await desk.page.locator('.sidebar').isVisible());

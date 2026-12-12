@@ -547,6 +547,14 @@ window.MoldCloud = (() => {
     return request('/rest/v1/toolmanager_members?active=eq.true&select=user_id,display_name&order=display_name.asc');
   }
 
+  async function listWeeklyMailAddresses(userIds) {
+    if (!enabled || !session || member?.role !== 'admin') throw new Error('Accès administrateur requis.');
+    const ids = [...new Set(userIds)].filter(id => /^[\da-f]{8}(?:-[\da-f]{4}){3}-[\da-f]{12}$/i.test(id));
+    if (!ids.length) return [];
+    const filter = encodeURIComponent(`in.(${ids.join(',')})`);
+    return request(`/rest/v1/toolmanager_members?active=eq.true&user_id=${filter}&select=user_id,email`);
+  }
+
   async function getWeeklyRequirements(projectId) {
     const filter = encodeURIComponent('eq.' + projectId);
     const rows = await request(`/rest/v1/toolmanager_weekly_requirements?project_id=${filter}&select=deadline,quantity,project_amount_cents&limit=1`);
@@ -961,6 +969,7 @@ window.MoldCloud = (() => {
     reviewPressProjectTicket,
     deletePressProjectTicket,
     listActiveMembers,
+    listWeeklyMailAddresses,
     getWeeklyRequirements,
     saveWeeklyRequirements,
     listWeeklyProductionReadings,
@@ -994,6 +1003,7 @@ window.MoldCloud = (() => {
     canWrite: () => !enabled || member?.role === 'admin',
     getRole: () => member?.role || (enabled ? null : 'admin'),
     getMember: () => member,
+    getUserEmail: () => session?.user?.email || '',
     getUserId: () => session?.user?.id || null
   };
 })();
