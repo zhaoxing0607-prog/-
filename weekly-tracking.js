@@ -19,10 +19,12 @@
   const addDiscussionPointLabel = 'Ajouter un point de discussion';
   const discussionSectionToggleLabel = collapsed => collapsed ? '▸ Déplier les points de discussion' : '▾ Replier les points de discussion';
   const meetingFields = [
-    ['issues', discussionPointsLabel], ['description', 'Description'], ['priority', 'Priorité'],
+    ['issues', discussionPointsLabel], ['operation', 'Opération'], ['description', 'Description'], ['priority', 'Priorité'],
     ['resolutionDueDate', 'Date de résolution prévue'], ['problemState', discussionPointStateLabel], ['analysis', 'Analyse'], ['solutions', 'Solution'],
-    ['comment', 'Commentaire']
+    ['comment', 'Conclusion']
   ];
+  const meetingEditorFields = meetingFields.filter(([key]) =>
+    ['issues', 'operation', 'priority', 'resolutionDueDate', 'problemState'].includes(key));
   const priorityOptions = ['Normale', 'Élevée', 'Urgente'];
   const defaultProblemState = 'En cours de résolution';
   const problemStates = ['Bloqué', defaultProblemState, 'Terminé'];
@@ -35,8 +37,8 @@
   ]);
   const meetingColumns = [...meetingFields.slice(0, -1), ['actions', 'Actions et acteurs'], meetingFields.at(-1)];
   const problemSummaryFields = meetingFields.filter(([key]) => ['priority', 'resolutionDueDate', 'problemState'].includes(key));
-  const problemColumns = meetingColumns.filter(([key]) => !problemSummaryFields.some(([summaryKey]) => key === summaryKey));
-  const problemKeys = [...meetingFields.map(([key]) => key), 'commentDate', 'startedOn', 'progress', 'actions', 'action', 'actor', ...photoFields.values(), 'issuePhotos'];
+  const problemColumns = meetingColumns.filter(([key]) => key !== 'operation' && !problemSummaryFields.some(([summaryKey]) => key === summaryKey));
+  const problemKeys = [...meetingFields.map(([key]) => key), 'commentDate', 'conclusionUpdatedAt', 'startedOn', 'progress', 'actions', 'action', 'actor', ...photoFields.values(), 'issuePhotos'];
   const actionsFor = problem => Array.isArray(problem?.actions) ? problem.actions
     : (problem?.action || problem?.actor) ? [{text: problem.action || '', actor: problem.actor || ''}] : [];
   function uniqueActorNames(values) {
@@ -49,7 +51,7 @@
     return [...names.values()];
   }
   const actionActors = action => uniqueActorNames(Array.isArray(action.actors) ? action.actors : [action.actor]);
-  const hasProblemContent = problem => problemKeys.some(key => !['startedOn', 'commentDate'].includes(key) &&
+  const hasProblemContent = problem => problemKeys.some(key => !['startedOn', 'commentDate', 'conclusionUpdatedAt'].includes(key) &&
     (key === 'problemState' ? problemStateLabel(problem[key]) !== defaultProblemState || legacyActiveProblemStates.has(problem[key])
       : Array.isArray(problem[key]) ? problem[key].length > 0 : Boolean(problem[key])));
   const pendingPhotoUploads = new Set();
@@ -265,6 +267,7 @@
     .weekly-problem-section-body > .sub {margin:4px 0 10px}
     .weekly-meeting-table td[data-field-label="${discussionPointsLabel}"] {background:#eaf4ee;white-space:normal}
     .weekly-problem-title > [data-weekly-note-text] {font-size:clamp(17px,1.4vw,21px);line-height:1.3;font-weight:750;color:#123e2f;white-space:pre-wrap}
+    .weekly-problem-operation {display:inline-block;margin-top:5px;padding:3px 8px;border-radius:7px;background:#d7ebe0;color:#155740;overflow-wrap:anywhere}
     .weekly-problem-meta {display:grid;gap:8px;margin-top:12px;padding-top:10px;border-top:1px solid #d2e3d9;white-space:normal}
     .weekly-problem-meta[data-weekly-problem-detail][inert] {display:none}
     .weekly-problem-meta-label {display:block;margin-bottom:4px;font-size:11px;font-weight:700;color:#42574d}
@@ -1430,7 +1433,7 @@
               const note = fieldKey => `<div data-weekly-note-text>${meetingFieldMarkup(problem, fieldKey, meeting.date)}</div>`;
               if (key === 'issues') return `<td role="cell" data-field-label="${label}" class="weekly-meeting-note" colspan="${collapsed ? problemColumns.length + Number(editable) : 1}">
                 <div class="weekly-problem-row-head">
-                  <div class="weekly-problem-title"${editAttrs(key, label)}>${note(key)}</div>
+                  <div class="weekly-problem-title"${editAttrs(key, label)}>${note(key)}${problem.operation ? `<span class="weekly-problem-operation">Opération : ${escape(problem.operation)}</span>` : ''}</div>
                   <div class="weekly-problem-row-controls">
                     <div class="weekly-problem-row-state"${editAttrs('problemState', discussionPointStateLabel)}><span class="weekly-problem-meta-label">${discussionPointStateLabel}</span>${note('problemState')}</div>
                     <button type="button" class="weekly-problem-toggle" data-weekly-toggle-problem aria-expanded="${!collapsed}">${problemToggleLabel(collapsed)}</button>
@@ -1482,8 +1485,9 @@
   }
 
   function addProblem(project, meeting) {
-    showForm(addDiscussionPointLabel, `<label>Point de discussion<input name="issues" required></label><label>Priorité ${meetingFieldInput('priority', 'Priorité')}</label><label>Date de résolution prévue ${meetingFieldInput('resolutionDueDate', 'Date de résolution prévue')}</label><label>${discussionPointStateLabel} ${meetingFieldInput('problemState', discussionPointStateLabel)}</label>`, form => {
+    showForm(addDiscussionPointLabel, `<label>Point de discussion<input name="issues" required></label><label>Opération${meetingFieldInput('operation', 'Opération')}</label><label>Priorité ${meetingFieldInput('priority', 'Priorité')}</label><label>Date de résolution prévue ${meetingFieldInput('resolutionDueDate', 'Date de résolution prévue')}</label><label>${discussionPointStateLabel} ${meetingFieldInput('problemState', discussionPointStateLabel)}</label>`, form => {
       const issues = form.get('issues').trim();
+      const operation = form.get('operation').trim();
       const priority = form.get('priority') || '';
       const resolutionDueDate = form.get('resolutionDueDate') || '';
       const problemState = problemStateLabel(form.get('problemState'));
@@ -1494,17 +1498,18 @@
         const previousStart = current.startedOn;
         const previousState = current.problemState;
         current.issues = issues;
+        if (operation) current.operation = operation;
         current.startedOn = current.date;
         current.problemState = problemState;
         if (priority) current.priority = priority;
         if (resolutionDueDate) current.resolutionDueDate = resolutionDueDate;
         try { save(); }
-        catch (error) { delete current.issues; delete current.priority; delete current.resolutionDueDate; if (previousStart === undefined) delete current.startedOn; else current.startedOn = previousStart; if (previousState === undefined) delete current.problemState; else current.problemState = previousState; throw error; }
+        catch (error) { delete current.issues; delete current.operation; delete current.priority; delete current.resolutionDueDate; if (previousStart === undefined) delete current.startedOn; else current.startedOn = previousStart; if (previousState === undefined) delete current.problemState; else current.problemState = previousState; throw error; }
         collapsedProblemSections.delete(meeting.id);
         return;
       }
       const previous = current.additionalProblems;
-      current.additionalProblems = [...(previous || []), {id: newId(), issues, priority, resolutionDueDate, problemState, startedOn: current.date}];
+      current.additionalProblems = [...(previous || []), {id: newId(), issues, operation, priority, resolutionDueDate, problemState, startedOn: current.date}];
       try { save(); }
       catch (error) { current.additionalProblems = previous; throw error; }
       collapsedProblemSections.delete(meeting.id);
@@ -1541,9 +1546,11 @@
     return rows.length ? `<span class="weekly-resolution-summary">${rows.join('')}</span>` : '';
   }
 
-  function setMeetingText(problem, key, value) {
+  function setMeetingText(problem, key, value, {conclusion = false} = {}) {
     if (key === 'comment' && value !== String(problem.comment || '').trim()) {
-      if (value) problem.commentDate = productionDateTime(new Date(), false).date;
+      const now = new Date();
+      if (conclusion) problem.conclusionUpdatedAt = now.toISOString();
+      if (value) problem.commentDate = productionDateTime(now, false).date;
       else delete problem.commentDate;
     }
     problem[key] = value;
@@ -1551,8 +1558,12 @@
 
   function meetingFieldMarkup(problem, key, meetingDate) {
     const value = fieldDisplay(problem, key);
+    if (key === 'comment' && meetingDate && problem?.conclusionUpdatedAt) {
+      const {date, time} = productionDateTime(problem.conclusionUpdatedAt, false);
+      if (date) return `${escape(value)}<time class="weekly-comment-date" datetime="${escape(problem.conclusionUpdatedAt)}" title="Heure de Paris">Dernière modification : ${shortDate(date)} à ${time}</time>`;
+    }
     if (key === 'comment' && problem?.comment?.trim() && /^\d{4}-\d{2}-\d{2}$/.test(problem.commentDate || '')) {
-      return `${escape(value)}<time class="weekly-comment-date" datetime="${escape(problem.commentDate)}">Commentaire du ${shortDate(problem.commentDate)}</time>`;
+      return `${escape(value)}<time class="weekly-comment-date" datetime="${escape(problem.commentDate)}">${meetingDate ? 'Dernière modification :' : 'Commentaire du'} ${shortDate(problem.commentDate)}</time>`;
     }
     if (key === 'resolutionDueDate') return escape(value) + resolutionSummary(problem?.resolutionDueDate, problem?.startedOn || meetingDate);
     if (key === 'problemState') return `<span class="weekly-problem-state" data-tone="${problemStateTones[value]}">${escape(value)}</span>`;
@@ -1742,6 +1753,7 @@
 
   function meetingFieldInput(key, label, value = '') {
     const attributes = `name="${key}" aria-label="${label}" data-weekly-field-input`;
+    if (key === 'operation') return `<input type="text" ${attributes} maxlength="120" placeholder="Ex. OP20 · Contrôle" value="${escape(value)}">`;
     if (key === 'resolutionDueDate') return `<input type="date" ${attributes} value="${escape(value)}">`;
     if (key === 'problemState') return `<select ${attributes}>${problemStates.map(state => `<option value="${escape(state)}"${problemStateLabel(value) === state ? ' selected' : ''}>${escape(state)}</option>`).join('')}</select>`;
     if (key === 'priority') {
@@ -1818,8 +1830,9 @@
           if (!canEdit() || !current) throw new Error('Ce compte rendu ne peut plus être modifié.');
           const oldText = current[key];
           const oldCommentDate = current.commentDate;
+          const oldConclusionTime = current.conclusionUpdatedAt;
           const oldPhotos = photoField ? current[photoField] : undefined;
-          setMeetingText(current, key, String(form.get(key) || '').trim());
+          setMeetingText(current, key, String(form.get(key) || '').trim(), {conclusion:true});
           if (uploaded.length) current[photoField] = [...(oldPhotos || []), ...uploaded];
           try { save(); }
           catch (error) {
@@ -1827,6 +1840,8 @@
             if (key === 'comment') {
               if (oldCommentDate === undefined) delete current.commentDate;
               else current.commentDate = oldCommentDate;
+              if (oldConclusionTime === undefined) delete current.conclusionUpdatedAt;
+              else current.conclusionUpdatedAt = oldConclusionTime;
             }
             if (uploaded.length) current[photoField] = oldPhotos;
             throw error;
@@ -2215,7 +2230,7 @@
       <label>Date de réunion<input type="date" name="date" required value="${escape(initialDate)}"${dateLimits}></label>
       ${meeting ? '' : '<p class="sub" data-weekly-copy-source aria-live="polite"></p>'}
       <div class="weekly-attendees">${checklist('attendees', 'Participants à la réunion', [...names].map(id => ({id})), attendees)}</div>
-      ${problem ? meetingFields.map(([key, label]) => `<label>${label}${meetingFieldInput(key, label, problem[key])}</label>`).join('') : ''}`, form => {
+      ${problem ? meetingEditorFields.map(([key, label]) => `<label>${label}${meetingFieldInput(key, label, problem[key])}</label>`).join('') : ''}`, form => {
       const current = findProject(project.id);
       if (!current) throw new Error('Ce projet est introuvable.');
       const meetings = current.meetings ||= [];
@@ -2237,7 +2252,7 @@
       const currentProblem = problemIn(record, problemId);
       if (!record || !currentProblem) throw new Error('Ce compte rendu est introuvable.');
       Object.assign(record, {date, attendees: form.getAll('attendees')});
-      for (const [key] of meetingFields) setMeetingText(currentProblem, key, form.get(key).trim());
+      for (const [key] of meetingEditorFields) setMeetingText(currentProblem, key, form.get(key).trim());
       save();
     });
     if (!meeting) {

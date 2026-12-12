@@ -275,12 +275,28 @@ async function checkUpdate(page, admin = false) {
     assert(positions.every((rect, index) => !index || (rect.x === positions[0].x && rect.y > positions[index-1].y)));
     const comment = problemRow.locator('td[data-weekly-note="comment"]');
     await comment.click();
-    const commentDialog = desk.page.getByRole('dialog',{name:'Modifier · Commentaire'});
-    await commentDialog.getByRole('textbox',{name:'Commentaire'}).fill('Commentaire de recette');
+    assert.equal(await comment.getAttribute('data-field-label'),'Conclusion');
+    const commentDialog = desk.page.getByRole('dialog',{name:'Modifier · Conclusion'});
+    await commentDialog.getByRole('textbox',{name:'Conclusion'}).fill('Conclusion de recette');
     await commentDialog.getByRole('button',{name:'Enregistrer',exact:true}).click();
-    await comment.getByText('Commentaire du 11/12/2026',{exact:true}).waitFor();
+    await comment.getByText('Dernière modification : 11/12/2026 à 13:00',{exact:true}).waitFor();
     await desk.page.getByText('Synchronisé · Administrateur',{exact:true}).waitFor();
-    assert.equal(writes.at(-1).data.weeklyTrackingProjects[0].meetings[0].commentDate,'2026-12-11');
+    assert.equal(writes.at(-1).data.weeklyTrackingProjects[0].meetings[0].conclusionUpdatedAt,'2026-12-11T12:00:00.000Z');
+    await desk.page.clock.setFixedTime(new Date('2026-12-11T12:45:00Z'));
+    await comment.click();
+    await commentDialog.getByRole('textbox',{name:'Conclusion'}).fill('Conclusion modifiée');
+    await commentDialog.getByRole('button',{name:'Enregistrer',exact:true}).click();
+    await comment.getByText('Dernière modification : 11/12/2026 à 13:45',{exact:true}).waitFor();
+    await problemRow.locator('[data-weekly-meeting]').click();
+    const editReport = desk.page.getByRole('dialog',{name:'Modifier le compte rendu'});
+    for (const field of ['Description','Analyse','Solution','Conclusion']) {
+      assert.equal(await editReport.getByRole('textbox',{name:field,exact:true}).count(),0);
+    }
+    await editReport.getByRole('textbox',{name:'Opération',exact:true}).fill('OP20 · Contrôle intermédiaire');
+    await editReport.getByRole('button',{name:'Enregistrer',exact:true}).click();
+    await problemRow.getByText('Opération : OP20 · Contrôle intermédiaire',{exact:true}).waitFor();
+    await comment.getByText('Dernière modification : 11/12/2026 à 13:45',{exact:true}).waitFor();
+    assert((await comment.textContent()).includes('Conclusion modifiée'));
     const actionList = problemRow.locator('.weekly-action-list');
     const emptyComment = actionList.getByRole('button',{name:'Action 1 · Modifier le commentaire',exact:true});
     assert.equal(await emptyComment.innerText(),'—');
