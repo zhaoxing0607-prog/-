@@ -637,11 +637,7 @@
     ].join(' ')).includes(query));
     const navigation = `<nav class="weekly-perimeters" aria-label="Filtrer par périmètre">${[['', 'Tous les périmètres'], ...perimeters].map(([key, label]) =>
       `<button type="button" data-weekly-perimeter="${key}" aria-pressed="${key === activePerimeter}">${label}</button>`).join('')}</nav>`;
-    const weeks = [...weekDates().keys()].sort().reverse().map(week =>
-      `<option value="${escape(week)}"${week === selectedWeek ? ' selected' : ''}>${escape(week)}</option>`).join('');
     const toolbar = `<div class="card weekly-overview-toolbar">${navigation}<div class="weekly-project-heading-actions">
-      <label class="weekly-week-filter">Semaine <select data-weekly-filter-week><option value="">Toutes</option>${weeks}</select></label>
-      ${selectedWeek && canEdit() ? `<button type="button" class="relation-link" data-weekly-edit-week="${escape(selectedWeek)}">Modifier la semaine</button>` : ''}
       <button type="button" class="weekly-export-button" data-weekly-export aria-label="Exporter le compte rendu hebdomadaire en PDF"><span aria-hidden="true">PDF</span> Exporter le compte rendu</button></div></div>`;
     const matches = listedSubjects().filter(({project}) => matchesProject(project));
     if (!matches.length) {
@@ -1013,29 +1009,53 @@
     return true;
   }
 
-  function reportMeeting(project, meeting) {
-    const problems = problemsForMeeting(meeting).map(problem => ({
-      title: problem.issues,
-      fields: meetingColumns.filter(([key]) => key !== 'issues').map(([key, label]) => ({
-        label, value: key === 'actions' ? actionsFor(problem).map((action, index) => `${index + 1}. ${action.text || '—'} · Acteurs : ${actionActors(action).join(', ') || 'Non attribué'}${action.targetWeek ? ` · Semaine cible : ${action.targetWeek}` : ''}`).join('\n') : [
-          problem[key] || key === 'problemState' ? fieldDisplay(problem, key) : '',
-          ...(problem[photoFields.get(key)] || []).filter(file => file.path && isWeeklyDocument(file)).map(file => `Fichier joint : ${file.name || 'Document'}`)
-        ].filter(Boolean).join('\n'),
-        photos: (problem[photoFields.get(key)] || []).filter(photo => photo.path && !isWeeklyDocument(photo))
-      }))
-    })).filter(problem => problem.title || problem.fields.some(field => field.value || field.photos.length));
-    return {subject: project.name, date: meetingLabel(meeting), attendees: meeting.attendees || [], problems};
-  }
-
-  function exportReport(week) {
-    const groups = exportGroups.map(([key, label]) => ({key, label, meetings: []}));
-    for (const project of projects()) {
-      const group = groups.find(item => item.key === project.perimeter) || groups.at(-1);
-      for (const meeting of sortedMeetings(project)) {
-        if (weekLabel(meeting.date) === week) group.meetings.push(reportMeeting(project, meeting));
-      }
+  async function exportReport(perimeter, date) {
+    const [start, end] = weekBounds(date);
+    const nextMonday = new Date(`${start}T00:00:00Z`);
+    nextMonday.setUTCDate(nextMonday.getUTCDate() + 7);
+    const nextDate = nextMonday.toISOString().slice(0, 10);
+    const nextWeek = weekLabel(nextDate);
+    const nextPeriod = weekBounds(nextDate).map(shortDate).join(' au ');
+    const groups = exportGroups.filter(([key]) => !perimeter || perimeter === key)
+      .map(([key, label]) => ({key, label, subjects: []}));
+    const cloud = window.MoldCloud;
+    const userId = cloud?.getUserId?.();
+    const source = projects().filter(project => !perimeter || project.perimeter === perimeter);
+    const selected = await Promise.all(source.map(async project => {
+      const meeting = sortedMeetings(project).find(item => Number.isFinite(utcDay(item.date)) && item.date <= end);
+      const problems = meeting ? problemsForMeeting(meeting) : [];
+      const operations = operationFlowEntries(project);
+      const groups = openOperationFlowProblems(operations, meeting);
+      const schema = operations.map(({id, name, index}) => ({
+        label: operationFlowLabel(index), name,
+        openProblems: (groups.get(id) || []).map(({index}) => discussionNumber(index))
+      }));
+      const conclusions = problems.flatMap((problem, index) => {
+        const conclusion = String(problem.comment ?? '').trim();
+        return conclusion ? [{number: discussionNumber(index), title: problem.issues || 'Sans intitulé', conclusion}] : [];
+      });
+      const actions = problems.flatMap(problem => actionsFor(problem).flatMap(action => {
+        if (action.completed === true || String(action.targetWeek ?? '').trim().toUpperCase() !== nextWeek) return [];
+        return [{actor: actionActors(action).join(', ') || 'Non attribué', subject: project.name, action: action.text || 'Action à préciser'}];
+      }));
+      const history = cloud?.enabled && userId
+        ? await cloud.listWeeklyProductionReadings(project.id).catch(() => { throw new Error(`Impossible de charger les relevés de production du sujet « ${project.name} ». Réessayez.`); })
+        : actualProductionByProject.get(project.id) || [];
+      const readings = history.map(reading => {
+        const {date, time} = productionDateTime(reading.recordedAt);
+        return [reading.reference || '—', `${Number(reading.quantity).toLocaleString('fr-FR')} pièces`, [date && shortDate(date), time].filter(Boolean).join(' · ') || '—'];
+      });
+      return {perimeter: project.perimeter, name: project.name, date: meeting ? meetingLabel(meeting) : '', schema, conclusions, readings, actions};
+    }));
+    if (userId && cloud.getUserId() !== userId) throw new Error('Votre session a changé. Relancez l’export.');
+    for (const subject of selected) {
+      if (!subject.schema.length && !subject.conclusions.length && !subject.readings.length) continue;
+      (groups.find(group => group.key === subject.perimeter) || groups.at(-1))?.subjects.push(subject);
     }
-    return {week, groups};
+    const actions = selected.flatMap(subject => subject.actions)
+      .sort((a, b) => a.actor.localeCompare(b.actor, 'fr') || a.subject.localeCompare(b.subject, 'fr'));
+    return {week:weekLabel(date), scope:perimeters.get(perimeter) || 'Tous les périmètres',
+      nextWeek, nextPeriod, actions, groups:groups.filter(group => group.subjects.length)};
   }
 
   function projectReportSection(project) {
@@ -1113,18 +1133,12 @@
   }
 
   function showWeeklyExport() {
-    const datesByWeek = weekDates();
-    const todayDate = today();
-    if (!datesByWeek.has(weekLabel(todayDate))) datesByWeek.set(weekLabel(todayDate), todayDate);
-    const choices = [...datesByWeek.keys()].sort().reverse().map(week => {
-      const [start, end] = weekBounds(datesByWeek.get(week));
-      return `<option value="${week}"${selectedWeek === week ? ' selected' : ''}>${week} · ${shortDate(start)} au ${shortDate(end)}</option>`;
-    }).join('');
-    showForm('Exporter le compte rendu hebdomadaire', `<label>Semaine à exporter<select name="week" required>${choices}</select></label>`, async form => {
-      const week = form.get('week');
-      if (!datesByWeek.has(week)) throw new Error('Sélectionnez une semaine.');
-      await window.WeeklyReportPdf.download(exportReport(week), path => window.MoldCloud?.pannePhotoUrl?.(path));
-    }, {readOnly: true, submitLabel: 'Télécharger le PDF', success: 'PDF téléchargé'});
+    const perimeter = activePerimeter;
+    const date = productionDateTime(new Date(), false).date;
+    showForm('Exporter le compte rendu hebdomadaire',
+      `<p><strong>Périmètre :</strong> ${escape(perimeters.get(perimeter) || 'Tous les périmètres')}</p><p class="sub">Le PDF reprend le dernier compte rendu disponible de chaque sujet et les actions prévues pour la semaine prochaine.</p>`,
+      async () => window.WeeklyReportPdf.download(await exportReport(perimeter, date)),
+      {readOnly:true, submitLabel:'Télécharger le PDF', success:'PDF téléchargé', lockDuringSave:true});
   }
 
   const euroCurrency = new Intl.NumberFormat('fr-FR', {style: 'currency', currency: 'EUR'});

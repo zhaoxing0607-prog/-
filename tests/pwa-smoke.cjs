@@ -34,6 +34,26 @@ const fixture = {
   parts: [{id:'PC-009',name:'Pièce déjà associée',material:'Acier'},{id:'PC-008',name:'Pièce sans machine',material:'Acier'}], notes: [], materialCalculations: []
 };
 const types = {'.html':'text/html', '.css':'text/css', '.js':'text/javascript', '.json':'application/json', '.webmanifest':'application/manifest+json', '.png':'image/png'};
+const reportFixture = {...fixture, weeklyTrackingProjects:[
+  {id:'PDF-CREIL',name:'ST24 - Ligne de découpe',perimeter:'creil',
+    operationFlow:['Découpe du tissu','Insertion','Aménage NR','Sertissage','Éjection','Contrôle final','Conditionnement'].map((name,index)=>({id:'step-'+index,name})),
+    meetings:[
+      {id:'pdf-old',date:'2026-12-01',issues:'Ancienne réunion',comment:'Conclusion obsolète'},
+      {id:'pdf-latest',date:'2026-12-11',issues:'Réglage de la découpe',operationId:'step-0',
+        comment:'Après les essais sur la ligne, le support est validé. Le suivi reprendra lundi.\nVérifier la stabilité durant la production.',
+        actions:[{text:'Contrôler la stabilité du support après redémarrage',actor:'Élodie Martin',targetWeek:'2026-W51'},
+          {text:'Action terminée à exclure',actor:'Élodie Martin',targetWeek:'2026-W51',completed:true},
+          {text:'Action de cette semaine à exclure',actor:'Élodie Martin',targetWeek:'2026-W50'}],
+        additionalProblems:[{id:'pdf-empty',issues:'Titre sans conclusion',operationId:'step-1',comment:'   '}]}
+    ]},
+  {id:'PDF-EMPTY',name:'Presse sans relevé',perimeter:'creil',meetings:[
+    {id:'pdf-empty-meeting',date:'2026-12-10',issues:'Essai de la presse',comment:'Consigne confirmée.'}
+  ]},
+  {id:'PDF-VIRY',name:'Ligne Viry confidentielle',perimeter:'viry',meetings:[
+    {id:'pdf-viry-meeting',date:'2026-12-11',issues:'Sujet Viry',comment:'Conclusion Viry',
+      actions:[{text:'Tâche Viry',actor:'Autre personne',targetWeek:'2026-W51'}]}
+  ]}
+]};
 let reads = [], writes = [], failRead = false, failWrite = false;
 let origin;
 const server = http.createServer(async (req, res) => {
@@ -61,8 +81,11 @@ const server = http.createServer(async (req, res) => {
       } else {
         reads.push(req.headers['cache-control']);
         if (failRead) { res.writeHead(503, {'content-type':'application/json'}); res.end('{}'); return; }
-        response = [{data:fixture,updated_at:revision}];
+        response = [{data:req.headers.authorization === 'Bearer report' ? reportFixture : fixture,updated_at:revision}];
       }
+    }
+    if (uri.pathname.endsWith('toolmanager_weekly_production_readings') && uri.searchParams.get('project_id') === 'eq.PDF-CREIL') {
+      response = [{id:1,reference:'ST24-A',quantity:0,recorded_at:'2026-12-11T09:30:00Z'},{id:2,reference:'ST24-B',quantity:2450,recorded_at:'2026-12-10'}];
     }
     res.setHeader('content-type','application/json');
     res.end(JSON.stringify(response));
@@ -115,6 +138,42 @@ async function tap(page, locator) {
   });
   assert(hit, 'Mobile button must be tappable at ' + JSON.stringify({x,y,details}));
   await page.touchscreen.tap(x,y);
+}
+
+async function checkWeeklyExport(browser) {
+  const {context,page} = await open(browser,'report',{acceptDownloads:true});
+  try {
+    await page.clock.setFixedTime(new Date('2026-12-12T10:00:00Z'));
+    await page.locator('#authBackdrop').waitFor({state:'hidden'});
+    await page.getByRole('button',{name:'Suivi hebdomadaire',exact:true}).click();
+    assert.equal(await page.locator('[data-weekly-filter-week]').count(),0);
+    await page.getByRole('button',{name:'Périmètre Creil',exact:true}).click();
+    await page.evaluate(() => {
+      const download = window.WeeklyReportPdf.download;
+      window.WeeklyReportPdf.download = report => { window.recordedWeeklyReport = report; return download(report); };
+    });
+    await page.getByRole('button',{name:/Exporter le compte rendu/}).click();
+    const exportDialog = page.getByRole('dialog',{name:'Exporter le compte rendu hebdomadaire'});
+    assert.equal(await exportDialog.getByRole('combobox').count(),0);
+    const [download] = await Promise.all([page.waitForEvent('download'),exportDialog.getByRole('button',{name:'Télécharger le PDF'}).click()]);
+    assert.equal(download.suggestedFilename(),'EXPEDIT-Compte-rendu-2026-W50.pdf');
+    const pdfPath = await download.path();
+    assert.equal((await fs.readFile(pdfPath)).subarray(0,8).toString(),'%PDF-1.4');
+    if (process.env.TM_WEEKLY_REPORT_SAMPLE) await download.saveAs(process.env.TM_WEEKLY_REPORT_SAMPLE);
+    const report = await page.evaluate(() => window.recordedWeeklyReport);
+    assert.equal(report.scope,'Périmètre Creil');
+    assert.equal(report.nextWeek,'2026-W51');
+    assert.deepEqual(report.groups.map(group=>group.key),['creil']);
+    const [subject, withoutReadings] = report.groups[0].subjects;
+    assert.equal(subject.schema.length,7);
+    assert.deepEqual(subject.schema[0].openProblems,['N° 1']);
+    assert.equal(subject.conclusions.length,1);
+    assert.equal(subject.conclusions[0].title,'Réglage de la découpe');
+    assert.equal(subject.readings[0][1],'0 pièces');
+    assert.equal(subject.readings[0][2],'11/12/2026 · 10:30');
+    assert.equal(withoutReadings.readings.length,0);
+    assert.deepEqual(report.actions,[{actor:'Élodie Martin',subject:subject.name,action:'Contrôler la stabilité du support après redémarrage'}]);
+  } finally { await context.close(); }
 }
 
 async function checkUpdate(page, admin = false) {
@@ -177,6 +236,7 @@ async function checkUpdate(page, admin = false) {
   await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
   origin = 'http://127.0.0.1:' + server.address().port;
   const browser = await chromium.launch({channel:process.env.TM_BROWSER_CHANNEL || 'msedge'});
+  await checkWeeklyExport(browser);
   try {
     const desk = await open(browser,'admin',{viewport:{width:1366,height:900}});
     await desk.page.waitForFunction(() => window.MoldCloud.getRole() === 'admin');
@@ -244,15 +304,9 @@ async function checkUpdate(page, admin = false) {
     await desk.page.getByRole('button',{name:/MAC-102/}).click();
     await desk.page.locator('#pageTitle').getByText('Machine de frappe de recette',{exact:true}).waitFor();
     await desk.page.locator('#nav [data-view="reports"]').click();
-    const weekFilter = desk.page.locator('[data-weekly-filter-week]');
     const openDateEditor = () => desk.page.getByRole('button',{name:/Modifier la date de réunion de Sujet de recette/}).click();
     const dateEditor = desk.page.getByRole('dialog',{name:/Modifier la date de réunion/});
     const dateInput = dateEditor.locator('[name="date"]');
-    await weekFilter.selectOption('2026-W49');
-    await openDateEditor();
-    assert.equal(await dateInput.getAttribute('max'),'2026-12-06');
-    await dateEditor.getByRole('button',{name:'Annuler',exact:true}).click();
-    await weekFilter.selectOption('');
     await desk.page.clock.setFixedTime(new Date('2026-12-11T12:00:00Z'));
     await openDateEditor();
     assert.equal(await dateInput.getAttribute('max'),null);

@@ -41,7 +41,7 @@
     return new Blob(chunks, {type: 'application/pdf'});
   }
 
-  async function build(report, loadPhoto) {
+  function build(report) {
     const canvas = document.createElement('canvas');
     canvas.width = width * scale;
     canvas.height = height * scale;
@@ -67,7 +67,7 @@
       context.fillRect(0, 0, width, 8);
       text('EXPEDIT TOOLMANAGER', margin, 37, 10, true, green);
       text('Compte rendu hebdomadaire', margin, 66, 23, true);
-      text(report.week, margin, 90, 13, true, green);
+      text(`${report.week}  ·  ${report.scope}`, margin, 90, 12, true, green);
       rule(103);
       y = 124;
     }
@@ -81,10 +81,8 @@
     function ensure(space) {
       if (y + space > height - 58) { sealPage(); newPage(); }
     }
-    function lines(value, size, bold = false, color = ink, indent = 0) {
+    function wrap(value, available, size, bold = false) {
       font(size, bold);
-      const available = width - margin * 2 - indent;
-      const step = size + 5;
       const output = [];
       for (const paragraph of String(value).replace(/\r/g, '').split('\n')) {
         let line = '';
@@ -101,26 +99,91 @@
         }
         output.push(line.trimEnd());
       }
-      for (const line of output) {
+      return output;
+    }
+    function lines(value, size, bold = false, color = ink, indent = 0) {
+      const step = size + 5;
+      for (const line of wrap(value, width - margin * 2 - indent, size, bold)) {
         ensure(step);
         text(line, margin + indent, y, size, bold, color);
         y += step;
       }
     }
-    async function photo(attachment) {
-      const bitmap = await loadPhoto(attachment).catch(() => null);
-      if (!bitmap || !bitmap.width || !bitmap.height) {
-        lines(`Image indisponible (${attachment.name || 'photo'})`, 9, false, muted, 12);
-        return;
+    function schema(operations) {
+      const gap = 18;
+      const perRow = 4;
+      const cardWidth = (width - margin * 2 - gap * (perRow - 1)) / perRow;
+      const rows = [];
+      for (let i = 0; i < operations.length; i += perRow) {
+        rows.push(operations.slice(i, i + perRow).map(operation => {
+          const names = wrap(operation.name, cardWidth - 14, 11, true);
+          const refs = operation.openProblems.length
+            ? wrap(operation.openProblems.join(' · '), cardWidth - 14, 9, true)
+            : ['Sans problème'];
+          return {...operation, names, refs, cardHeight:28 + names.length * 14 + refs.length * 12};
+        }));
       }
-      try {
-        const ratio = Math.min(300 / bitmap.width, 168 / bitmap.height, 1);
-        const imageHeight = bitmap.height * ratio;
-        ensure(imageHeight + 22);
-        context.drawImage(bitmap, margin + 12, y, bitmap.width * ratio, imageHeight);
-        y += imageHeight + 14;
-        if (attachment.name) lines(attachment.name, 9, false, muted, 12);
-      } finally { bitmap.close?.(); }
+      const rowHeight = row => Math.max(...row.map(card => card.cardHeight));
+      ensure(rowHeight(rows[0]) + 45);
+      lines('Schéma cinématique', 12, true, green);
+      for (const [rowIndex, row] of rows.entries()) {
+        const cardHeight = rowHeight(row);
+        ensure(cardHeight + 22);
+        if (rowIndex) {
+          text('↓ Suite du schéma', margin, y, 9, true, muted);
+          y += 14;
+        }
+        for (const [column, operation] of row.entries()) {
+          const x = margin + column * (cardWidth + gap);
+          const active = operation.openProblems.length > 0;
+          const color = active ? '#8b2a25' : green;
+          context.fillStyle = active ? '#fbe5e1' : '#e5f1e8';
+          context.fillRect(x, y, cardWidth, cardHeight);
+          text(operation.label, x + 7, y + 13, 9, true, color);
+          operation.names.forEach((name, i) => text(name, x + 7, y + 28 + i * 14, 11, true));
+          operation.refs.forEach((ref, i) => text(ref, x + 7, y + 28 + operation.names.length * 14 + i * 12, 9, true, color));
+          if (column < row.length - 1) text('→', x + cardWidth + 3, y + cardHeight / 2 + 4, 12, true, green);
+        }
+        y += cardHeight + 8;
+      }
+      y += 8;
+    }
+
+    function table(headers, columns, rows) {
+      const step = 14;
+      const end = height - 58;
+      const wrapped = rows.map(row => row.map((value, index) => wrap(value, columns[index] - 14, 10)));
+      function tableRow(cells, offset, count, background, bold) {
+        const rowHeight = count * step + 10;
+        context.fillStyle = background;
+        context.fillRect(margin, y, width - margin * 2, rowHeight);
+        let x = margin;
+        cells.forEach((cell, index) => {
+          cell.slice(offset, offset + count).forEach((value, line) =>
+            text(value, x + 7, y + 15 + line * step, 10, bold, bold ? green : ink));
+          x += columns[index];
+        });
+        y += rowHeight;
+        rule(y);
+      }
+      function header() {
+        const cells = headers.map((value, index) => wrap(value, columns[index] - 14, 10, true));
+        tableRow(cells, 0, Math.max(...cells.map(cell => cell.length)), '#e3efe7', true);
+      }
+      ensure(34 + Math.min(Math.max(...wrapped[0].map(cell => cell.length)), 3) * step);
+      header();
+      wrapped.forEach((cells, index) => {
+        const count = Math.max(...cells.map(cell => cell.length));
+        if (index && count * step + 10 < 250 && y + count * step + 10 > end) { sealPage(); newPage(); header(); }
+        for (let offset = 0; offset < count;) {
+          const available = Math.floor((end - y - 10) / step);
+          if (available < 1) { sealPage(); newPage(); header(); continue; }
+          const part = Math.min(count - offset, available);
+          tableRow(cells, offset, part, index % 2 ? '#f4f8f5' : '#fff', false);
+          offset += part;
+        }
+      });
+      y += 13;
     }
 
     newPage();
@@ -130,41 +193,45 @@
       lines(group.label, 17, true, green);
       rule(y - 9);
       y += 4;
-      if (!group.meetings.length) lines('Aucun compte rendu enregistré pour cette semaine.', 10, false, muted);
-      for (const meeting of group.meetings) {
-        ensure(85);
-        lines(meeting.subject, 14, true);
-        lines(`Réunion du ${meeting.date}`, 10, true, green);
-        lines(`Participants : ${meeting.attendees.join(', ') || 'Non renseignés'}`, 10, false, muted);
+      for (const subject of group.subjects) {
+        ensure(subject.schema.length ? 148 : 100);
+        lines(subject.name, 14, true);
+        if (subject.date) lines(`Compte rendu du ${subject.date}`, 10, false, muted);
         y += 4;
-        if (!meeting.problems.length) lines('Aucun problème renseigné.', 10, false, muted);
-        for (const [index, problem] of meeting.problems.entries()) {
-          ensure(58);
-          lines(`Problème ${index + 1} · ${problem.title || 'Sans intitulé'}`, 11, true);
-          for (const field of problem.fields) {
-            if (!field.value && !field.photos.length) continue;
-            ensure(field.value ? 32 : 208);
-            lines(field.label, 9, true, green, 12);
-            if (field.value) lines(field.value, 10, false, ink, 12);
-            for (const attachment of field.photos) await photo(attachment);
+        if (subject.schema.length) schema(subject.schema);
+        if (subject.conclusions.length) {
+          ensure(66);
+          lines('Conclusions des points de discussion', 12, true, green);
+          for (const problem of subject.conclusions) {
+            ensure(45);
+            lines(`${problem.number} · ${problem.title}`, 11, true);
+            lines(problem.conclusion, 10, false, ink, 10);
+            y += 5;
           }
-          y += 7;
+        }
+        if (subject.readings.length) {
+          ensure(89);
+          lines('Relevés de production', 12, true, green);
+          table(['Référence', 'Quantité produite', 'Date et heure'], [190, 145, width - margin * 2 - 335], subject.readings);
         }
         y += 9;
       }
+    }
+    ensure(108);
+    lines('Actions à réaliser la semaine prochaine', 15, true, green);
+    lines(`${report.nextWeek}  ·  du ${report.nextPeriod}`, 10, true, muted);
+    if (report.actions.length) {
+      table(['Responsable', 'Sujet', 'Action à réaliser'], [119, 131, width - margin * 2 - 250],
+        report.actions.map(item => [item.actor, item.subject, item.action]));
+    } else {
+      lines('Aucune action à réaliser pour cette semaine.', 10, false, muted);
     }
     sealPage();
     return encodePdf(pages);
   }
 
-  async function download(report, photoUrl) {
-    const pdf = await build(report, async attachment => {
-      const url = await photoUrl(attachment.path);
-      if (!url) return null;
-      const response = await fetch(url);
-      if (!response.ok) return null;
-      return createImageBitmap(await response.blob());
-    });
+  function download(report) {
+    const pdf = build(report);
     const url = URL.createObjectURL(pdf);
     const link = document.createElement('a');
     link.href = url;
