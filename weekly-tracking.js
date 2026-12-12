@@ -151,6 +151,9 @@
     .weekly-action-list {display:grid;gap:8px;margin:0 0 8px;padding-left:18px;min-width:150px}
     .weekly-action-list li::marker {font-weight:700;color:#155740}
     .weekly-action-list .weekly-actor-role {white-space:normal}
+    .weekly-action-line {display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,260px),1fr));gap:8px 18px}
+    .weekly-action-comment {min-width:0;white-space:pre-wrap;overflow-wrap:anywhere}
+    .weekly-action-comment button {display:block;margin-top:3px}
     .weekly-action-week {display:table;max-width:100%;margin-top:5px;padding:4px 8px;border:1px solid #a9ccba;border-radius:8px;background:#e1f1e8;color:#11452f;font-weight:700;line-height:1.35;white-space:normal}
     .weekly-action-week[data-unset] {border-color:#d6dfda;background:#f1f4f2;color:#43554c}
     .weekly-action-state {display:inline-block;margin:4px 0 0;padding:2px 6px;border-radius:6px;background:#fde7e5;color:#8f2924;font-size:11px;font-weight:700;white-space:nowrap}
@@ -1575,14 +1578,42 @@
 
   function actionCell(problem, project, editable) {
     const actions = actionsFor(problem);
-    const items = actions.map(action => {
+    const items = actions.map((action, index) => {
       const assigned = actionActors(action).map(name => {
         const labels = roles.filter(([key]) => personKey(project[key]) === personKey(name)).map(([, label]) => label);
         return labels.length ? `${name} (${labels.join(' · ')})` : name;
       });
-      return `<li>${escape(action.text || '—')}<span class="sub weekly-actor-role">${escape(assigned.join(', ') || 'Non attribué')}</span><span class="weekly-action-week"${action.targetWeek ? '' : ' data-unset'}>Semaine cible : ${escape(action.targetWeek || 'Non définie')}</span>${actionState(action)}</li>`;
+      const comment = Boolean(action.comment?.trim());
+      const label = comment ? 'Modifier le commentaire' : '＋ Ajouter un commentaire';
+      return `<li><div class="weekly-action-line"><div>${escape(action.text || '—')}<span class="sub weekly-actor-role">${escape(assigned.join(', ') || 'Non attribué')}</span><span class="weekly-action-week"${action.targetWeek ? '' : ' data-unset'}>Semaine cible : ${escape(action.targetWeek || 'Non définie')}</span>${actionState(action)}</div>
+        ${comment || editable ? `<div class="weekly-action-comment">${comment ? meetingFieldMarkup(action, 'comment') : ''}${editable ? `<button type="button" class="relation-link" data-weekly-action-comment="${index}" aria-label="Action ${index + 1} · ${label}">${label}</button>` : ''}</div>` : ''}</div></li>`;
     }).join('');
     return `${items ? `<ol class="weekly-action-list">${items}</ol>` : ''}${editable ? `<button type="button" class="relation-link" data-weekly-edit-actions>${items ? 'Modifier les actions' : '＋ Ajouter une action'}</button>` : items ? '' : '—'}`;
+  }
+
+  function editActionComment(project, meeting, problemId, index) {
+    if (dialog.open || !canEdit() || !Number.isInteger(index) || index < 0) return;
+    const problem = problemIn(meeting, problemId);
+    const action = actionsFor(problem)[index];
+    if (!action) return;
+    const originalActions = problem.actions;
+    showForm(`Commentaire · Action ${index + 1}`, `<p class="sub">${escape(action.text || 'Action')}</p>
+      <label class="weekly-large-editor">Commentaire<textarea name="comment">${escape(action.comment)}</textarea></label>`, form => {
+      const current = problemIn(findProject(project.id)?.meetings?.find(item => item.id === meeting.id), problemId);
+      if (!current || current !== problem || current.actions !== originalActions) throw new Error('Cette action a changé. Rouvrez l’éditeur pour réessayer.');
+      const value = String(form.get('comment') || '').trim();
+      if (value === String(action.comment || '').trim()) return;
+      const next = {...action};
+      setMeetingText(next, 'comment', value);
+      current.actions = actionsFor(current).map((item, position) => position === index ? next : item);
+      try { save(); }
+      catch (error) {
+        if (originalActions === undefined) delete current.actions;
+        else current.actions = originalActions;
+        throw error;
+      }
+    });
+    dialog.querySelector('[name="comment"]').focus();
   }
 
   function editActions(project, meeting, problemId) {
@@ -1596,9 +1627,9 @@
     const updateSummary = row => {
       row.querySelector('[data-weekly-actor-summary]').textContent = selectedNames(row).join(', ') || 'Aucun acteur sélectionné';
     };
-    const rowHtml = (action = {}) => {
+    const rowHtml = (action = {}, sourceIndex = '') => {
       const currentActors = new Set(actionActors(action).map(personKey));
-      return `<fieldset data-weekly-action-row><legend></legend><label>Action<textarea name="actionText">${escape(action.text)}</textarea></label>
+      return `<fieldset data-weekly-action-row data-weekly-action-source="${sourceIndex}"><legend></legend><label>Action<textarea name="actionText">${escape(action.text)}</textarea></label>
         <details class="weekly-action-actors"><summary>Acteurs <span class="sub" data-weekly-actor-summary></span></summary>
           <div class="weekly-options" data-weekly-actor-options>${[...available].map(([key, name]) => checkbox(name, currentActors.has(key))).join('')}</div>
           <div class="weekly-action-actor-entry"><input type="text" data-weekly-actor-name aria-label="Nom d’un autre acteur" placeholder="Saisir un autre nom"><button type="button" class="link-btn" data-weekly-add-actor>Ajouter</button></div>
@@ -1606,10 +1637,11 @@
         <label class="weekly-action-completed"><input type="checkbox" name="actionCompleted"${action.completed === true ? ' checked' : ''}> Action terminée</label>
         <button type="button" class="link-btn" data-weekly-remove-action>Retirer cette action</button></fieldset>`;
     };
-    showForm('Actions et acteurs', `<div class="weekly-action-editor">${(previous.length ? previous : [{}]).map(rowHtml).join('')}</div><div><button type="button" class="link-btn" data-weekly-add-action>＋ Ajouter une action</button></div>`, () => {
+    showForm('Actions et acteurs', `<div class="weekly-action-editor">${previous.length ? previous.map((action, index) => rowHtml(action, index)).join('') : rowHtml()}</div><div><button type="button" class="link-btn" data-weekly-add-action>＋ Ajouter une action</button></div>`, () => {
       const actions = [...editor.querySelectorAll('[data-weekly-action-row]')].map(row => {
         const actors = uniqueActorNames([...selectedNames(row), row.querySelector('[data-weekly-actor-name]').value]);
-        return {text: row.querySelector('[name="actionText"]').value.trim(), actors, actor: actors[0] || '',
+        const source = row.dataset.weeklyActionSource;
+        return {...(source === '' ? {} : previous[Number(source)]), text: row.querySelector('[name="actionText"]').value.trim(), actors, actor: actors[0] || '',
           targetWeek: parseActionWeek(row.querySelector('[name="actionWeek"]').value), completed: row.querySelector('[name="actionCompleted"]').checked};
       });
       const isFilled = action => action.text || action.actors.length;
@@ -2469,6 +2501,14 @@
         const editor = content.querySelector('.weekly-cell-form [data-weekly-field-input]');
         if (editor) { editor.focus(); return; }
         expenseForm(project, expense.dataset.weeklyExpense);
+        return;
+      }
+      const actionComment = event.target.closest('[data-weekly-action-comment]');
+      if (actionComment) {
+        const editor = content.querySelector('.weekly-cell-form [data-weekly-field-input]');
+        if (editor) { editor.focus(); return; }
+        const meeting = project.meetings?.find(item => item.id === selectedMeetingId);
+        if (meeting && !pendingPhotoUploads.has(meeting.id)) editActionComment(project, meeting, actionComment.closest('[data-weekly-problem]')?.dataset.weeklyProblem, Number(actionComment.dataset.weeklyActionComment));
         return;
       }
       const actions = event.target.closest('[data-weekly-edit-actions]');

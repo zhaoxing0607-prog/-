@@ -281,6 +281,21 @@ async function checkUpdate(page, admin = false) {
     await comment.getByText('Commentaire du 11/12/2026',{exact:true}).waitFor();
     await desk.page.getByText('Synchronisé · Administrateur',{exact:true}).waitFor();
     assert.equal(writes.at(-1).data.weeklyTrackingProjects[0].meetings[0].commentDate,'2026-12-11');
+    const actionList = problemRow.locator('.weekly-action-list');
+    await actionList.getByRole('button',{name:/Action 1 · .*Ajouter un commentaire/}).click();
+    const actionCommentDialog = desk.page.getByRole('dialog',{name:'Commentaire · Action 1'});
+    await actionCommentDialog.getByRole('textbox',{name:'Commentaire'}).fill('Commentaire de la première action');
+    await actionCommentDialog.getByRole('button',{name:'Enregistrer',exact:true}).click();
+    const firstAction = actionList.locator(':scope > li').first();
+    await firstAction.getByText('Commentaire de la première action').waitFor();
+    await firstAction.getByText('Commentaire du 11/12/2026',{exact:true}).waitFor();
+    assert.equal(await actionList.locator(':scope > li').nth(1).locator('time').count(),0);
+    await problemRow.getByRole('button',{name:'Modifier les actions',exact:true}).click();
+    const editActions = desk.page.getByRole('dialog',{name:'Actions et acteurs'});
+    await editActions.locator('[name="actionText"]').first().fill('Action renommée');
+    await editActions.getByRole('button',{name:'Enregistrer',exact:true}).click();
+    await firstAction.getByText('Action renommée',{exact:false}).waitFor();
+    assert(await firstAction.getByText('Commentaire de la première action').isVisible());
     await desk.context.close();
 
     const phone = await open(browser,'admin',devices['iPhone 13']);
