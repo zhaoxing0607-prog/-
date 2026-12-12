@@ -1423,6 +1423,7 @@
   }
 
   const operationFlowStates = new Map([['unknown', 'À vérifier'], ['ok', 'Sans problème'], ['issue', 'Avec problème']]);
+  const operationFlowLabel = index => `Opération ${(index + 1) * 10}`;
   function operationFlowMarkup(project) {
     const operations = Array.isArray(project.operationFlow) ? project.operationFlow : [];
     const editable = canEdit();
@@ -1431,7 +1432,7 @@
       ${operations.length ? `<ol class="weekly-operation-flow-list" tabindex="0" aria-label="Ordre des opérations">${operations.map(({name, status}, index) => {
         const state = operationFlowStates.has(status) ? status : 'unknown';
         const tag = editable ? 'button' : 'div';
-        return `<li>${index ? '<span aria-hidden="true" class="weekly-operation-flow-arrow">→</span>' : ''}<${tag} class="weekly-operation-flow-node" data-status="${state}"${editable ? ` type="button" data-weekly-edit-operation-flow="${index}"` : ''}><small>Opération ${index + 1}</small><strong>${escape(name)}</strong><small>${operationFlowStates.get(state)}</small></${tag}></li>`;
+        return `<li>${index ? '<span aria-hidden="true" class="weekly-operation-flow-arrow">→</span>' : ''}<${tag} class="weekly-operation-flow-node" data-status="${state}"${editable ? ` type="button" data-weekly-edit-operation-flow="${index}"` : ''}><small>${operationFlowLabel(index)}</small><strong>${escape(name)}</strong><small>${operationFlowStates.get(state)}</small></${tag}></li>`;
       }).join('')}</ol>` : '<p class="sub">Aucune opération définie.</p>'}
     </section>`;
   }
@@ -1464,7 +1465,7 @@
     const form = dialog.querySelector('form');
     const rows = form.querySelector('[data-weekly-flow-rows]');
     const renumber = () => [...rows.children].forEach((item, index) => {
-      item.querySelector('legend').textContent = `Opération ${index + 1}`;
+      item.querySelector('legend').textContent = operationFlowLabel(index);
       item.querySelector('[data-weekly-flow-up]').disabled = index === 0;
       item.querySelector('[data-weekly-flow-down]').disabled = index === rows.children.length - 1;
     });

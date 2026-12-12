@@ -277,17 +277,19 @@ async function checkUpdate(page, admin = false) {
     await flowEditor.getByRole('button',{name:/Ajouter une opération/}).click();
     await flowRows.nth(1).locator('[name="operationName"]').fill('OP20 · Contrôle');
     await flowRows.nth(1).locator('[name="operationStatus"]').selectOption('issue');
+    assert.deepEqual(await flowRows.locator('legend').allTextContents(), ['Opération 10','Opération 20']);
     await flowEditor.getByRole('button',{name:'Enregistrer',exact:true}).click();
     await flow.getByText('Avec problème',{exact:true}).waitFor();
     const nodes = flow.locator('.weekly-operation-flow-node');
     assert.equal(await nodes.count(),2);
+    assert.deepEqual(await nodes.locator('small:first-child').allTextContents(), ['Opération 10','Opération 20']);
     assert(await nodes.nth(1).evaluate(b => b.closest('li').getBoundingClientRect().left > b.closest('li').previousElementSibling.getBoundingClientRect().left));
     assert.equal(await flow.locator('.weekly-operation-flow-arrow').count(),1);
     await nodes.nth(1).click();
     assert(await flowRows.nth(1).locator('[name="operationStatus"]').evaluate(s => s === document.activeElement));
     await flowRows.nth(1).getByRole('button',{name:/Monter/}).click();
     await flowEditor.getByRole('button',{name:'Enregistrer',exact:true}).click();
-    await flow.getByRole('button',{name:/Opération 1 OP20/}).waitFor();
+    await flow.getByRole('button',{name:/Opération 10 OP20/}).waitFor();
     await desk.page.getByText('Synchronisé · Administrateur',{exact:true}).waitFor();
     assert.deepEqual(writes.at(-1).data.weeklyTrackingProjects[0].operationFlow, [
       {name:'OP20 · Contrôle',status:'issue'}, {name:'OP10 · Découpe',status:'ok'},
