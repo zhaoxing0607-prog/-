@@ -43,7 +43,13 @@ const reportFixture = {...fixture, weeklyTrackingProjects:[
         comment:'Après les essais sur la ligne, le support est validé. Le suivi reprendra lundi.\nVérifier la stabilité durant la production.',
         actions:[{text:'Contrôler la stabilité du support après redémarrage',actor:'Élodie Martin',targetWeek:'2026-W51'},
           {text:'Action terminée à exclure',actor:'Élodie Martin',targetWeek:'2026-W51',completed:true},
-          {text:'Action de cette semaine à exclure',actor:'Élodie Martin',targetWeek:'2026-W50'}],
+          {text:'Action reportée terminée cette semaine',actor:'Élodie Martin',targetWeek:'2026-W49',completed:true,completedAt:'2026-12-09T12:00:00Z'},
+          {text:'Action terminée sans horodatage',actor:'Élodie Martin',targetWeek:'2026-W50',completed:true},
+          {text:'Action terminée la semaine précédente',actor:'Élodie Martin',targetWeek:'2026-W50',completed:true,completedAt:'2026-12-06T12:00:00Z'},
+          {text:'Action terminée lundi à Paris',actor:'Élodie Martin',targetWeek:'2026-W50',completed:true,completedAt:'2026-12-13T23:15:00Z'},
+          {text:'Valider les réglages de la semaine',actor:'Élodie Martin',targetWeek:'2026-W50'},
+          {text:'Reprendre les mesures en retard',actor:'Élodie Martin',targetWeek:'2026-W49'},
+          {text:'Planifier le contrôle de l’outil',actor:'Élodie Martin'}],
         additionalProblems:[{id:'pdf-empty',issues:'Titre sans conclusion',operationId:'step-1',comment:'   '}]}
     ]},
   {id:'PDF-EMPTY',name:'Presse sans relevé',perimeter:'creil',projectLead:'Luc Test',pilot:'Sophie Test',meetings:[
@@ -196,6 +202,11 @@ async function checkWeeklyExport(browser) {
     assert.equal(subject.readings[0][2],'11/12/2026 · 10:30');
     assert.equal(withoutReadings.readings.length,0);
     assert.deepEqual(report.actions,[{actor:'Élodie Martin',subject:subject.name,action:'Contrôler la stabilité du support après redémarrage'}]);
+    assert.equal(report.completedCount,2);
+    assert.equal(report.completedByTargetCount,1);
+    assert.deepEqual(report.remaining.map(({action,targetWeek})=>[action,targetWeek]),[
+      ['Reprendre les mesures en retard','2026-W49'],['Valider les réglages de la semaine','2026-W50'],['Planifier le contrôle de l’outil','']
+    ]);
 
     await page.getByRole('button',{name:'Préparer un e-mail',exact:true}).click();
     const chooser = page.getByRole('dialog',{name:'Préparer un e-mail'});
@@ -239,6 +250,8 @@ async function checkWeeklyExport(browser) {
     const attached = await page.evaluate(() => window.attachedWeeklyReport);
     assert.deepEqual(attached.groups.flatMap(group => group.subjects.map(item=>item.name)),['ST24 - Ligne de découpe','Presse sans relevé','Nouveau sujet sans compte rendu']);
     assert.deepEqual(attached.actions,report.actions);
+    assert.deepEqual(attached.remaining,report.remaining);
+    assert.equal(attached.completedCount,report.completedCount);
   } finally { await context.close(); }
 }
 
@@ -518,9 +531,12 @@ async function checkUpdate(page, admin = false) {
     await problemRow.getByRole('button',{name:'Modifier les actions',exact:true}).click();
     const editActions = desk.page.getByRole('dialog',{name:'Actions et acteurs'});
     await editActions.locator('[name="actionText"]').first().fill('Action renommée');
+    await editActions.locator('[name="actionCompleted"]').first().check();
     await editActions.getByRole('button',{name:'Enregistrer',exact:true}).click();
     await firstAction.getByText('Action renommée',{exact:false}).waitFor();
     assert(await firstAction.getByText('Commentaire de la première action').isVisible());
+    await desk.page.getByText('Synchronisé · Administrateur',{exact:true}).waitFor();
+    assert.equal(writes.at(-1).data.weeklyTrackingProjects[0].meetings[0].actions[0].completedAt,'2026-12-11T12:45:00.000Z');
     await desk.page.getByRole('button',{name:/Ajouter un point de discussion/}).click();
     await newPoint.getByRole('textbox',{name:'Point de discussion',exact:true}).fill('Deuxième problème ouvert : non-conformité de l’interaction entre le tissu et l’outil lorsque la ligne de fabrication redémarre avec la configuration de production habituelle');
     await newPointChoice.selectOption({label:'Opération 20 · Contrôle final'});

@@ -208,6 +208,25 @@
     }
 
     newPage();
+    lines('Synthèse des actions', 15, true, green);
+    const statWidth = (width - margin * 2 - 12) / 2;
+    const stats = [
+      [report.completedCount, 'Terminées cette semaine', report.week],
+      [report.actions.length, 'À terminer la semaine prochaine', report.nextWeek]
+    ];
+    stats.forEach(([count, label, week], index) => {
+      const x = margin + index * (statWidth + 12);
+      context.fillStyle = '#e5f1e8';
+      context.fillRect(x, y, statWidth, 55);
+      text(String(count), x + 11, y + 24, 21, true, green);
+      text(label, x + 11, y + 40, 10, true);
+      text(week, x + statWidth - 66, y + 20, 9, true, muted);
+    });
+    y += 71;
+    if (report.completedByTargetCount) {
+      const count = report.completedByTargetCount;
+      lines(`Dont ${count} sans date de clôture : comptée${count === 1 ? '' : 's'} selon la semaine cible.`, 9, false, muted);
+    }
     for (const group of report.groups) {
       ensure(78);
       y += 7;
@@ -236,6 +255,13 @@
         }
         y += 9;
       }
+    }
+    if (report.remaining.length) {
+      ensure(112);
+      lines('Autres actions non terminées', 15, true, green);
+      lines('Hors actions de la semaine prochaine, détaillées dans le tableau suivant.', 9, false, muted);
+      table(['Semaine cible', 'Responsable', 'Sujet', 'Action non terminée'], [82, 102, 110, width - margin * 2 - 294],
+        report.remaining.map(item => [item.targetWeek || 'Non planifiée', item.actor, item.subject, item.action]));
     }
     ensure(108);
     lines('Actions à réaliser la semaine prochaine', 15, true, green);

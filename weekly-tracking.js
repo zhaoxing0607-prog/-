@@ -1022,6 +1022,7 @@
     .find(item => Number.isFinite(utcDay(item.date)) && item.date <= end);
 
   async function exportReport(perimeter, date, {includeAllSubjects = false, subjects = projects()} = {}) {
+    const week = weekLabel(date);
     const [start, end] = weekBounds(date);
     const nextMonday = new Date(`${start}T00:00:00Z`);
     nextMonday.setUTCDate(nextMonday.getUTCDate() + 7);
@@ -1047,9 +1048,21 @@
         return conclusion ? [{number: discussionNumber(index), title: problem.issues || 'Sans intitulé',
           resolved: problemStateLabel(problem.problemState) === 'Terminé', conclusion}] : [];
       });
-      const actions = problems.flatMap(problem => actionsFor(problem).flatMap(action => {
-        if (action.completed === true || String(action.targetWeek ?? '').trim().toUpperCase() !== nextWeek) return [];
-        return [{actor: actionActors(action).join(', ') || 'Non attribué', subject: project.name, action: action.text || 'Action à préciser'}];
+      let completedCount = 0;
+      let completedByTargetCount = 0;
+      const pendingActions = problems.flatMap(problem => actionsFor(problem).flatMap(action => {
+        let targetWeek = '';
+        try { targetWeek = parseActionWeek(action.targetWeek); } catch { /* Treat invalid legacy weeks as unplanned. */ }
+        if (action.completed === true) {
+          const completedDate = productionDateTime(action.completedAt).date;
+          if (weekLabel(completedDate) === week) completedCount++;
+          else if (!completedDate && targetWeek === week) {
+            completedCount++;
+            completedByTargetCount++;
+          }
+          return [];
+        }
+        return [{actor: actionActors(action).join(', ') || 'Non attribué', subject: project.name, action: action.text || 'Action à préciser', targetWeek}];
       }));
       const history = cloud?.enabled && userId
         ? await cloud.listWeeklyProductionReadings(project.id).catch(() => { throw new Error(`Impossible de charger les relevés de production du sujet « ${project.name} ». Réessayez.`); })
@@ -1058,17 +1071,24 @@
         const {date, time} = productionDateTime(reading.recordedAt);
         return [reading.reference || '—', `${Number(reading.quantity).toLocaleString('fr-FR')} pièces`, [date && shortDate(date), time].filter(Boolean).join(' · ') || '—'];
       });
-      return {perimeter: project.perimeter, name: project.name, date: meeting ? meetingLabel(meeting) : '', schema, conclusions, readings, actions};
+      return {perimeter: project.perimeter, name: project.name, date: meeting ? meetingLabel(meeting) : '', schema, conclusions, readings,
+        pendingActions, completedCount, completedByTargetCount};
     }));
     if (userId && cloud.getUserId() !== userId) throw new Error('Votre session a changé. Relancez l’export.');
     for (const subject of selected) {
       if (!includeAllSubjects && !subject.schema.length && !subject.conclusions.length && !subject.readings.length) continue;
       (groups.find(group => group.key === subject.perimeter) || groups.at(-1))?.subjects.push(subject);
     }
-    const actions = selected.flatMap(subject => subject.actions)
-      .sort((a, b) => a.actor.localeCompare(b.actor, 'fr') || a.subject.localeCompare(b.subject, 'fr'));
-    return {week:weekLabel(date), scope:perimeters.get(perimeter) || 'Tous les périmètres',
-      nextWeek, nextPeriod, actions, groups:groups.filter(group => group.subjects.length)};
+    const pending = selected.flatMap(subject => subject.pendingActions);
+    const compareActors = (a, b) => a.actor.localeCompare(b.actor, 'fr') || a.subject.localeCompare(b.subject, 'fr');
+    const actions = pending.filter(item => item.targetWeek === nextWeek).sort(compareActors)
+      .map(({actor, subject, action}) => ({actor, subject, action}));
+    const remaining = pending.filter(item => item.targetWeek !== nextWeek)
+      .sort((a, b) => (a.targetWeek || 'Z').localeCompare(b.targetWeek || 'Z') || compareActors(a, b));
+    const completedCount = selected.reduce((total, item) => total + item.completedCount, 0);
+    const completedByTargetCount = selected.reduce((total, item) => total + item.completedByTargetCount, 0);
+    return {week, scope:perimeters.get(perimeter) || 'Tous les périmètres',
+      nextWeek, nextPeriod, actions, remaining, completedCount, completedByTargetCount, groups:groups.filter(group => group.subjects.length)};
   }
 
   function canPrepareWeeklyMail() {
@@ -2000,8 +2020,12 @@
       const actions = [...editor.querySelectorAll('[data-weekly-action-row]')].map(row => {
         const actors = uniqueActorNames([...selectedNames(row), row.querySelector('[data-weekly-actor-name]').value]);
         const source = row.dataset.weeklyActionSource;
-        return {...(source === '' ? {} : previous[Number(source)]), text: row.querySelector('[name="actionText"]').value.trim(), actors, actor: actors[0] || '',
+        const original = source === '' ? undefined : previous[Number(source)];
+        const next = {...original, text: row.querySelector('[name="actionText"]').value.trim(), actors, actor: actors[0] || '',
           targetWeek: parseActionWeek(row.querySelector('[name="actionWeek"]').value), completed: row.querySelector('[name="actionCompleted"]').checked};
+        if (next.completed && original?.completed !== true) next.completedAt = new Date().toISOString();
+        if (!next.completed) delete next.completedAt;
+        return next;
       });
       const isFilled = action => action.text || action.actors.length;
       if (actions.some(action => action.targetWeek && !isFilled(action))) throw new Error('Ajoutez un intitulé ou un acteur à chaque action ayant une semaine cible.');
