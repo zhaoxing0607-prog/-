@@ -1083,12 +1083,11 @@
     const compareActors = (a, b) => a.actor.localeCompare(b.actor, 'fr') || a.subject.localeCompare(b.subject, 'fr');
     const actions = pending.filter(item => item.targetWeek === nextWeek).sort(compareActors)
       .map(({actor, subject, action}) => ({actor, subject, action}));
-    const remaining = pending.filter(item => item.targetWeek !== nextWeek)
-      .sort((a, b) => (a.targetWeek || 'Z').localeCompare(b.targetWeek || 'Z') || compareActors(a, b));
+    const remainingThisWeek = pending.filter(item => item.targetWeek === week).sort(compareActors);
     const completedCount = selected.reduce((total, item) => total + item.completedCount, 0);
     const completedByTargetCount = selected.reduce((total, item) => total + item.completedByTargetCount, 0);
     return {week, scope:perimeters.get(perimeter) || 'Tous les périmètres',
-      nextWeek, nextPeriod, actions, remaining, completedCount, completedByTargetCount, groups:groups.filter(group => group.subjects.length)};
+      nextWeek, nextPeriod, actions, remainingThisWeek, completedCount, completedByTargetCount, groups:groups.filter(group => group.subjects.length)};
   }
 
   function canPrepareWeeklyMail() {

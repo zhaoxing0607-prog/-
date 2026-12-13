@@ -256,12 +256,13 @@
         y += 9;
       }
     }
-    if (report.remaining.length) {
-      ensure(112);
-      lines('Autres actions non terminées', 15, true, green);
-      lines('Hors actions de la semaine prochaine, détaillées dans le tableau suivant.', 9, false, muted);
-      table(['Semaine cible', 'Responsable', 'Sujet', 'Action non terminée'], [82, 102, 110, width - margin * 2 - 294],
-        report.remaining.map(item => [item.targetWeek || 'Non planifiée', item.actor, item.subject, item.action]));
+    if (report.remainingThisWeek.length) {
+      ensure(108);
+      lines('Actions non terminées cette semaine', 15, true, green);
+      lines(`Semaine cible : ${report.week}`, 10, true, muted);
+      table(['Responsable', 'Sujet', 'Action non terminée'], [119, 131, width - margin * 2 - 250],
+        report.remainingThisWeek.map(item => [item.actor, item.subject, item.action]));
+      y += 6;
     }
     ensure(108);
     lines('Actions à réaliser la semaine prochaine', 15, true, green);

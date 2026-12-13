@@ -49,6 +49,7 @@ const reportFixture = {...fixture, weeklyTrackingProjects:[
           {text:'Action terminée lundi à Paris',actor:'Élodie Martin',targetWeek:'2026-W50',completed:true,completedAt:'2026-12-13T23:15:00Z'},
           {text:'Valider les réglages de la semaine',actor:'Élodie Martin',targetWeek:'2026-W50'},
           {text:'Reprendre les mesures en retard',actor:'Élodie Martin',targetWeek:'2026-W49'},
+          {text:'Contrôle hors de la période du rapport',actor:'Élodie Martin',targetWeek:'2028-W51'},
           {text:'Planifier le contrôle de l’outil',actor:'Élodie Martin'}],
         additionalProblems:[{id:'pdf-empty',issues:'Titre sans conclusion',operationId:'step-1',comment:'   '}]}
     ]},
@@ -204,8 +205,8 @@ async function checkWeeklyExport(browser) {
     assert.deepEqual(report.actions,[{actor:'Élodie Martin',subject:subject.name,action:'Contrôler la stabilité du support après redémarrage'}]);
     assert.equal(report.completedCount,2);
     assert.equal(report.completedByTargetCount,1);
-    assert.deepEqual(report.remaining.map(({action,targetWeek})=>[action,targetWeek]),[
-      ['Reprendre les mesures en retard','2026-W49'],['Valider les réglages de la semaine','2026-W50'],['Planifier le contrôle de l’outil','']
+    assert.deepEqual(report.remainingThisWeek.map(({action,targetWeek})=>[action,targetWeek]),[
+      ['Valider les réglages de la semaine','2026-W50']
     ]);
 
     await page.getByRole('button',{name:'Préparer un e-mail',exact:true}).click();
@@ -250,8 +251,16 @@ async function checkWeeklyExport(browser) {
     const attached = await page.evaluate(() => window.attachedWeeklyReport);
     assert.deepEqual(attached.groups.flatMap(group => group.subjects.map(item=>item.name)),['ST24 - Ligne de découpe','Presse sans relevé','Nouveau sujet sans compte rendu']);
     assert.deepEqual(attached.actions,report.actions);
-    assert.deepEqual(attached.remaining,report.remaining);
+    assert.deepEqual(attached.remainingThisWeek,report.remainingThisWeek);
     assert.equal(attached.completedCount,report.completedCount);
+
+    await page.getByRole('button',{name:'Périmètre Viry',exact:true}).click();
+    await page.getByRole('button',{name:/Exporter le compte rendu/}).click();
+    const [withoutPending] = await Promise.all([page.waitForEvent('download'),exportDialog.getByRole('button',{name:'Télécharger le PDF'}).click()]);
+    const viryReport = await page.evaluate(() => window.recordedWeeklyReport);
+    assert.deepEqual(viryReport.remainingThisWeek,[]);
+    assert.equal(viryReport.actions.length,1);
+    if (process.env.TM_WEEKLY_REPORT_SAMPLE) await withoutPending.saveAs(process.env.TM_WEEKLY_REPORT_SAMPLE.replace(/\.pdf$/i,'-empty.pdf'));
   } finally { await context.close(); }
 }
 
