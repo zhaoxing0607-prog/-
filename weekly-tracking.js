@@ -19,10 +19,12 @@
   const addDiscussionPointLabel = 'Ajouter un point de discussion';
   const discussionSectionToggleLabel = collapsed => collapsed ? '▸ Déplier les points de discussion' : '▾ Replier les points de discussion';
   const meetingFields = [
-    ['issues', discussionPointsLabel], ['description', 'Description'], ['priority', 'Priorité'],
+    ['issues', discussionPointsLabel], ['operation', 'Opération'], ['description', 'Description'], ['priority', 'Priorité'],
     ['resolutionDueDate', 'Date de résolution prévue'], ['problemState', discussionPointStateLabel], ['analysis', 'Analyse'], ['solutions', 'Solution'],
-    ['comment', 'Commentaire']
+    ['comment', 'Conclusion']
   ];
+  const meetingEditorFields = meetingFields.filter(([key]) =>
+    ['issues', 'operation', 'priority', 'resolutionDueDate', 'problemState'].includes(key));
   const priorityOptions = ['Normale', 'Élevée', 'Urgente'];
   const defaultProblemState = 'En cours de résolution';
   const problemStates = ['Bloqué', defaultProblemState, 'Terminé'];
@@ -35,8 +37,8 @@
   ]);
   const meetingColumns = [...meetingFields.slice(0, -1), ['actions', 'Actions et acteurs'], meetingFields.at(-1)];
   const problemSummaryFields = meetingFields.filter(([key]) => ['priority', 'resolutionDueDate', 'problemState'].includes(key));
-  const problemColumns = meetingColumns.filter(([key]) => !problemSummaryFields.some(([summaryKey]) => key === summaryKey));
-  const problemKeys = [...meetingFields.map(([key]) => key), 'startedOn', 'progress', 'actions', 'action', 'actor', ...photoFields.values(), 'issuePhotos'];
+  const problemColumns = meetingColumns.filter(([key]) => key !== 'operation' && !problemSummaryFields.some(([summaryKey]) => key === summaryKey));
+  const problemKeys = [...meetingFields.map(([key]) => key), 'operationId', 'commentDate', 'conclusionUpdatedAt', 'startedOn', 'progress', 'actions', 'action', 'actor', ...photoFields.values(), 'issuePhotos'];
   const actionsFor = problem => Array.isArray(problem?.actions) ? problem.actions
     : (problem?.action || problem?.actor) ? [{text: problem.action || '', actor: problem.actor || ''}] : [];
   function uniqueActorNames(values) {
@@ -49,14 +51,13 @@
     return [...names.values()];
   }
   const actionActors = action => uniqueActorNames(Array.isArray(action.actors) ? action.actors : [action.actor]);
-  const hasProblemContent = problem => problemKeys.some(key => key !== 'startedOn' &&
+  const hasProblemContent = problem => problemKeys.some(key => !['operationId', 'startedOn', 'commentDate', 'conclusionUpdatedAt'].includes(key) &&
     (key === 'problemState' ? problemStateLabel(problem[key]) !== defaultProblemState || legacyActiveProblemStates.has(problem[key])
       : Array.isArray(problem[key]) ? problem[key].length > 0 : Boolean(problem[key])));
   const pendingPhotoUploads = new Set();
   window.ToolManagerUpdate?.addGuard(() => pendingPhotoUploads.size > 0);
   const pendingProjectReportDeletes = new Set();
   const photoTypes = ['image/jpeg', 'image/png', 'image/webp'];
-  const weeklyDocumentExtensions = ['pdf', 'doc', 'docx', 'xls', 'xlsx', 'ppt', 'pptx', 'txt', 'csv', 'zip', 'dwg'];
   const projectReportExtensions = ['pdf', 'doc', 'docx', 'xls', 'xlsx', 'ppt', 'pptx', 'txt', 'csv', 'jpg', 'jpeg', 'png', 'webp', 'tif', 'tiff'];
   const projectReportMaxSize = 10 * 1024 * 1024;
   const canManageProjectReports = () => canEdit() && Boolean(window.MoldCloud?.canManageAttachments?.());
@@ -148,11 +149,17 @@
     .weekly-timeline-tasks {margin:8px 0 0;padding-left:20px}
     .weekly-timeline-tasks li {white-space:pre-wrap;overflow-wrap:anywhere}
     .weekly-actor-role {display:block;margin-top:4px}
-    .weekly-problem-actions {display:grid;justify-items:start;gap:6px}
-    .weekly-problem-actions .weekly-remove-problem {color:#9b352e}
     .weekly-action-list {display:grid;gap:8px;margin:0 0 8px;padding-left:18px;min-width:150px}
     .weekly-action-list li::marker {font-weight:700;color:#155740}
     .weekly-action-list .weekly-actor-role {white-space:normal}
+    .weekly-action-line {display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,260px),1fr));gap:8px 18px}
+    .weekly-action-comment {min-width:0;white-space:pre-wrap;overflow-wrap:anywhere}
+    .weekly-action-comment-trigger {display:block;max-width:100%;margin-top:3px;text-align:left;white-space:pre-wrap;overflow-wrap:anywhere}
+    .weekly-action-comment-trigger[data-filled] {color:inherit;font-weight:400}
+    .weekly-action-comment-trigger[data-filled]:hover {background:#e2f0e8}
+    .weekly-action-comment-trigger:not([data-filled]) {min-inline-size:3rem;padding:4px 8px;border-bottom:1px dashed #9ab8a7}
+    @media (pointer:coarse) {.weekly-action-comment-trigger {min-block-size:44px}}
+    .weekly-action-comment .weekly-cell-form textarea {min-height:64px}
     .weekly-action-week {display:table;max-width:100%;margin-top:5px;padding:4px 8px;border:1px solid #a9ccba;border-radius:8px;background:#e1f1e8;color:#11452f;font-weight:700;line-height:1.35;white-space:normal}
     .weekly-action-week[data-unset] {border-color:#d6dfda;background:#f1f4f2;color:#43554c}
     .weekly-action-state {display:inline-block;margin:4px 0 0;padding:2px 6px;border-radius:6px;background:#fde7e5;color:#8f2924;font-size:11px;font-weight:700;white-space:nowrap}
@@ -170,12 +177,38 @@
     .weekly-options label {display:flex;align-items:baseline;gap:8px;overflow-wrap:anywhere}
     .weekly-dialog {width:min(760px,calc(100% - 28px));max-height:90dvh;padding:22px;border:1px solid #d9e5de;border-radius:16px;color:inherit}
     .weekly-dialog::backdrop {background:#102e25a8}
+    .weekly-operation-flow-list {display:flex;align-items:stretch;gap:26px;list-style:none;padding:6px 6px 10px;margin:0;overflow-x:auto}
+    .weekly-operation-flow-list li {position:relative;flex:0 0 min(230px,78vw);min-width:0;display:flex;flex-direction:column;gap:6px}
+    .weekly-operation-flow-arrow {position:absolute;inset-inline-start:-22px;top:50%;transform:translateY(-50%);color:#155740;font-weight:800}
+    .weekly-operation-flow-node {display:grid;align-content:center;gap:4px;width:100%;flex:1;min-height:84px;padding:8px 11px;text-align:left;border:1px solid #b9cec2;border-radius:9px;background:#fff;color:#155740;font:inherit;overflow-wrap:anywhere}
+    button.weekly-operation-flow-node {cursor:pointer}
+    button.weekly-operation-flow-node:hover {box-shadow:inset 0 0 0 1px #155740}
+    .weekly-operation-flow-node[data-status="ok"] {background:#e2f2e7;border-color:#a6d0b4}
+    .weekly-operation-flow-node[data-status="issue"] {background:#fae1dc;border-color:#eeaea1;color:#962c25}
+    .weekly-operation-flow-node small {font-size:11px;font-weight:650}
+    .weekly-operation-problems {display:flex;flex-wrap:wrap;gap:4px}
+    .weekly-operation-problems:empty {display:none}
+    .weekly-operation-problems > *,.weekly-problem-number {border:1px solid #b9cec2;border-radius:6px;padding:3px 6px;background:#fff;color:#155740;font-size:.8rem;font-weight:700}
+    button.weekly-operation-problem {cursor:pointer}
+    button.weekly-operation-problem:hover {background:#d5eadf}
+    .weekly-problem-number {display:inline-block;margin-bottom:4px}
+    .weekly-operation-flow-editor {display:grid;gap:10px}
+    .weekly-operation-flow-editor fieldset {min-width:0}
+    .weekly-operation-flow-editor-controls {display:flex;flex-wrap:wrap;gap:5px 12px}
+    .weekly-dialog:has(.weekly-large-editor) {width:min(920px,calc(100% - 24px))}
+    .weekly-form .weekly-large-editor textarea {min-height:min(310px,42dvh);font-size:16px;resize:vertical}
     .weekly-form {display:grid;gap:14px}
     .weekly-form input:not([type=checkbox]),.weekly-form textarea,.weekly-form select {width:100%;font:inherit;padding:8px;border:1px solid #c7d6ce;border-radius:8px}
     .weekly-form textarea {min-height:72px;resize:vertical}
     .weekly-actions {display:flex;flex-wrap:wrap;gap:8px;justify-content:flex-end}
-    .weekly-meeting-table {min-width:1080px}
-    .weekly-meeting-table td {vertical-align:top}
+    .weekly-meeting-table {display:block;width:100%;min-width:0}
+    .weekly-meeting-table thead {position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%)}
+    .weekly-meeting-table tbody {display:grid;gap:12px}
+    .weekly-meeting-table tbody > tr {display:block;border:1px solid #d9e5de;border-radius:10px;overflow:hidden}
+    .weekly-meeting-table tbody > tr > td {display:block;width:auto;min-width:0;white-space:normal;vertical-align:top}
+    .weekly-meeting-table td[data-weekly-problem-detail] {border-top:1px solid #d9e5de}
+    .weekly-meeting-table td[data-field-label][data-weekly-problem-detail]::before {content:attr(data-field-label);display:block;margin-bottom:4px;font-weight:700;color:#155740}
+    .weekly-comment-date {display:block;margin-top:8px;color:#51665a;font-size:12px}
     .weekly-meeting-card {min-width:0;grid-template-columns:minmax(0,1fr)}
     .weekly-meeting-card > * {min-width:0}
     .weekly-meeting-planning > h4 {margin:0;color:#123e2f;font-size:clamp(18px,1.5vw,22px);line-height:1.2}
@@ -249,8 +282,16 @@
     .weekly-problem-section-body {padding-top:10px}
     .weekly-problem-section-actions {display:flex;align-items:center;gap:12px;flex-wrap:wrap}
     .weekly-problem-section-body > .sub {margin:4px 0 10px}
-    .weekly-meeting-table td[data-field-label="${discussionPointsLabel}"] {background:#eaf4ee;white-space:normal}
+    .weekly-meeting-table td[data-field-label="${discussionPointsLabel}"] {background:#eaf4ee;white-space:normal;container:weekly-problem / inline-size}
     .weekly-problem-title > [data-weekly-note-text] {font-size:clamp(17px,1.4vw,21px);line-height:1.3;font-weight:750;color:#123e2f;white-space:pre-wrap}
+    .weekly-problem-identity {min-width:0}
+    .weekly-problem-operation {display:inline-flex;align-items:baseline;flex-wrap:wrap;gap:4px 8px;max-width:100%;margin-top:5px;padding:5px 10px;border:1px solid #63917b;border-radius:7px;background:#d5eadf;color:#124c36;font:inherit;font-weight:800;text-align:left;overflow-wrap:anywhere}
+    .weekly-problem-operation > small {font-size:10px;font-weight:800;letter-spacing:.07em;text-transform:uppercase}
+    button.weekly-problem-operation {cursor:pointer}
+    button.weekly-problem-operation:hover,.weekly-problem-operation:focus-visible {background:#bbdecd}
+    .weekly-problem-edit,.weekly-problem-delete {border:1px solid #63917b;border-radius:7px;min-height:40px;padding:6px 10px}
+    .weekly-problem-delete {border-color:#d6a39c;color:#9b352e}
+    .weekly-problem-delete:hover {background:#fde7e5}
     .weekly-problem-meta {display:grid;gap:8px;margin-top:12px;padding-top:10px;border-top:1px solid #d2e3d9;white-space:normal}
     .weekly-problem-meta[data-weekly-problem-detail][inert] {display:none}
     .weekly-problem-meta-label {display:block;margin-bottom:4px;font-size:11px;font-weight:700;color:#42574d}
@@ -265,11 +306,10 @@
     .weekly-week-filter {display:flex;align-items:center;gap:6px;color:#42574d;font-size:12px;font-weight:700}
     .weekly-week-filter select {min-height:36px;padding:4px 8px;border:1px solid #acc6b7;border-radius:8px;background:#fff;color:#155740;font:inherit}
     @media (min-width:761px) {
-      .weekly-meeting-table th:first-child {width:20%;min-width:180px}
-      .weekly-meeting-table tr[data-weekly-problem] > td {padding-block:18px}
-      .weekly-meeting-table th + th,
-      .weekly-meeting-table tr[data-weekly-problem] > td + td {border-left:1px solid #b9cec2}
-      .weekly-meeting-table tr[data-weekly-problem] + tr[data-weekly-problem] > td {border-top:2px solid #9db8aa}
+      .weekly-meeting-table tr[data-weekly-problem] > td {padding:14px 18px}
+      .weekly-meeting-table tr[data-weekly-problem] > td[data-field-label][data-weekly-problem-detail] {position:relative;padding-inline-start:185px}
+      .weekly-meeting-table td[data-field-label][data-weekly-problem-detail]::before {position:absolute;inset-inline-start:18px;inset-block-start:14px;max-width:145px}
+      .weekly-meeting-table .weekly-problem-meta {grid-template-columns:repeat(auto-fit,minmax(160px,1fr))}
     }
     .weekly-meeting-support {display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,360px),1fr));gap:10px;align-items:start}
     .weekly-meeting-support > section {min-width:0;padding:10px}
@@ -280,21 +320,29 @@
     .weekly-problem-toggle {display:inline-flex;align-items:center;justify-content:center;min-height:40px;inline-size:11.5rem;max-inline-size:100%;padding:6px 10px;border:1px solid #155740;border-radius:7px;background:#155740;color:#fff;font:inherit;font-weight:700;text-align:center;white-space:normal;cursor:pointer}
     .weekly-problem-toggle:hover {box-shadow:0 0 0 2px #b6d6c6}
     .weekly-problem-toggle:focus-visible {outline:2px solid #155740;outline-offset:3px}
-    .weekly-problem-row-controls {display:flex;flex-wrap:wrap;align-items:center;gap:8px 12px;max-width:100%;margin-top:8px}
-    .weekly-problem-row-controls .weekly-problem-toggle {margin:0}
-    .weekly-problem-row-state {display:grid;gap:3px;min-width:0}
-    .weekly-meeting-table tr[data-collapsed] .weekly-problem-row-controls {margin-top:0}
-    .weekly-meeting-table td[data-weekly-problem-detail][inert] {display:none}
+    .weekly-problem-row-controls {display:flex;flex-wrap:wrap;align-items:center;gap:8px 12px;min-width:0}
+    .weekly-problem-row-controls .weekly-problem-toggle {margin:0;inline-size:auto}
+    .weekly-problem-row-state {display:grid;gap:3px;min-width:0;flex:0 0 100%}
+    .weekly-meeting-table [data-weekly-problem-detail][inert] {display:none}
     .weekly-meeting-table tr[data-weekly-problem][data-collapsed] > td:first-child {padding-block:9px}
-    .weekly-meeting-table tr[data-collapsed] .weekly-problem-row-head {display:flex;align-items:center;justify-content:space-between;gap:12px}
+    .weekly-meeting-table .weekly-problem-row-head {display:grid;grid-template-columns:minmax(0,1fr);gap:10px 16px}
+    @container weekly-problem (min-width:46rem) {
+      .weekly-meeting-table .weekly-problem-row-head {grid-template-columns:minmax(0,1fr) max-content;align-items:center}
+      .weekly-problem-row-controls {flex-wrap:nowrap}
+      .weekly-problem-row-state {flex:0 0 10rem}
+      .weekly-problem-row-controls .weekly-problem-toggle {inline-size:10.5rem}
+    }
+    @container weekly-problem (max-width:26rem) {
+      .weekly-problem-row-controls .weekly-problem-toggle {flex:0 0 100%}
+    }
     .weekly-meeting-table tr[data-collapsed] .weekly-problem-title {min-width:0;overflow-wrap:anywhere}
     .weekly-meeting-table tr[data-collapsed] .weekly-problem-title > [data-weekly-note-text] {font-size:14px;white-space:normal}
-    .weekly-meeting-table tr[data-collapsed] .weekly-problem-row-head {flex-wrap:wrap}
     .weekly-meeting-table tr[data-collapsed] .weekly-problem-toggle {margin:0;max-width:100%}
     .weekly-meeting-table:has(tr[data-collapsed]):not(:has(tr[data-weekly-problem]:not([data-collapsed]))) {min-width:0}
     .weekly-meeting-table:has(tr[data-collapsed]):not(:has(tr[data-weekly-problem]:not([data-collapsed]))) thead {display:none}
     .weekly-meeting-note {min-width:130px;white-space:pre-wrap;overflow-wrap:anywhere}
     .weekly-meeting-note [data-weekly-note],.weekly-meeting-note[data-weekly-note] {cursor:text}
+    .weekly-meeting-note [data-weekly-note-text] {white-space:pre-wrap;overflow-wrap:anywhere}
     .weekly-meeting-note [data-weekly-note]:is(:hover,:focus-visible),.weekly-meeting-note[data-weekly-note]:is(:hover,:focus-visible) {background:#eef6f1}
     .weekly-priority {display:inline-block;border:1px solid transparent;border-radius:8px;padding:4px 8px;font-weight:750;line-height:1.3}
     .weekly-priority[data-tone="normal"] {background:#e2f2e7;border-color:#a6d0b4;color:#165636}
@@ -313,7 +361,6 @@
     .weekly-photos .weekly-document-link {display:inline-flex;gap:4px;padding:5px 7px;border-radius:6px;background:#e8f2ec;color:#155740}
     .weekly-document-link:not([href]) {opacity:.65}
     .weekly-photos img {display:block;width:88px;height:66px;object-fit:contain;border-radius:6px;background:#eef6f1}
-    .weekly-add-photos {display:block;margin-top:8px;text-align:left;white-space:normal}
     .weekly-project-link {text-align:left}
     .weekly-participants {display:grid;gap:4px;overflow-wrap:anywhere}
     .weekly-subject-date {display:inline-flex;align-items:center;flex-wrap:wrap;gap:6px}
@@ -325,6 +372,7 @@
     .weekly-perimeters button[aria-pressed=true] {background:#155740;border-color:#155740;color:white}
     .weekly-export-button {display:inline-flex;align-items:center;justify-content:center;gap:8px;min-height:42px;padding:8px 13px;font:inherit;font-size:13px;font-weight:700;border:1px solid #acc6b7;border-radius:8px;background:white;color:#155740;cursor:pointer}
     .weekly-export-button:hover {background:#edf6f0}
+    .weekly-form .weekly-mail-editor textarea {min-height:180px}
     .weekly-export-button span {font-size:10px;border-radius:4px;padding:3px 4px;background:#e0efe6;letter-spacing:.05em}
     .weekly-perimeter-label {display:block;margin-top:4px}
     .weekly-overview .weekly-subject-card {padding:0;overflow:hidden;min-width:0}
@@ -506,21 +554,28 @@
     });
   }
 
-  function editSubjectMeetingDate(project, meeting, week) {
+  function editSubjectMeetingDate(project, meeting, week = '') {
     const [start, end] = weekBounds(meeting.date);
+    const initialDate = meeting.date;
     showForm(`Modifier la date de réunion · ${escape(project.name)}`, `
-      <label>Date de réunion<input type="date" name="date" required value="${escape(meeting.date)}" min="${start}" max="${end}"></label>
-      <p class="sub">Semaine ${week} : du ${shortDate(start)} au ${shortDate(end)}.</p>`, form => {
+      <label>Date de réunion<input type="date" name="date" required value="${escape(initialDate)}"${week ? ` min="${start}" max="${end}"` : ''}></label>
+      ${week ? `<p class="sub">Semaine ${week} : du ${shortDate(start)} au ${shortDate(end)}.</p>` :
+        '<button type="button" class="link-btn" data-weekly-set-today>Aujourd’hui</button><p class="sub">La semaine du compte rendu suit la date choisie. Son contenu est conservé.</p>'}`, form => {
       const date = form.get('date');
-      if (weekLabel(date) !== week) throw new Error('Choisissez une date dans la semaine sélectionnée.');
+      const targetWeek = weekLabel(date);
+      if (targetWeek === '—') throw new Error('Choisissez une date valide.');
+      if (week && targetWeek !== week) throw new Error('Choisissez une date dans la semaine sélectionnée.');
       const current = findProject(project.id)?.meetings?.find(item => item.id === meeting.id);
-      if (!current || weekLabel(current.date) !== week) throw new Error('Ce compte rendu n’est plus disponible dans cette semaine.');
+      if (!current || current.date !== initialDate) throw new Error('Ce compte rendu a changé. Rouvrez l’éditeur pour réessayer.');
       const previousDate = current.date;
       if (date === previousDate) return;
       current.date = date;
       try { save(); }
       catch (error) { current.date = previousDate; throw error; }
     }, {success: 'Date de réunion mise à jour'});
+    dialog.querySelector('[data-weekly-set-today]')?.addEventListener('click', () => {
+      dialog.querySelector('[name="date"]').value = productionDateTime(new Date(), false).date;
+    });
   }
 
   function editWeek(week) {
@@ -591,11 +646,8 @@
     ].join(' ')).includes(query));
     const navigation = `<nav class="weekly-perimeters" aria-label="Filtrer par périmètre">${[['', 'Tous les périmètres'], ...perimeters].map(([key, label]) =>
       `<button type="button" data-weekly-perimeter="${key}" aria-pressed="${key === activePerimeter}">${label}</button>`).join('')}</nav>`;
-    const weeks = [...weekDates().keys()].sort().reverse().map(week =>
-      `<option value="${escape(week)}"${week === selectedWeek ? ' selected' : ''}>${escape(week)}</option>`).join('');
     const toolbar = `<div class="card weekly-overview-toolbar">${navigation}<div class="weekly-project-heading-actions">
-      <label class="weekly-week-filter">Semaine <select data-weekly-filter-week><option value="">Toutes</option>${weeks}</select></label>
-      ${selectedWeek && canEdit() ? `<button type="button" class="relation-link" data-weekly-edit-week="${escape(selectedWeek)}">Modifier la semaine</button>` : ''}
+      ${canPrepareWeeklyMail() ? '<button type="button" class="weekly-export-button" data-weekly-email>Préparer un e-mail</button>' : ''}
       <button type="button" class="weekly-export-button" data-weekly-export aria-label="Exporter le compte rendu hebdomadaire en PDF"><span aria-hidden="true">PDF</span> Exporter le compte rendu</button></div></div>`;
     const matches = listedSubjects().filter(({project}) => matchesProject(project));
     if (!matches.length) {
@@ -967,29 +1019,187 @@
     return true;
   }
 
-  function reportMeeting(project, meeting) {
-    const problems = problemsForMeeting(meeting).map(problem => ({
-      title: problem.issues,
-      fields: meetingColumns.filter(([key]) => key !== 'issues').map(([key, label]) => ({
-        label, value: key === 'actions' ? actionsFor(problem).map((action, index) => `${index + 1}. ${action.text || '—'} · Acteurs : ${actionActors(action).join(', ') || 'Non attribué'}${action.targetWeek ? ` · Semaine cible : ${action.targetWeek}` : ''}`).join('\n') : [
-          problem[key] || key === 'problemState' ? fieldDisplay(problem, key) : '',
-          ...(problem[photoFields.get(key)] || []).filter(file => file.path && isWeeklyDocument(file)).map(file => `Fichier joint : ${file.name || 'Document'}`)
-        ].filter(Boolean).join('\n'),
-        photos: (problem[photoFields.get(key)] || []).filter(photo => photo.path && !isWeeklyDocument(photo))
-      }))
-    })).filter(problem => problem.title || problem.fields.some(field => field.value || field.photos.length));
-    return {subject: project.name, date: meetingLabel(meeting), attendees: meeting.attendees || [], problems};
+  const weeklyReportMeeting = (project, end) => sortedMeetings(project)
+    .find(item => Number.isFinite(utcDay(item.date)) && item.date <= end);
+
+  async function exportReport(perimeter, date, {includeAllSubjects = false, subjects = projects()} = {}) {
+    const week = weekLabel(date);
+    const [start, end] = weekBounds(date);
+    const nextMonday = new Date(`${start}T00:00:00Z`);
+    nextMonday.setUTCDate(nextMonday.getUTCDate() + 7);
+    const nextDate = nextMonday.toISOString().slice(0, 10);
+    const nextWeek = weekLabel(nextDate);
+    const nextPeriod = weekBounds(nextDate).map(shortDate).join(' au ');
+    const groups = exportGroups.filter(([key]) => !perimeter || perimeter === key)
+      .map(([key, label]) => ({key, label, subjects: []}));
+    const cloud = window.MoldCloud;
+    const userId = cloud?.getUserId?.();
+    const source = subjects.filter(project => !perimeter || project.perimeter === perimeter);
+    const selected = await Promise.all(source.map(async project => {
+      const meeting = weeklyReportMeeting(project, end);
+      const problems = meeting ? problemsForMeeting(meeting) : [];
+      const operations = operationFlowEntries(project);
+      const groups = openOperationFlowProblems(operations, meeting);
+      const schema = operations.map(({id, name, index}) => ({
+        label: operationFlowLabel(index), name,
+        openProblems: (groups.get(id) || []).map(({index}) => discussionNumber(index))
+      }));
+      const conclusions = problems.flatMap((problem, index) => {
+        const conclusion = String(problem.comment ?? '').trim();
+        return conclusion ? [{number: discussionNumber(index), title: problem.issues || 'Sans intitulé',
+          resolved: problemStateLabel(problem.problemState) === 'Terminé', conclusion}] : [];
+      });
+      let completedCount = 0;
+      let completedByTargetCount = 0;
+      const pendingActions = problems.flatMap(problem => actionsFor(problem).flatMap(action => {
+        let targetWeek = '';
+        try { targetWeek = parseActionWeek(action.targetWeek); } catch { /* Treat invalid legacy weeks as unplanned. */ }
+        if (action.completed === true) {
+          const completedDate = productionDateTime(action.completedAt).date;
+          if (weekLabel(completedDate) === week) completedCount++;
+          else if (!completedDate && targetWeek === week) {
+            completedCount++;
+            completedByTargetCount++;
+          }
+          return [];
+        }
+        return [{actor: actionActors(action).join(', ') || 'Non attribué', subject: project.name, action: action.text || 'Action à préciser', targetWeek}];
+      }));
+      const history = cloud?.enabled && userId
+        ? await cloud.listWeeklyProductionReadings(project.id).catch(() => { throw new Error(`Impossible de charger les relevés de production du sujet « ${project.name} ». Réessayez.`); })
+        : actualProductionByProject.get(project.id) || [];
+      const readings = history.map(reading => {
+        const {date, time} = productionDateTime(reading.recordedAt);
+        return [reading.reference || '—', `${Number(reading.quantity).toLocaleString('fr-FR')} pièces`, [date && shortDate(date), time].filter(Boolean).join(' · ') || '—'];
+      });
+      return {perimeter: project.perimeter, name: project.name, date: meeting ? meetingLabel(meeting) : '', schema, conclusions, readings,
+        pendingActions, completedCount, completedByTargetCount};
+    }));
+    if (userId && cloud.getUserId() !== userId) throw new Error('Votre session a changé. Relancez l’export.');
+    for (const subject of selected) {
+      if (!includeAllSubjects && !subject.schema.length && !subject.conclusions.length && !subject.readings.length) continue;
+      (groups.find(group => group.key === subject.perimeter) || groups.at(-1))?.subjects.push(subject);
+    }
+    const pending = selected.flatMap(subject => subject.pendingActions);
+    const compareActors = (a, b) => a.actor.localeCompare(b.actor, 'fr') || a.subject.localeCompare(b.subject, 'fr');
+    const actions = pending.filter(item => item.targetWeek === nextWeek).sort(compareActors)
+      .map(({actor, subject, action}) => ({actor, subject, action}));
+    const remainingThisWeek = pending.filter(item => item.targetWeek === week).sort(compareActors);
+    const completedCount = selected.reduce((total, item) => total + item.completedCount, 0);
+    const completedByTargetCount = selected.reduce((total, item) => total + item.completedByTargetCount, 0);
+    return {week, scope:perimeters.get(perimeter) || 'Tous les périmètres',
+      nextWeek, nextPeriod, actions, remainingThisWeek, completedCount, completedByTargetCount, groups:groups.filter(group => group.subjects.length)};
   }
 
-  function exportReport(week) {
-    const groups = exportGroups.map(([key, label]) => ({key, label, meetings: []}));
-    for (const project of projects()) {
-      const group = groups.find(item => item.key === project.perimeter) || groups.at(-1);
-      for (const meeting of sortedMeetings(project)) {
-        if (weekLabel(meeting.date) === week) group.meetings.push(reportMeeting(project, meeting));
+  function canPrepareWeeklyMail() {
+    const cloud = window.MoldCloud;
+    return cloud?.enabled && cloud.getRole() === 'admin' && !!cloud.getUserId();
+  }
+
+  async function weeklyMailRecipients(subjects, date) {
+    const cloud = window.MoldCloud;
+    const [, end] = weekBounds(date);
+    const participants = subjects.flatMap(project => {
+      const meeting = weeklyReportMeeting(project, end);
+      return [...roles.map(([key]) => project[key]), ...(meeting?.attendees || []),
+        ...(meeting ? problemsForMeeting(meeting).flatMap(problem => actionsFor(problem).flatMap(actionActors)) : [])];
+    });
+    const names = new Map(participants.map(name => [personKey(name), String(name ?? '').trim()]).filter(([key]) => key));
+    if (!names.size) return {recipients:[], unavailable:[]};
+    const matchesByName = new Map();
+    for (const member of await cloud.listActiveMembers()) {
+      const key = personKey(member.display_name);
+      if (!names.has(key)) continue;
+      if (!matchesByName.has(key)) matchesByName.set(key, new Set());
+      matchesByName.get(key).add(member.user_id);
+    }
+    const uniqueId = key => matchesByName.get(key)?.size === 1 ? [...matchesByName.get(key)][0] : null;
+    const ids = [...names.keys()].map(uniqueId).filter(Boolean);
+    const addresses = new Map((await cloud.listWeeklyMailAddresses(ids)).map(item => [item.user_id, String(item.email || '').trim()]));
+    const recipients = [];
+    const unavailable = [];
+    const seen = new Set();
+    for (const [key, name] of names) {
+      const email = addresses.get(uniqueId(key)) || '';
+      if (!window.WeeklyReportEmail.validAddress(email)) unavailable.push(name);
+      else if (!seen.has(email.toLowerCase())) {
+        seen.add(email.toLowerCase());
+        recipients.push({name, email});
       }
     }
-    return {week, groups};
+    return {recipients, unavailable};
+  }
+
+  function showWeeklyMail() {
+    if (!canPrepareWeeklyMail() || dialog.open) return;
+    const cloud = window.MoldCloud;
+    const userId = cloud.getUserId();
+    const date = productionDateTime(new Date(), false).date;
+    const scopes = [['', 'Tous les périmètres'], ['creil', 'Creil'], ['viry', 'Viry']];
+    const subjectList = perimeter => projects().filter(project => !perimeter || project.perimeter === perimeter);
+    let draft;
+    showForm('Préparer un e-mail', `<label>Périmètre<select name="perimeter">
+      ${scopes.map(([key,label]) => `<option value="${key}"${activePerimeter === key ? ' selected' : ''}>${label}</option>`).join('')}
+      </select></label><p class="sub" data-weekly-mail-subject-count aria-live="polite"></p>
+      <p class="sub">Un seul compte rendu PDF et un seul brouillon pour le périmètre sélectionné.</p>`, async form => {
+      const perimeter = form.get('perimeter');
+      if (!scopes.some(([key]) => key === perimeter)) throw new Error('Choisissez un périmètre.');
+      const subjects = structuredClone(subjectList(perimeter));
+      if (!subjects.length) throw new Error('Aucun sujet dans ce périmètre.');
+      if (!canPrepareWeeklyMail() || cloud.getUserId() !== userId) throw new Error('Votre session a changé. Relancez la préparation.');
+      const from = String(cloud.getMember()?.email || cloud.getUserEmail()).trim();
+      if (!window.WeeklyReportEmail.validAddress(from)) throw new Error('Aucune adresse d’expéditeur valide pour votre compte.');
+      const contacts = await weeklyMailRecipients(subjects, date);
+      if (!canPrepareWeeklyMail() || cloud.getUserId() !== userId) throw new Error('Votre session a changé. Relancez la préparation.');
+      if (!contacts.recipients.length) throw new Error('Aucun intervenant de ce périmètre n’a d’adresse e-mail disponible.');
+      const report = await exportReport(perimeter, date, {includeAllSubjects:true, subjects});
+      if (!canPrepareWeeklyMail() || cloud.getUserId() !== userId) throw new Error('Votre session a changé. Relancez la préparation.');
+      draft = {report, from, ...contacts};
+    }, {readOnly:true, submitLabel:'Continuer', success:'', lockDuringSave:true, afterSave:() => editWeeklyMail(draft, userId)});
+    const chooser = dialog.querySelector('form');
+    const scope = chooser.elements.namedItem('perimeter');
+    const summary = chooser.querySelector('[data-weekly-mail-subject-count]');
+    const updateSubjects = () => {
+      const count = subjectList(scope.value).length;
+      summary.textContent = count > 1 ? `${count} sujets inclus dans le compte rendu.`
+        : count === 1 ? '1 sujet inclus dans le compte rendu.' : 'Aucun sujet dans ce périmètre.';
+    };
+    scope.addEventListener('change', updateSubjects);
+    updateSubjects();
+  }
+
+  function editWeeklyMail({report, from, recipients, unavailable}, userId) {
+    const email = window.WeeklyReportEmail;
+    const name = report.scope;
+    const stem = `Compte-rendu-${report.week}-${email.safeFilename(name).slice(0, 60)}`;
+    const pdfName = `${stem}.pdf`;
+    const body = 'Bonjour,\n\nVeuillez trouver ci-joint le compte rendu de cette semaine ainsi que le planning prévisionnel des actions pour la semaine prochaine.\n\nCordialement,';
+    showForm('Brouillon du compte rendu', `<div class="weekly-mail-editor weekly-stack">
+      <p class="sub">Expéditeur : ${escape(from)}. Aucun e-mail ne sera envoyé depuis ToolManager.</p>
+      <p class="sub">Tous les destinataires cochés recevront le PDF complet : ${escape(name)}.</p>
+      <fieldset><legend>Destinataires</legend><div class="weekly-options">${recipients.map(({name, email}) =>
+        checklistOption('recipient', email, `${name} · ${email}`, true)).join('')}</div>
+        ${unavailable.length ? `<p class="sub">Adresse indisponible : ${escape(unavailable.join(', '))}.</p>` : ''}</fieldset>
+      <label>Objet<input name="subject" required maxlength="250" value="${escape(`Compte rendu ${report.week} - ${name}`.slice(0, 250))}"></label>
+      <label>Message<textarea name="message" required>${escape(body)}</textarea></label>
+      <p class="sub">PDF joint automatiquement : <strong>${escape(pdfName)}</strong></p>
+      <label>Ajouter des pièces jointes<input type="file" name="extraAttachments" multiple></label>
+      <p class="sub">Ouvrez le fichier .eml téléchargé dans Thunderbird pour vérifier et envoyer le message.</p>
+    </div>`, async form => {
+      const sessionMatches = () => canPrepareWeeklyMail() && window.MoldCloud.getUserId() === userId;
+      if (!sessionMatches()) throw new Error('Votre session a changé. Relancez la préparation.');
+      const allowed = new Set(recipients.map(item => item.email));
+      const selected = [...new Set(form.getAll('recipient'))];
+      if (!selected.length || selected.some(value => !allowed.has(value))) throw new Error('Sélectionnez au moins un destinataire de ce périmètre.');
+      const subject = String(form.get('subject') || '').trim();
+      const message = String(form.get('message') || '').trim();
+      if (!subject || !message) throw new Error('Renseignez l’objet et le message.');
+      const pdf = new File([await window.WeeklyReportPdf.build(report)], pdfName, {type:'application/pdf'});
+      const attachments = [pdf, ...form.getAll('extraAttachments').filter(file => file.name)];
+      const blob = await email.build({from, recipients:selected, subject, body:message, attachments});
+      if (!sessionMatches()) throw new Error('Votre session a changé. Relancez la préparation.');
+      email.download(blob, stem);
+    }, {readOnly:true, submitLabel:'Télécharger le brouillon', success:'Brouillon téléchargé', lockDuringSave:true});
   }
 
   function projectReportSection(project) {
@@ -1067,18 +1277,12 @@
   }
 
   function showWeeklyExport() {
-    const datesByWeek = weekDates();
-    const todayDate = today();
-    if (!datesByWeek.has(weekLabel(todayDate))) datesByWeek.set(weekLabel(todayDate), todayDate);
-    const choices = [...datesByWeek.keys()].sort().reverse().map(week => {
-      const [start, end] = weekBounds(datesByWeek.get(week));
-      return `<option value="${week}"${selectedWeek === week ? ' selected' : ''}>${week} · ${shortDate(start)} au ${shortDate(end)}</option>`;
-    }).join('');
-    showForm('Exporter le compte rendu hebdomadaire', `<label>Semaine à exporter<select name="week" required>${choices}</select></label>`, async form => {
-      const week = form.get('week');
-      if (!datesByWeek.has(week)) throw new Error('Sélectionnez une semaine.');
-      await window.WeeklyReportPdf.download(exportReport(week), path => window.MoldCloud?.pannePhotoUrl?.(path));
-    }, {readOnly: true, submitLabel: 'Télécharger le PDF', success: 'PDF téléchargé'});
+    const perimeter = activePerimeter;
+    const date = productionDateTime(new Date(), false).date;
+    showForm('Exporter le compte rendu hebdomadaire',
+      `<p><strong>Périmètre :</strong> ${escape(perimeters.get(perimeter) || 'Tous les périmètres')}</p><p class="sub">Le PDF reprend le dernier compte rendu disponible de chaque sujet et les actions prévues pour la semaine prochaine.</p>`,
+      async () => window.WeeklyReportPdf.download(await exportReport(perimeter, date)),
+      {readOnly:true, submitLabel:'Télécharger le PDF', success:'PDF téléchargé', lockDuringSave:true});
   }
 
   const euroCurrency = new Intl.NumberFormat('fr-FR', {style: 'currency', currency: 'EUR'});
@@ -1141,6 +1345,7 @@
         ${projectReportSection(project)}
         ${roleSummary(project)}
         ${projectRequirements(project)}
+        ${operationFlowMarkup(project)}
         ${subjectRelations(project)}
         ${expenseSection(project)}
       </section>
@@ -1381,9 +1586,154 @@
     if (planning && meeting) planning.innerHTML = meetingActionTimeline(project, problemsForMeeting(meeting));
   }
 
+  const operationFlowLabel = index => `Opération ${(index + 1) * 10}`;
+  const operationFlowEntries = project => (Array.isArray(project.operationFlow) ? project.operationFlow : [])
+    .map((item, index) => ({...item, id:item.id || `legacy:${index}:${item.name}`, index}));
+
+  function linkedDiscussionOperation(problem, entries) {
+    if (problem.operationId) return entries.find(item => item.id === problem.operationId);
+    if (!problem.operation) return undefined;
+    const normalize = value => searchText(value).replace(/[^\p{L}\p{N}]+/gu, ' ').trim();
+    const name = normalize(problem.operation);
+    if (!name) return undefined;
+    const exact = entries.filter(item => normalize(item.name) === name);
+    if (exact.length) return exact.length === 1 ? exact[0] : undefined;
+    const stripCode = value => value.replace(/^(?:op(?:eration)?\s*)\d+\s+/, '');
+    const matches = entries.filter(item => stripCode(normalize(item.name)) === stripCode(name));
+    return matches.length === 1 ? matches[0] : undefined;
+  }
+
+  function setDiscussionOperation(problem, selection) {
+    for (const key of ['operation', 'operationId']) {
+      if (selection[key] === undefined) delete problem[key];
+      else problem[key] = selection[key];
+    }
+  }
+
+  function readDiscussionOperation(project, form, problem = {}) {
+    const choice = form.get('operation');
+    if (!choice) return {};
+    if (choice === 'keep') return {operation:problem.operation, operationId:problem.operationId};
+    const item = operationFlowEntries(project).find(entry => `flow:${entry.id}` === choice);
+    if (!item) throw new Error('Cette opération a changé. Rouvrez l’éditeur pour réessayer.');
+    return {operation:item.name, operationId:item.id};
+  }
+  function openOperationFlowProblems(operations, meeting) {
+    const groups = new Map();
+    if (meeting) problemsForMeeting(meeting).forEach((problem, index) => {
+      if (problemStateLabel(problem.problemState) === 'Terminé') return;
+      const operation = linkedDiscussionOperation(problem, operations);
+      if (!operation) return;
+      if (!groups.has(operation.id)) groups.set(operation.id, []);
+      groups.get(operation.id).push({problem, index});
+    });
+    return groups;
+  }
+
+  const operationStatusLabel = isOpen => isOpen ? 'Avec problème' : 'Sans problème';
+  const discussionNumber = index => `N° ${index + 1}`;
+  const operationProblemReferences = (problems, link) => problems.map(({problem, index}) => link
+    ? `<button type="button" class="weekly-operation-problem" data-weekly-jump-problem="${index}" aria-label="Ouvrir le point de discussion ${discussionNumber(index)}" title="${escape(problem.issues)}">${discussionNumber(index)}</button>`
+    : `<span title="${escape(problem.issues)}">${discussionNumber(index)}</span>`).join('');
+
+  function operationFlowMarkup(project, meeting) {
+    const operations = operationFlowEntries(project);
+    const groups = openOperationFlowProblems(operations, meeting || sortedMeetings(project)[0]);
+    const editable = canEdit();
+    return `<section class="weekly-role-summary weekly-operation-flow" aria-label="Schéma cinématique">
+      <div class="card-head"><h4>Schéma cinématique</h4>${editable ? '<button type="button" class="link-btn" data-weekly-edit-operation-flow>Modifier les opérations</button>' : ''}</div>
+      ${operations.length ? `<p class="sub">${meeting ? 'État calculé à partir des points de discussion ci-dessous.' : 'État calculé à partir des points de discussion du dernier compte rendu.'}</p>
+        <ol class="weekly-operation-flow-list" tabindex="0" aria-label="Ordre des opérations">${operations.map(({name, id}, index) => {
+        const problems = groups.get(id) || [];
+        const isOpen = problems.length > 0;
+        const tag = editable ? 'button' : 'div';
+        return `<li>${index ? '<span aria-hidden="true" class="weekly-operation-flow-arrow">→</span>' : ''}<${tag} class="weekly-operation-flow-node" data-status="${isOpen ? 'issue' : 'ok'}"${editable ? ` type="button" data-weekly-edit-operation-flow="${index}"` : ''}><small>${operationFlowLabel(index)}</small><strong>${escape(name)}</strong><small data-weekly-operation-status>${operationStatusLabel(isOpen)}</small></${tag}><div class="weekly-operation-problems">${operationProblemReferences(problems, Boolean(meeting))}</div></li>`;
+      }).join('')}</ol>` : '<p class="sub">Aucune opération définie.</p>'}
+    </section>`;
+  }
+
+  function refreshOperationFlowStatus(project, meeting) {
+    if (!project || !meeting) return;
+    const operations = operationFlowEntries(project);
+    const groups = openOperationFlowProblems(operations, meeting);
+    content.querySelectorAll('.weekly-operation-flow-node').forEach((node, index) => {
+      const problems = groups.get(operations[index]?.id) || [];
+      const isOpen = problems.length > 0;
+      node.dataset.status = isOpen ? 'issue' : 'ok';
+      node.querySelector('[data-weekly-operation-status]').textContent = operationStatusLabel(isOpen);
+      node.nextElementSibling.innerHTML = operationProblemReferences(problems, true);
+    });
+  }
+
+  function editOperationFlow(project, focusIndex) {
+    if (dialog.open || !canEdit()) return;
+    const record = findProject(project.id);
+    if (!record) return;
+    const original = record.operationFlow;
+    const operations = operationFlowEntries(record);
+    const row = ({name = '', index} = {}) => `<fieldset data-weekly-flow-row><legend></legend>
+      <input type="hidden" name="operationSource" value="${index ?? ''}">
+      <label>Nom de l’opération<input name="operationName" required maxlength="120" value="${escape(name)}" placeholder="Ex. OP20 · Contrôle"></label>
+      <div class="weekly-operation-flow-editor-controls"><button type="button" class="link-btn" data-weekly-flow-up>↑ Monter</button><button type="button" class="link-btn" data-weekly-flow-down>↓ Descendre</button><button type="button" class="link-btn" data-weekly-flow-remove>Retirer</button></div></fieldset>`;
+    showForm('Schéma cinématique', `<p class="sub">L’état des opérations est calculé automatiquement à partir des points de discussion associés.</p><div class="weekly-operation-flow-editor" data-weekly-flow-rows>${operations.length ? operations.map(item => row(item)).join('') : row()}</div><div><button type="button" class="link-btn" data-weekly-flow-add>＋ Ajouter une opération</button></div>`, form => {
+      const current = findProject(project.id);
+      if (current !== record || current.operationFlow !== original) throw new Error('Le schéma a changé. Rouvrez l’éditeur pour réessayer.');
+      const names = form.getAll('operationName');
+      const sources = form.getAll('operationSource');
+      const values = names.map((value, index) => {
+        const item = sources[index] === '' ? undefined : operations[Number(sources[index])];
+        return {id:item?.id || newId(), name:String(value).trim(), status:item?.status || 'unknown'};
+      });
+      if (values.some(item => !item.name)) throw new Error('Renseignez le nom de chaque opération.');
+      const nextById = new Map(values.map(item => [item.id, item]));
+      const previousLinks = [];
+      for (const meeting of current.meetings || []) {
+        for (const problem of problemsForMeeting(meeting)) {
+          const item = linkedDiscussionOperation(problem, operations);
+          if (!item) continue;
+          const name = nextById.get(item.id)?.name || item.name;
+          if (problem.operationId === item.id && problem.operation === name) continue;
+          previousLinks.push([problem, {operation:problem.operation, operationId:problem.operationId}]);
+          setDiscussionOperation(problem, {operation:name, operationId:item.id});
+        }
+      }
+      current.operationFlow = values;
+      try { save(); }
+      catch (error) {
+        for (const [problem, previous] of previousLinks) setDiscussionOperation(problem, previous);
+        if (original === undefined) delete current.operationFlow;
+        else current.operationFlow = original;
+        throw error;
+      }
+    });
+    const form = dialog.querySelector('form');
+    const rows = form.querySelector('[data-weekly-flow-rows]');
+    const renumber = () => [...rows.children].forEach((item, index) => {
+      item.querySelector('legend').textContent = operationFlowLabel(index);
+      item.querySelector('[data-weekly-flow-up]').disabled = index === 0;
+      item.querySelector('[data-weekly-flow-down]').disabled = index === rows.children.length - 1;
+    });
+    form.addEventListener('click', event => {
+      if (event.target.closest('[data-weekly-flow-add]')) {
+        rows.insertAdjacentHTML('beforeend', row());
+        rows.lastElementChild.querySelector('input').focus();
+      } else {
+        const item = event.target.closest('[data-weekly-flow-row]');
+        if (!item) return;
+        if (event.target.closest('[data-weekly-flow-remove]')) item.remove();
+        else if (event.target.closest('[data-weekly-flow-up]') && item.previousElementSibling) rows.insertBefore(item, item.previousElementSibling);
+        else if (event.target.closest('[data-weekly-flow-down]') && item.nextElementSibling) rows.insertBefore(item.nextElementSibling, item);
+      }
+      renumber();
+    });
+    renumber();
+    if (focusIndex !== '') rows.children[Number(focusIndex)]?.querySelector('[name="operationName"]')?.focus();
+  }
+
   function meetingDetail(project, meeting) {
     const editable = canEdit();
     const problems = problemsForMeeting(meeting);
+    const operations = operationFlowEntries(project);
     const sectionCollapsed = collapsedProblemSections.has(meeting.id);
     const relations = subjectRelations(project, true);
     return `<div class="weekly-stack"><div><button type="button" class="back-btn" data-weekly-back-meetings>← Retour aux sujets</button></div>
@@ -1391,16 +1741,20 @@
       ${projectReportSection(project)}
       <div class="weekly-meeting-roles">${roleSummary(project)}</div>
       ${projectRequirements(project)}
+      ${operationFlowMarkup(project, meeting)}
       <section class="weekly-problem-section" aria-labelledby="weekly-problem-heading">
       <div class="card-head"><h4 class="weekly-problem-heading" id="weekly-problem-heading">${discussionPointsLabel}</h4><div class="weekly-problem-section-actions">
         <button type="button" class="relation-link" data-weekly-toggle-problem-section aria-controls="weekly-problem-section-body" aria-expanded="${!sectionCollapsed}">${discussionSectionToggleLabel(sectionCollapsed)}</button>
         ${editable ? `<button type="button" class="primary-btn" data-weekly-add-problem>＋ ${addDiscussionPointLabel}</button>` : ''}
       </div></div>
       <div class="weekly-problem-section-body" id="weekly-problem-section-body"${sectionCollapsed ? ' hidden' : ''}>
-      ${editable ? '<p class="sub">Double-cliquez sur une cellule ou appuyez sur Entrée pour la modifier.</p>' : ''}
+      ${editable ? '<p class="sub">Cliquez sur un texte pour ouvrir son éditeur. Pour les autres champs, double-cliquez ou appuyez sur Entrée.</p>' : ''}
       <div class="table-wrap"><table class="weekly-meeting-table" role="table" aria-label="Comptes rendus de réunion">
-        <thead><tr>${problemColumns.map(([, label]) => `<th scope="col">${label}</th>`).join('')}${editable ? '<th scope="col">Édition</th>' : ''}</tr></thead>
-        <tbody role="rowgroup">${problems.map(problem => {
+        <thead><tr>${problemColumns.map(([, label]) => `<th scope="col">${label}</th>`).join('')}</tr></thead>
+        <tbody role="rowgroup">${problems.map((problem, index) => {
+          const operation = linkedDiscussionOperation(problem, operations);
+          const operationLabel = operation ? operationFlowLabel(operation.index) : 'Opération';
+          const operationName = operation?.name || problem.operation;
           const problemId = problem === meeting ? '' : escape(problem.id);
           const collapsed = collapsedProblems.get(meeting.id)?.has(problem === meeting ? '' : problem.id) || false;
           const detail = ` data-weekly-problem-detail${collapsed ? ' inert' : ''}`;
@@ -1408,21 +1762,27 @@
             ${problemColumns.map(([key, label]) => {
               const editAttrs = (fieldKey, fieldLabel) => editable ? ` tabindex="0" title="Modifier · ${fieldLabel}" data-weekly-note="${fieldKey}" data-meeting-id="${escape(meeting.id)}"` : '';
               const note = fieldKey => `<div data-weekly-note-text>${meetingFieldMarkup(problem, fieldKey, meeting.date)}</div>`;
-              if (key === 'issues') return `<td role="cell" data-field-label="${label}" class="weekly-meeting-note" colspan="${collapsed ? problemColumns.length + Number(editable) : 1}">
+              if (key === 'issues') return `<td role="cell" data-field-label="${label}" class="weekly-meeting-note" colspan="${collapsed ? problemColumns.length : 1}">
                 <div class="weekly-problem-row-head">
-                  <div class="weekly-problem-title"${editAttrs(key, label)}>${note(key)}</div>
+                  <div class="weekly-problem-identity">
+                    <span class="weekly-problem-number">${discussionNumber(index)}</span>
+                    <div class="weekly-problem-title"${editAttrs(key, label)}>${note(key)}</div>
+                    ${editable ? `<button type="button" class="weekly-problem-operation" data-weekly-meeting="${escape(meeting.id)}" data-weekly-focus-operation aria-label="Modifier l’opération"><small>${operationLabel}</small><span>${escape(operationName || '—')}</span></button>` :
+                      operationName ? `<span class="weekly-problem-operation"><small>${operationLabel}</small><span>${escape(operationName)}</span></span>` : ''}
+                  </div>
                   <div class="weekly-problem-row-controls">
                     <div class="weekly-problem-row-state"${editAttrs('problemState', discussionPointStateLabel)}><span class="weekly-problem-meta-label">${discussionPointStateLabel}</span>${note('problemState')}</div>
                     <button type="button" class="weekly-problem-toggle" data-weekly-toggle-problem aria-expanded="${!collapsed}">${problemToggleLabel(collapsed)}</button>
+                    ${editable ? `<button type="button" class="relation-link weekly-problem-edit" data-weekly-meeting="${escape(meeting.id)}">Modifier</button>` : ''}
+                    ${editable ? `<button type="button" class="relation-link weekly-problem-delete" data-weekly-remove-problem title="Supprimer le point de discussion ${discussionNumber(index)}">Supprimer</button>` : ''}
                   </div>
                 </div>
                 <div class="weekly-problem-meta"${detail}>${problemSummaryFields.filter(([fieldKey]) => fieldKey !== 'problemState').map(([fieldKey, fieldLabel]) => `<div${editAttrs(fieldKey, fieldLabel)}><span class="weekly-problem-meta-label">${fieldLabel}</span>${note(fieldKey)}</div>`).join('')}</div>
               </td>`;
               if (key === 'actions') return `<td role="cell" data-field-label="${label}"${detail}><div>${actionCell(problem, project, editable)}</div></td>`;
               return `<td role="cell" data-field-label="${label}" class="weekly-meeting-note"${detail}${editAttrs(key, label)}>${note(key)}${photoFields.has(key) ? meetingPhotos(meeting, problem, key) : ''}</td>`;
-            }).join('')}
-            ${editable ? `<td role="cell"${detail}><div class="weekly-problem-actions"><button type="button" class="relation-link" data-weekly-meeting="${escape(meeting.id)}">Modifier</button>${problemId || hasProblemContent(problem) ? '<button type="button" class="relation-link weekly-remove-problem" data-weekly-remove-problem>Supprimer</button>' : ''}</div></td>` : ''}</tr>`;
-        }).join('') || `<tr><td colspan="${problemColumns.length + Number(editable)}">Aucun point de discussion renseigné.${editable ? ` <button type="button" class="link-btn" data-weekly-meeting="${escape(meeting.id)}">Modifier la réunion</button>` : ''}</td></tr>`}</tbody>
+            }).join('')}</tr>`;
+        }).join('') || `<tr><td colspan="${problemColumns.length}">Aucun point de discussion renseigné.${editable ? ` <button type="button" class="link-btn" data-weekly-meeting="${escape(meeting.id)}">Modifier la réunion</button>` : ''}</td></tr>`}</tbody>
       </table></div></div></section>
       <div data-weekly-planning>${meetingActionTimeline(project, problems)}</div>
       <div class="weekly-meeting-support">
@@ -1462,29 +1822,33 @@
   }
 
   function addProblem(project, meeting) {
-    showForm(addDiscussionPointLabel, `<label>Point de discussion<input name="issues" required></label><label>Priorité ${meetingFieldInput('priority', 'Priorité')}</label><label>Date de résolution prévue ${meetingFieldInput('resolutionDueDate', 'Date de résolution prévue')}</label><label>${discussionPointStateLabel} ${meetingFieldInput('problemState', discussionPointStateLabel)}</label>`, form => {
+    showForm(addDiscussionPointLabel, `<label>Point de discussion<input name="issues" required></label>${discussionOperationFields(project)}<label>Priorité ${meetingFieldInput('priority', 'Priorité')}</label><label>Date de résolution prévue ${meetingFieldInput('resolutionDueDate', 'Date de résolution prévue')}</label><label>${discussionPointStateLabel} ${meetingFieldInput('problemState', discussionPointStateLabel)}</label>`, form => {
       const issues = form.get('issues').trim();
       const priority = form.get('priority') || '';
       const resolutionDueDate = form.get('resolutionDueDate') || '';
       const problemState = problemStateLabel(form.get('problemState'));
       if (!issues) throw new Error('Renseignez le point de discussion.');
-      const current = findProject(project.id)?.meetings?.find(item => item.id === meeting.id);
+      const currentProject = findProject(project.id);
+      const current = currentProject?.meetings?.find(item => item.id === meeting.id);
       if (!current) throw new Error('Ce compte rendu est introuvable.');
+      const operation = readDiscussionOperation(currentProject, form);
       if (!hasProblemContent(current) && !current.additionalProblems?.length) {
         const previousStart = current.startedOn;
         const previousState = current.problemState;
         current.issues = issues;
+        const previousOperation = {operation:current.operation, operationId:current.operationId};
+        setDiscussionOperation(current, operation);
         current.startedOn = current.date;
         current.problemState = problemState;
         if (priority) current.priority = priority;
         if (resolutionDueDate) current.resolutionDueDate = resolutionDueDate;
         try { save(); }
-        catch (error) { delete current.issues; delete current.priority; delete current.resolutionDueDate; if (previousStart === undefined) delete current.startedOn; else current.startedOn = previousStart; if (previousState === undefined) delete current.problemState; else current.problemState = previousState; throw error; }
+        catch (error) { delete current.issues; setDiscussionOperation(current, previousOperation); delete current.priority; delete current.resolutionDueDate; if (previousStart === undefined) delete current.startedOn; else current.startedOn = previousStart; if (previousState === undefined) delete current.problemState; else current.problemState = previousState; throw error; }
         collapsedProblemSections.delete(meeting.id);
         return;
       }
       const previous = current.additionalProblems;
-      current.additionalProblems = [...(previous || []), {id: newId(), issues, priority, resolutionDueDate, problemState, startedOn: current.date}];
+      current.additionalProblems = [...(previous || []), {id: newId(), issues, ...operation, priority, resolutionDueDate, problemState, startedOn: current.date}];
       try { save(); }
       catch (error) { current.additionalProblems = previous; throw error; }
       collapsedProblemSections.delete(meeting.id);
@@ -1521,8 +1885,25 @@
     return rows.length ? `<span class="weekly-resolution-summary">${rows.join('')}</span>` : '';
   }
 
+  function setMeetingText(problem, key, value, {conclusion = false} = {}) {
+    if (key === 'comment' && value !== String(problem.comment || '').trim()) {
+      const now = new Date();
+      if (conclusion) problem.conclusionUpdatedAt = now.toISOString();
+      if (value) problem.commentDate = productionDateTime(now, false).date;
+      else delete problem.commentDate;
+    }
+    problem[key] = value;
+  }
+
   function meetingFieldMarkup(problem, key, meetingDate) {
     const value = fieldDisplay(problem, key);
+    if (key === 'comment' && meetingDate && problem?.conclusionUpdatedAt) {
+      const {date, time} = productionDateTime(problem.conclusionUpdatedAt, false);
+      if (date) return `${escape(value)}<time class="weekly-comment-date" datetime="${escape(problem.conclusionUpdatedAt)}" title="Heure de Paris">Dernière modification : ${shortDate(date)} à ${time}</time>`;
+    }
+    if (key === 'comment' && problem?.comment?.trim() && /^\d{4}-\d{2}-\d{2}$/.test(problem.commentDate || '')) {
+      return `${escape(value)}<time class="weekly-comment-date" datetime="${escape(problem.commentDate)}">${meetingDate ? 'Dernière modification :' : 'Commentaire du'} ${shortDate(problem.commentDate)}</time>`;
+    }
     if (key === 'resolutionDueDate') return escape(value) + resolutionSummary(problem?.resolutionDueDate, problem?.startedOn || meetingDate);
     if (key === 'problemState') return `<span class="weekly-problem-state" data-tone="${problemStateTones[value]}">${escape(value)}</span>`;
     if (key !== 'priority') return escape(value);
@@ -1550,16 +1931,68 @@
     return action.completed === true ? '<span class="weekly-action-state" data-completed>✓ Terminée</span>' : '<span class="weekly-action-state">À faire</span>';
   }
 
+  function actionCommentMarkup(action, index, editable) {
+    const comment = Boolean(action.comment?.trim());
+    if (!editable) return comment ? meetingFieldMarkup(action, 'comment') : '';
+    return `<button type="button" class="relation-link weekly-action-comment-trigger" data-weekly-action-comment="${index}"${comment ? ' data-filled' : ''} title="Modifier le commentaire" aria-label="Action ${index + 1} · Modifier le commentaire">${comment ? meetingFieldMarkup(action, 'comment') : '—'}</button>`;
+  }
+
   function actionCell(problem, project, editable) {
     const actions = actionsFor(problem);
-    const items = actions.map(action => {
+    const items = actions.map((action, index) => {
       const assigned = actionActors(action).map(name => {
         const labels = roles.filter(([key]) => personKey(project[key]) === personKey(name)).map(([, label]) => label);
         return labels.length ? `${name} (${labels.join(' · ')})` : name;
       });
-      return `<li>${escape(action.text || '—')}<span class="sub weekly-actor-role">${escape(assigned.join(', ') || 'Non attribué')}</span><span class="weekly-action-week"${action.targetWeek ? '' : ' data-unset'}>Semaine cible : ${escape(action.targetWeek || 'Non définie')}</span>${actionState(action)}</li>`;
+      const comment = Boolean(action.comment?.trim());
+      return `<li><div class="weekly-action-line"><div>${escape(action.text || '—')}<span class="sub weekly-actor-role">${escape(assigned.join(', ') || 'Non attribué')}</span><span class="weekly-action-week"${action.targetWeek ? '' : ' data-unset'}>Semaine cible : ${escape(action.targetWeek || 'Non définie')}</span>${actionState(action)}</div>
+        ${comment || editable ? `<div class="weekly-action-comment">${actionCommentMarkup(action, index, editable)}</div>` : ''}</div></li>`;
     }).join('');
     return `${items ? `<ol class="weekly-action-list">${items}</ol>` : ''}${editable ? `<button type="button" class="relation-link" data-weekly-edit-actions>${items ? 'Modifier les actions' : '＋ Ajouter une action'}</button>` : items ? '' : '—'}`;
+  }
+
+  function editActionComment(project, meeting, problemId, index, container) {
+    if (dialog.open || !canEdit() || !Number.isInteger(index) || index < 0) return;
+    const problem = problemIn(meeting, problemId);
+    const action = actionsFor(problem)[index];
+    if (!action || !container) return;
+    const originalActions = problem.actions;
+    container.innerHTML = `<form class="weekly-cell-form"><textarea name="comment" data-weekly-field-input aria-label="Commentaire de l’action ${index + 1}">${escape(action.comment)}</textarea>
+      <div class="weekly-actions"><button type="button" class="back-btn">Annuler</button><button type="submit" class="primary-btn">Enregistrer</button></div></form>`;
+    const form = container.querySelector('form');
+    const editor = form.elements.namedItem('comment');
+    const finish = record => {
+      container.innerHTML = actionCommentMarkup(record, index, canEdit());
+      container.querySelector('button')?.focus({preventScroll:true});
+    };
+    form.querySelector('[type=button]').onclick = () => finish(action);
+    form.onkeydown = event => {
+      if (event.key === 'Escape') { event.preventDefault(); finish(action); }
+    };
+    form.onsubmit = event => {
+      event.preventDefault();
+      if (!canEdit()) return;
+      const current = problemIn(findProject(project.id)?.meetings?.find(item => item.id === meeting.id), problemId);
+      if (!current || current !== problem || current.actions !== originalActions) {
+        toast('Cette action a changé. Rouvrez l’éditeur pour réessayer.');
+        return;
+      }
+      const value = editor.value.trim();
+      if (value === String(action.comment || '').trim()) { finish(action); return; }
+      const next = {...action};
+      setMeetingText(next, 'comment', value);
+      current.actions = actionsFor(current).map((item, position) => position === index ? next : item);
+      try { save(); }
+      catch (error) {
+        if (originalActions === undefined) delete current.actions;
+        else current.actions = originalActions;
+        toast(error.message);
+        return;
+      }
+      finish(next);
+      toast('Commentaire enregistré');
+    };
+    editor.focus({preventScroll:true});
   }
 
   function editActions(project, meeting, problemId) {
@@ -1573,9 +2006,9 @@
     const updateSummary = row => {
       row.querySelector('[data-weekly-actor-summary]').textContent = selectedNames(row).join(', ') || 'Aucun acteur sélectionné';
     };
-    const rowHtml = (action = {}) => {
+    const rowHtml = (action = {}, sourceIndex = '') => {
       const currentActors = new Set(actionActors(action).map(personKey));
-      return `<fieldset data-weekly-action-row><legend></legend><label>Action<textarea name="actionText">${escape(action.text)}</textarea></label>
+      return `<fieldset data-weekly-action-row data-weekly-action-source="${sourceIndex}"><legend></legend><label>Action<textarea name="actionText">${escape(action.text)}</textarea></label>
         <details class="weekly-action-actors"><summary>Acteurs <span class="sub" data-weekly-actor-summary></span></summary>
           <div class="weekly-options" data-weekly-actor-options>${[...available].map(([key, name]) => checkbox(name, currentActors.has(key))).join('')}</div>
           <div class="weekly-action-actor-entry"><input type="text" data-weekly-actor-name aria-label="Nom d’un autre acteur" placeholder="Saisir un autre nom"><button type="button" class="link-btn" data-weekly-add-actor>Ajouter</button></div>
@@ -1583,11 +2016,16 @@
         <label class="weekly-action-completed"><input type="checkbox" name="actionCompleted"${action.completed === true ? ' checked' : ''}> Action terminée</label>
         <button type="button" class="link-btn" data-weekly-remove-action>Retirer cette action</button></fieldset>`;
     };
-    showForm('Actions et acteurs', `<div class="weekly-action-editor">${(previous.length ? previous : [{}]).map(rowHtml).join('')}</div><div><button type="button" class="link-btn" data-weekly-add-action>＋ Ajouter une action</button></div>`, () => {
+    showForm('Actions et acteurs', `<div class="weekly-action-editor">${previous.length ? previous.map((action, index) => rowHtml(action, index)).join('') : rowHtml()}</div><div><button type="button" class="link-btn" data-weekly-add-action>＋ Ajouter une action</button></div>`, () => {
       const actions = [...editor.querySelectorAll('[data-weekly-action-row]')].map(row => {
         const actors = uniqueActorNames([...selectedNames(row), row.querySelector('[data-weekly-actor-name]').value]);
-        return {text: row.querySelector('[name="actionText"]').value.trim(), actors, actor: actors[0] || '',
+        const source = row.dataset.weeklyActionSource;
+        const original = source === '' ? undefined : previous[Number(source)];
+        const next = {...original, text: row.querySelector('[name="actionText"]').value.trim(), actors, actor: actors[0] || '',
           targetWeek: parseActionWeek(row.querySelector('[name="actionWeek"]').value), completed: row.querySelector('[name="actionCompleted"]').checked};
+        if (next.completed && original?.completed !== true) next.completedAt = new Date().toISOString();
+        if (!next.completed) delete next.completedAt;
+        return next;
       });
       const isFilled = action => action.text || action.actors.length;
       if (actions.some(action => action.targetWeek && !isFilled(action))) throw new Error('Ajoutez un intitulé ou un acteur à chaque action ayant une semaine cible.');
@@ -1656,6 +2094,16 @@
     ].map(name => (name || '').trim()).filter(Boolean))];
   }
 
+  function discussionOperationFields(project, problem = {}) {
+    const entries = operationFlowEntries(project);
+    const selected = linkedDiscussionOperation(problem, entries);
+    return `<label>Opération du schéma<select name="operation" data-weekly-operation-choice>
+        <option value="">${entries.length ? 'Aucune opération associée' : 'Aucune opération définie dans le schéma'}</option>
+        ${problem.operation && !selected ? `<option value="keep" selected>${escape(problem.operation)} (hors schéma)</option>` : ''}
+        ${entries.map(item => `<option value="flow:${escape(item.id)}"${item === selected ? ' selected' : ''}>${operationFlowLabel(item.index)} · ${escape(item.name)}</option>`).join('')}
+      </select></label>`;
+  }
+
   function meetingFieldInput(key, label, value = '') {
     const attributes = `name="${key}" aria-label="${label}" data-weekly-field-input`;
     if (key === 'resolutionDueDate') return `<input type="date" ${attributes} value="${escape(value)}">`;
@@ -1671,13 +2119,12 @@
     const busy = pendingPhotoUploads.has(meeting.id);
     const editable = canEdit() && window.MoldCloud?.canManageAttachments?.();
     const attachments = (problem[photoFields.get(key)] || []).filter(photo => photo.path);
-    return `${attachments.length ? `<div class="weekly-photos">${attachments.map(file => {
+    return `<div data-weekly-attachment-area="${key}">${attachments.length ? `<div class="weekly-photos">${attachments.map(file => {
       const name = escape(file.name || (isWeeklyDocument(file) ? 'Document' : 'Photo'));
       return isWeeklyDocument(file)
         ? `<a class="weekly-document-link" data-weekly-document="${escape(file.path)}" data-weekly-document-name="${name}" target="_blank" rel="noopener noreferrer" aria-label="Télécharger ${name}"><span aria-hidden="true">↓</span>${name}</a>`
         : `<div class="weekly-photo-item"><a data-weekly-photo="${escape(file.path)}" target="_blank" rel="noopener noreferrer" aria-label="Ouvrir ${name}"><span>${name}</span></a>${editable ? `<button type="button" class="relation-link weekly-photo-remove" data-weekly-remove-photo="${escape(file.path)}" data-weekly-photo-field="${key}" aria-label="Supprimer ${name}"${busy ? ' disabled' : ''}>Supprimer</button>` : ''}</div>`;
-    }).join('')}</div>` : ''}
-      ${editable ? `<button type="button" class="relation-link weekly-add-photos" data-weekly-add-photos ${busy ? 'disabled' : ''}>${busy ? 'Importation…' : '＋ Ajouter des fichiers'}</button><input type="file" data-weekly-photo-input="${key}" accept="${[...photoTypes, ...weeklyDocumentExtensions.map(ext => '.' + ext)].join(',')}" multiple hidden>` : ''}`;
+    }).join('')}</div>` : ''}</div>`;
   }
 
   function removeMeetingPhoto(key, path, problemId) {
@@ -1696,8 +2143,8 @@
     toast('Photo retirée du compte rendu.');
   }
 
-  function loadWeeklyAttachments() {
-    for (const link of content.querySelectorAll('[data-weekly-document]')) {
+  function loadWeeklyAttachments(root = content) {
+    for (const link of root.querySelectorAll('[data-weekly-document]')) {
       window.MoldCloud?.achatAttachmentUrl?.(link.dataset.weeklyDocument).then(url => {
         if (!link.isConnected || !url) return;
         const download = new URL(url, document.baseURI);
@@ -1705,7 +2152,7 @@
         link.href = download.href;
       }).catch(() => {});
     }
-    for (const link of content.querySelectorAll('[data-weekly-photo]')) {
+    for (const link of root.querySelectorAll('[data-weekly-photo]')) {
       window.MoldCloud?.pannePhotoUrl?.(link.dataset.weeklyPhoto).then(url => {
         if (!link.isConnected || !url) return;
         const image = document.createElement('img');
@@ -1717,50 +2164,76 @@
     }
   }
 
-  async function uploadMeetingPhotos(files, key, problemId) {
-    const photoField = photoFields.get(key);
+  const largeMeetingFields = new Set(['issues', 'description', 'analysis', 'solutions', 'comment']);
+  function openLargeMeetingEditor(key, label, problem, findProblem, meetingId) {
     const cloud = window.MoldCloud;
-    const projectId = selectedId;
-    const meetingId = selectedMeetingId;
-    const findProblem = () => problemIn(findProject(projectId)?.meetings?.find(meeting => meeting.id === meetingId), problemId);
-    if (!photoField || !files.length || !canEdit() || !cloud?.canManageAttachments?.() || !findProblem() || pendingPhotoUploads.has(meetingId)) return;
-    if (files.some(file => !file.size || (photoTypes.includes(file.type)
-      ? file.size > 3 * 1024 * 1024
-      : !weeklyDocumentExtensions.some(ext => file.name.toLowerCase().endsWith('.' + ext)) || file.size > 10 * 1024 * 1024))) {
-      toast('Images JPG, PNG ou WebP : 3 Mo max. Documents compatibles : 10 Mo max.');
-      return;
-    }
-    const refresh = () => { if (view === 'reports' && selectedId === projectId && selectedMeetingId === meetingId) render(); };
-    const uploaded = [];
-    pendingPhotoUploads.add(meetingId);
-    refresh();
-    try {
-      for (const file of files) {
-        const owner = `reunion-${meetingId}-${newId()}`;
-        if (photoTypes.includes(file.type)) uploaded.push(await cloud.uploadPannePhoto(owner, file));
-        else {
-          const documentFile = new File([file], file.name, {type:'application/octet-stream', lastModified:file.lastModified});
-          uploaded.push({...await cloud.uploadAchatAttachment(owner, documentFile), bucket:'achat-attachments'});
+    const photoField = photoFields.get(key);
+    const canPaste = photoField && cloud?.canManageAttachments?.();
+    const staged = [];
+    showForm(`Modifier · ${escape(label)}`, `<label class="weekly-large-editor">${escape(label)}${meetingFieldInput(key, label, problem[key])}</label>
+      ${canPaste ? '<p class="sub">Collez une image dans le champ (Ctrl+V / ⌘+V). Elle sera ajoutée à l’enregistrement.</p><ul data-weekly-staged-images hidden></ul><p class="weekly-error" data-weekly-paste-error role="status" hidden></p>' : ''}`,
+      async form => {
+        if (staged.length && !cloud.canManageAttachments?.()) throw new Error('Vous ne pouvez plus joindre d’images.');
+        const uploaded = [];
+        if (staged.length) pendingPhotoUploads.add(meetingId);
+        try {
+          for (const file of staged) uploaded.push(await cloud.uploadPannePhoto(`reunion-${meetingId}-${newId()}`, file));
+          const current = findProblem();
+          if (!canEdit() || !current) throw new Error('Ce compte rendu ne peut plus être modifié.');
+          const oldText = current[key];
+          const oldCommentDate = current.commentDate;
+          const oldConclusionTime = current.conclusionUpdatedAt;
+          const oldPhotos = photoField ? current[photoField] : undefined;
+          setMeetingText(current, key, String(form.get(key) || '').trim(), {conclusion:true});
+          if (uploaded.length) current[photoField] = [...(oldPhotos || []), ...uploaded];
+          try { save(); }
+          catch (error) {
+            current[key] = oldText;
+            if (key === 'comment') {
+              if (oldCommentDate === undefined) delete current.commentDate;
+              else current.commentDate = oldCommentDate;
+              if (oldConclusionTime === undefined) delete current.conclusionUpdatedAt;
+              else current.conclusionUpdatedAt = oldConclusionTime;
+            }
+            if (uploaded.length) current[photoField] = oldPhotos;
+            throw error;
+          }
+        } catch (error) {
+          await Promise.allSettled(uploaded.map(file => cloud.removePannePhoto(file.path)));
+          throw error;
+        } finally {
+          if (staged.length) pendingPhotoUploads.delete(meetingId);
         }
+      }, {lockDuringSave: true});
+    const editor = dialog.querySelector('[data-weekly-field-input]');
+    if (canPaste) editor.addEventListener('paste', event => {
+      if (!event.clipboardData) return;
+      const fromItems = [...(event.clipboardData.items || [])].map(item => item.kind === 'file' ? item.getAsFile() : null).filter(Boolean);
+      const files = (fromItems.length ? fromItems : [...event.clipboardData.files]).filter(file => file.type.startsWith('image/'));
+      if (!files.length) return;
+      event.preventDefault();
+      if (editor.form.querySelector('[type=submit]').disabled) return;
+      const error = dialog.querySelector('[data-weekly-paste-error]');
+      if (files.some(file => !file.size || !photoTypes.includes(file.type) || file.size > 3 * 1024 * 1024)) {
+        error.textContent = 'Collez une image JPG, PNG ou WebP de 3 Mo maximum.';
+        error.hidden = false;
+        return;
       }
-      const problem = findProblem();
-      if (!problem || !canEdit() || !cloud.canManageAttachments()) throw new Error('Le compte rendu ne peut plus être modifié.');
-      const previous = problem[photoField];
-      problem[photoField] = [...(previous || []), ...uploaded];
-      try { save(); }
-      catch (error) { problem[photoField] = previous; throw error; }
-      toast('Fichiers ajoutés');
-    } catch (error) {
-      await Promise.allSettled(uploaded.map(file => isWeeklyDocument(file) ? cloud.removeAchatAttachment(file.path) : cloud.removePannePhoto(file.path)));
-      toast(error.message);
-    } finally {
-      pendingPhotoUploads.delete(meetingId);
-      refresh();
-    }
+      error.hidden = true;
+      staged.push(...files);
+      const list = dialog.querySelector('[data-weekly-staged-images]');
+      list.hidden = false;
+      for (const file of files) {
+        const item = document.createElement('li');
+        item.textContent = file.name || 'Image collée';
+        list.append(item);
+      }
+    });
+    editor.focus();
   }
 
   function startCellEdit(cell) {
-    if (view !== 'reports' || !canEdit()) return;
+    if (view !== 'reports' || !canEdit() || dialog.open) return;
     if (pendingPhotoUploads.has(selectedMeetingId)) return;
     const active = content.querySelector('.weekly-cell-form [data-weekly-field-input]');
     if (active) { active.focus(); return; }
@@ -1772,6 +2245,10 @@
     const meeting = findMeeting();
     const problem = problemIn(meeting, problemId);
     if (!field || !problem) return;
+    if (largeMeetingFields.has(key)) {
+      openLargeMeetingEditor(key, key === 'issues' ? 'Titre du point de discussion' : field[1], problem, () => problemIn(findMeeting(), problemId), meetingId);
+      return;
+    }
 
     const text = cell.querySelector('[data-weekly-note-text]');
     text.innerHTML = `<form class="weekly-cell-form">${meetingFieldInput(key, field[1], problem[key])}
@@ -1799,13 +2276,14 @@
       if (['resolutionDueDate', 'problemState', 'issues'].includes(key) && selectedMeetingId === meetingId) {
         refreshMeetingPlanning(findProject(selectedId));
       }
+      if (key === 'problemState') refreshOperationFlowStatus(findProject(projectId), findMeeting());
       toast('Enregistrement effectué');
     };
     input.focus();
   }
 
-  function showForm(title, body, commit, {readOnly = false, canSubmit = canEdit, submitLabel = 'Enregistrer', success = 'Enregistrement effectué', afterSave} = {}) {
-    dialog.innerHTML = `<form class="weekly-form"><h2 id="weekly-dialog-title">${title}</h2>${body}
+  function showForm(title, body, commit, {readOnly = false, canSubmit = canEdit, submitLabel = 'Enregistrer', success = 'Enregistrement effectué', afterSave, lockDuringSave = false} = {}) {
+    dialog.innerHTML = `<form class="weekly-form"${lockDuringSave ? ' data-weekly-lock-while-saving' : ''}><h2 id="weekly-dialog-title">${title}</h2>${body}
       <p class="weekly-error" role="alert" hidden></p><div class="weekly-actions"><button type="button" class="back-btn" data-weekly-cancel>Annuler</button><button type="submit" class="primary-btn">${submitLabel}</button></div></form>`;
     dialog.querySelector('[data-weekly-cancel]').onclick = () => dialog.close();
     dialog.querySelector('form').onsubmit = async event => {
@@ -1815,6 +2293,8 @@
       const submit = form.querySelector('[type=submit]');
       if (submit.disabled) return;
       submit.disabled = true;
+      const cancel = form.querySelector('[data-weekly-cancel]');
+      if (lockDuringSave) cancel.disabled = true;
       try {
         await commit(new FormData(form));
         if (form.isConnected) dialog.close();
@@ -1822,11 +2302,12 @@
         if (success) toast(success);
         afterSave?.();
       } catch (error) {
-        const message = form.querySelector('.weekly-error');
+        const message = form.querySelector('.weekly-error[role="alert"]');
         message.hidden = false;
         message.textContent = error.message;
       } finally {
         submit.disabled = false;
+        if (lockDuringSave) cancel.disabled = false;
       }
     };
     dialog.showModal();
@@ -2102,7 +2583,7 @@
       <label>Date de réunion<input type="date" name="date" required value="${escape(initialDate)}"${dateLimits}></label>
       ${meeting ? '' : '<p class="sub" data-weekly-copy-source aria-live="polite"></p>'}
       <div class="weekly-attendees">${checklist('attendees', 'Participants à la réunion', [...names].map(id => ({id})), attendees)}</div>
-      ${problem ? meetingFields.map(([key, label]) => `<label>${label}${meetingFieldInput(key, label, problem[key])}</label>`).join('') : ''}`, form => {
+      ${problem ? meetingEditorFields.map(([key, label]) => key === 'operation' ? discussionOperationFields(project, problem) : `<label>${label}${meetingFieldInput(key, label, problem[key])}</label>`).join('') : ''}`, form => {
       const current = findProject(project.id);
       if (!current) throw new Error('Ce projet est introuvable.');
       const meetings = current.meetings ||= [];
@@ -2123,8 +2604,10 @@
       const record = meetings.find(item => item.id === meeting.id);
       const currentProblem = problemIn(record, problemId);
       if (!record || !currentProblem) throw new Error('Ce compte rendu est introuvable.');
+      const operation = readDiscussionOperation(current, form, currentProblem);
       Object.assign(record, {date, attendees: form.getAll('attendees')});
-      for (const [key] of meetingFields) currentProblem[key] = form.get(key).trim();
+      for (const [key] of meetingEditorFields) if (key !== 'operation') setMeetingText(currentProblem, key, form.get(key).trim());
+      setDiscussionOperation(currentProblem, operation);
       save();
     });
     if (!meeting) {
@@ -2171,6 +2654,14 @@
     if (meeting) return meetingDetail(project, meeting);
     return project ? detail(project) : overview();
   };
+  const dashboardMobileAppCard = () => `<section class="card dashboard-mobile-app" aria-labelledby="dashboard-mobile-app-title">
+    <div><h3 id="dashboard-mobile-app-title">Application mobile ToolManager</h3>
+      <p>Ouvrez le lien sur votre téléphone. Sur Android (Chrome), choisissez « Installer l’application ». Sur iPhone (Safari), choisissez « Partager », puis « Sur l’écran d’accueil ».</p>
+    </div>
+    <a class="dashboard-mobile-app-link" href="https://pwa-preview.expedit-toolmanager.pages.dev/" target="_blank" rel="noopener noreferrer">
+      <strong>Ouvrir le lien d’installation</strong><small>pwa-preview.expedit-toolmanager.pages.dev</small>
+    </a>
+  </section>`;
   const renderBase = render;
   render = () => {
     hideProblemComment();
@@ -2179,7 +2670,7 @@
     if (view === 'dashboard') {
       if (document.querySelector('link[href^="pwa-mobile.css"]')) content.insertAdjacentHTML('afterbegin', mobilePersonalOverview());
       const personalCard = content.querySelector(':scope > .my-related-hero');
-      const weeklyCards = personalWeeklyTopics() + dashboardActionTimeline() + dashboardGlobalPlanning() + dashboardTeamRoles();
+      const weeklyCards = dashboardMobileAppCard() + personalWeeklyTopics() + dashboardActionTimeline() + dashboardGlobalPlanning() + dashboardTeamRoles();
       if (personalCard) personalCard.insertAdjacentHTML('afterend', weeklyCards);
       else content.insertAdjacentHTML('beforeend', weeklyCards);
     }
@@ -2260,6 +2751,7 @@
       window.ToolDocumentViewer.open(weeklyPhoto.href, {name, type:'image/jpeg'}).catch(error => toast(error.message));
       return;
     }
+    if (event.target.closest('[data-weekly-email]')) { showWeeklyMail(); return; }
     if (event.target.closest('[data-weekly-export]')) { showWeeklyExport(); return; }
     const jumpProblem = event.target.closest('[data-weekly-jump-problem]');
     if (jumpProblem && selectedMeetingId) {
@@ -2304,19 +2796,12 @@
     }
     const weekEdit = event.target.closest('[data-weekly-edit-week]');
     if (weekEdit) { if (canEdit()) editWeek(weekEdit.dataset.weeklyEditWeek); return; }
-    const addPhotos = event.target.closest('[data-weekly-add-photos]');
     const removePhoto = event.target.closest('[data-weekly-remove-photo]');
     if (removePhoto) {
       const row = removePhoto.closest('[data-weekly-problem]');
       const editor = content.querySelector('.weekly-cell-form [data-weekly-field-input]');
       if (editor) { editor.focus(); return; }
       if (row) removeMeetingPhoto(removePhoto.dataset.weeklyPhotoField, removePhoto.dataset.weeklyRemovePhoto, row.dataset.weeklyProblem);
-      return;
-    }
-    if (addPhotos) {
-      const editor = content.querySelector('.weekly-cell-form [data-weekly-field-input]');
-      if (editor) { editor.focus(); return; }
-      addPhotos.closest('td')?.querySelector('[data-weekly-photo-input]')?.click();
       return;
     }
     const project = findProject(selectedId);
@@ -2401,7 +2886,7 @@
     const editDate = event.target.closest('[data-weekly-edit-date]');
     if (editDate) {
       const subject = listedSubjects().find(({project}) => project.id === editDate.dataset.weeklyEditDate);
-      if (subject?.meeting && canEdit()) editSubjectMeetingDate(subject.project, subject.meeting, weekLabel(subject.meeting.date));
+      if (subject?.meeting && canEdit()) editSubjectMeetingDate(subject.project, subject.meeting, selectedWeek);
       return;
     }
     const editRow = event.target.closest('[data-weekly-edit-row]');
@@ -2430,6 +2915,14 @@
         expenseForm(project, expense.dataset.weeklyExpense);
         return;
       }
+      const actionComment = event.target.closest('[data-weekly-action-comment]');
+      if (actionComment) {
+        const editor = content.querySelector('.weekly-cell-form [data-weekly-field-input]');
+        if (editor) { editor.focus(); return; }
+        const meeting = project.meetings?.find(item => item.id === selectedMeetingId);
+        if (meeting && !pendingPhotoUploads.has(meeting.id)) editActionComment(project, meeting, actionComment.closest('[data-weekly-problem]')?.dataset.weeklyProblem, Number(actionComment.dataset.weeklyActionComment), actionComment.closest('.weekly-action-comment'));
+        return;
+      }
       const actions = event.target.closest('[data-weekly-edit-actions]');
       if (actions) {
         const editor = content.querySelector('.weekly-cell-form [data-weekly-field-input]');
@@ -2442,6 +2935,13 @@
       if (remove) {
         const row = remove.closest('[data-weekly-problem]');
         if (row) removeProblem(project, selectedMeetingId, row.dataset.weeklyProblem);
+        return;
+      }
+      const editOperation = event.target.closest('[data-weekly-edit-operation-flow]');
+      if (editOperation) {
+        const editor = content.querySelector('.weekly-cell-form [data-weekly-field-input]');
+        if (editor) { editor.focus(); return; }
+        editOperationFlow(project, editOperation.dataset.weeklyEditOperationFlow);
         return;
       }
       if (event.target.closest('[data-weekly-add-problem]')) {
@@ -2458,7 +2958,12 @@
       if (event.target.closest('[data-weekly-edit]')) projectForm(project);
       const button = event.target.closest('[data-weekly-meeting]');
       const meeting = project.meetings?.find(item => item.id === button?.dataset.weeklyMeeting);
-      if (meeting) meetingForm(project, meeting, button.closest('[data-weekly-problem]')?.dataset.weeklyProblem);
+      if (meeting && !dialog.open) {
+        const editor = content.querySelector('.weekly-cell-form [data-weekly-field-input]');
+        if (editor) { editor.focus(); return; }
+        meetingForm(project, meeting, button.closest('[data-weekly-problem]')?.dataset.weeklyProblem);
+        if (button.hasAttribute('data-weekly-focus-operation')) dialog.querySelector('[name="operation"]')?.focus();
+      }
     }
   });
   $('#globalSearch').addEventListener('input', () => {
@@ -2486,7 +2991,13 @@
       return;
     }
     const cell = event.target.closest('[data-weekly-note]');
-    if (cell && !event.target.closest('.weekly-cell-form, .weekly-photos, .weekly-add-photos, [data-weekly-toggle-problem]')) startCellEdit(cell);
+    if (cell && !event.target.closest('.weekly-cell-form, .weekly-photos, [data-weekly-toggle-problem]')) startCellEdit(cell);
+  });
+  content.addEventListener('click', event => {
+    const cell = event.target.closest('[data-weekly-note]');
+    if (!cell?.closest('.weekly-meeting-table') || !largeMeetingFields.has(cell.dataset.weeklyNote) || cell.closest('[inert]') ||
+      event.target.closest('.weekly-photos, button, a')) return;
+    startCellEdit(cell);
   });
   content.addEventListener('change', event => {
     if (view === 'dashboard' && event.target.matches('[data-weekly-global-filter]')) {
@@ -2514,9 +3025,6 @@
       content.querySelector('[data-weekly-filter-week]')?.focus();
       return;
     }
-    if (view === 'reports' && event.target.matches('[data-weekly-photo-input]')) {
-      uploadMeetingPhotos([...event.target.files], event.target.dataset.weeklyPhotoInput, event.target.closest('[data-weekly-problem]')?.dataset.weeklyProblem);
-    }
   });
   content.addEventListener('keydown', event => {
     if (event.key === 'Escape' && problemCommentCard) hideProblemComment();
@@ -2539,7 +3047,13 @@
     if (event.target.closest('[data-weekly-close-planning]')) dialog.close();
     else openDashboardWeeklyItem(event.target.closest('[data-weekly-from-dashboard]'));
   });
-  dialog.addEventListener('close', hideProblemComment);
+  dialog.addEventListener('close', () => {
+    hideProblemComment();
+    if (!dialog.open && dialog.querySelector('.weekly-large-editor')) dialog.replaceChildren();
+  });
+  dialog.addEventListener('cancel', event => {
+    if (dialog.querySelector('[data-weekly-lock-while-saving] [type=submit]:disabled')) event.preventDefault();
+  });
   dialog.addEventListener('input', event => {
     if (!event.target.matches('[data-weekly-filter]')) return;
     const term = searchText(event.target.value.trim());
