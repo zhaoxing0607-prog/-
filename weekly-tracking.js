@@ -281,7 +281,7 @@
     .weekly-problem-section-body {padding-top:10px}
     .weekly-problem-section-actions {display:flex;align-items:center;gap:12px;flex-wrap:wrap}
     .weekly-problem-section-body > .sub {margin:4px 0 10px}
-    .weekly-meeting-table td[data-field-label="${discussionPointsLabel}"] {background:#eaf4ee;white-space:normal}
+    .weekly-meeting-table td[data-field-label="${discussionPointsLabel}"] {background:#eaf4ee;white-space:normal;container:weekly-problem / inline-size}
     .weekly-problem-title > [data-weekly-note-text] {font-size:clamp(17px,1.4vw,21px);line-height:1.3;font-weight:750;color:#123e2f;white-space:pre-wrap}
     .weekly-problem-identity {min-width:0}
     .weekly-problem-operation {display:inline-flex;align-items:baseline;flex-wrap:wrap;gap:4px 8px;max-width:100%;margin-top:5px;padding:5px 10px;border:1px solid #63917b;border-radius:7px;background:#d5eadf;color:#124c36;font:inherit;font-weight:800;text-align:left;overflow-wrap:anywhere}
@@ -319,16 +319,23 @@
     .weekly-problem-toggle {display:inline-flex;align-items:center;justify-content:center;min-height:40px;inline-size:11.5rem;max-inline-size:100%;padding:6px 10px;border:1px solid #155740;border-radius:7px;background:#155740;color:#fff;font:inherit;font-weight:700;text-align:center;white-space:normal;cursor:pointer}
     .weekly-problem-toggle:hover {box-shadow:0 0 0 2px #b6d6c6}
     .weekly-problem-toggle:focus-visible {outline:2px solid #155740;outline-offset:3px}
-    .weekly-problem-row-controls {display:flex;flex-wrap:wrap;align-items:center;gap:8px 12px;max-width:100%;margin-top:8px}
-    .weekly-problem-row-controls .weekly-problem-toggle {margin:0}
-    .weekly-problem-row-state {display:grid;gap:3px;min-width:0}
-    .weekly-meeting-table tr[data-collapsed] .weekly-problem-row-controls {margin-top:0}
+    .weekly-problem-row-controls {display:flex;flex-wrap:wrap;align-items:center;gap:8px 12px;min-width:0}
+    .weekly-problem-row-controls .weekly-problem-toggle {margin:0;inline-size:auto}
+    .weekly-problem-row-state {display:grid;gap:3px;min-width:0;flex:0 0 100%}
     .weekly-meeting-table [data-weekly-problem-detail][inert] {display:none}
     .weekly-meeting-table tr[data-weekly-problem][data-collapsed] > td:first-child {padding-block:9px}
-    .weekly-meeting-table .weekly-problem-row-head {display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:12px}
+    .weekly-meeting-table .weekly-problem-row-head {display:grid;grid-template-columns:minmax(0,1fr);gap:10px 16px}
+    @container weekly-problem (min-width:46rem) {
+      .weekly-meeting-table .weekly-problem-row-head {grid-template-columns:minmax(0,1fr) max-content;align-items:center}
+      .weekly-problem-row-controls {flex-wrap:nowrap}
+      .weekly-problem-row-state {flex:0 0 10rem}
+      .weekly-problem-row-controls .weekly-problem-toggle {inline-size:10.5rem}
+    }
+    @container weekly-problem (max-width:26rem) {
+      .weekly-problem-row-controls .weekly-problem-toggle {flex:0 0 100%}
+    }
     .weekly-meeting-table tr[data-collapsed] .weekly-problem-title {min-width:0;overflow-wrap:anywhere}
     .weekly-meeting-table tr[data-collapsed] .weekly-problem-title > [data-weekly-note-text] {font-size:14px;white-space:normal}
-    .weekly-meeting-table tr[data-collapsed] .weekly-problem-row-head {flex-wrap:wrap}
     .weekly-meeting-table tr[data-collapsed] .weekly-problem-toggle {margin:0;max-width:100%}
     .weekly-meeting-table:has(tr[data-collapsed]):not(:has(tr[data-weekly-problem]:not([data-collapsed]))) {min-width:0}
     .weekly-meeting-table:has(tr[data-collapsed]):not(:has(tr[data-weekly-problem]:not([data-collapsed]))) thead {display:none}

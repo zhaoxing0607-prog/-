@@ -522,7 +522,7 @@ async function checkUpdate(page, admin = false) {
     await firstAction.getByText('Action renommée',{exact:false}).waitFor();
     assert(await firstAction.getByText('Commentaire de la première action').isVisible());
     await desk.page.getByRole('button',{name:/Ajouter un point de discussion/}).click();
-    await newPoint.getByRole('textbox',{name:'Point de discussion',exact:true}).fill('Deuxième problème ouvert');
+    await newPoint.getByRole('textbox',{name:'Point de discussion',exact:true}).fill('Deuxième problème ouvert : non-conformité de l’interaction entre le tissu et l’outil lorsque la ligne de fabrication redémarre avec la configuration de production habituelle');
     await newPointChoice.selectOption({label:'Opération 20 · Contrôle final'});
     await newPoint.getByRole('button',{name:'Enregistrer',exact:true}).click();
     await flow.getByRole('button',{name:'Ouvrir le point de discussion N° 2'}).click();
@@ -531,6 +531,29 @@ async function checkUpdate(page, admin = false) {
     const secondPoint = problemRow.filter({hasText:'Deuxième problème ouvert'});
     assert.equal(await secondPoint.locator('[data-weekly-toggle-problem]').getAttribute('aria-expanded'),'true');
     await secondPoint.locator('[data-weekly-toggle-problem]').click();
+    const firstPoint = problemRow.filter({hasText:'Problème de recette'});
+    await firstPoint.locator('[data-weekly-toggle-problem]').click();
+    const rects = point => point.locator('.weekly-problem-row-head').evaluate(head => {
+      const bounds = selector => head.querySelector(selector).getBoundingClientRect().toJSON();
+      const title = head.querySelector('.weekly-problem-title [data-weekly-note-text]');
+      return {head:head.getBoundingClientRect().toJSON(),
+        identity:bounds('.weekly-problem-identity'), controls:bounds('.weekly-problem-row-controls'),
+        title:title.getBoundingClientRect().toJSON(), titleLineHeight:parseFloat(getComputedStyle(title).lineHeight),
+        toggle:bounds('.weekly-problem-toggle'), remove:bounds('.weekly-problem-delete')};
+    });
+    const [shortRow, longRow] = await Promise.all([rects(firstPoint), rects(secondPoint)]);
+    assert(longRow.title.height > longRow.titleLineHeight * 1.5);
+    assert(longRow.controls.left >= longRow.identity.right);
+    assert(Math.abs(longRow.controls.left - shortRow.controls.left) < 1);
+    assert(Math.abs(longRow.remove.x - shortRow.remove.x) < 1);
+    if (process.env.TM_DISCUSSION_LAYOUT_SAMPLE) await secondPoint.screenshot({path:process.env.TM_DISCUSSION_LAYOUT_SAMPLE+'-desktop.png'});
+    await desk.page.setViewportSize({width:390,height:844});
+    const narrowRow = await rects(secondPoint);
+    assert(narrowRow.controls.top >= narrowRow.identity.bottom);
+    assert(narrowRow.toggle.right <= narrowRow.head.right + 1);
+    assert(narrowRow.remove.right <= narrowRow.head.right + 1);
+    if (process.env.TM_DISCUSSION_LAYOUT_SAMPLE) await secondPoint.screenshot({path:process.env.TM_DISCUSSION_LAYOUT_SAMPLE+'-narrow.png'});
+    await desk.page.setViewportSize({width:1366,height:900});
     const deletePoint = secondPoint.getByRole('button',{name:'Supprimer',exact:true});
     assert(await deletePoint.isVisible());
     const [deletePrompt] = await Promise.all([
