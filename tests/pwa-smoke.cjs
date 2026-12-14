@@ -585,7 +585,9 @@ async function checkUpdate(page, admin = false) {
     await problemReference.waitFor({state:'detached'});
     await comment.getByText('Dernière modification : 11/12/2026 à 13:45',{exact:true}).waitFor();
     assert((await comment.textContent()).includes('Conclusion modifiée'));
-    const actionList = problemRow.locator('.weekly-action-list');
+    const actionSection = desk.page.getByRole('region',{name:'Actions et acteurs',exact:true});
+    assert.equal(await problemRow.locator('.weekly-action-list').count(),0);
+    const actionList = actionSection.locator('.weekly-action-list');
     const emptyComment = actionList.getByRole('button',{name:'Action 1 · Modifier le commentaire',exact:true});
     assert.equal(await emptyComment.innerText(),'—');
     await emptyComment.click();
@@ -601,7 +603,7 @@ async function checkUpdate(page, admin = false) {
     await inlineComment.getByRole('button',{name:'Annuler',exact:true}).click();
     assert(await inlineComment.getByText('Commentaire de la première action').isVisible());
     assert.equal(await actionList.locator(':scope > li').nth(1).locator('time').count(),0);
-    await problemRow.getByRole('button',{name:'Modifier les actions',exact:true}).click();
+    await actionSection.getByRole('button',{name:'Modifier les actions',exact:true}).click();
     const editActions = desk.page.getByRole('dialog',{name:'Actions et acteurs'});
     await editActions.locator('[name="actionText"]').first().fill('Action renommée');
     await editActions.locator('[name="actionCompleted"]').first().check();
@@ -643,6 +645,26 @@ async function checkUpdate(page, admin = false) {
     assert(narrowRow.remove.right <= narrowRow.head.right + 1);
     if (process.env.TM_DISCUSSION_LAYOUT_SAMPLE) await secondPoint.screenshot({path:process.env.TM_DISCUSSION_LAYOUT_SAMPLE+'-narrow.png'});
     await desk.page.setViewportSize({width:1366,height:900});
+    await actionSection.getByRole('button',{name:/Ajouter une action/}).click();
+    const newActionRow = editActions.locator('[data-weekly-action-row]').last();
+    await newActionRow.getByRole('textbox',{name:'Action',exact:true}).fill('Préparer la vérification finale');
+    const discussion = newActionRow.getByRole('combobox',{name:'Point de discussion associé'});
+    const secondDiscussionKey = await discussion.getByRole('option',{name:/N° 2 · Deuxième problème ouvert/}).getAttribute('value');
+    await discussion.selectOption(secondDiscussionKey);
+    const actionStart = newActionRow.getByRole('combobox',{name:'Semaine de début prévue'});
+    const actionEnd = newActionRow.getByRole('combobox',{name:'Semaine de fin prévue'});
+    await actionStart.selectOption('2026-W51');
+    await actionEnd.selectOption('2026-W50');
+    await editActions.getByRole('button',{name:'Enregistrer',exact:true}).click();
+    await editActions.getByRole('alert').getByText(/La semaine de fin ne peut pas précéder/).waitFor();
+    await actionEnd.selectOption('2026-W52');
+    await editActions.getByRole('button',{name:'Enregistrer',exact:true}).click();
+    const plannedAction = actionList.locator(':scope > li').filter({hasText:'Préparer la vérification finale'});
+    await plannedAction.getByText('Début prévu : 2026-W51',{exact:true}).waitFor();
+    await plannedAction.getByText('Fin prévue : 2026-W52',{exact:true}).waitFor();
+    await plannedAction.getByRole('button',{name:/Deuxième problème ouvert/}).click();
+    assert.equal(await secondPoint.locator('[data-weekly-toggle-problem]').getAttribute('aria-expanded'),'true');
+    await secondPoint.locator('[data-weekly-toggle-problem]').click();
     const deletePoint = secondPoint.getByRole('button',{name:'Supprimer',exact:true});
     assert(await deletePoint.isVisible());
     const [deletePrompt] = await Promise.all([
@@ -667,6 +689,9 @@ async function checkUpdate(page, admin = false) {
     const savedMeeting = writes.at(-1).data.weeklyTrackingProjects[0].meetings[0];
     assert.equal(savedMeeting.id,'CR-TEST');
     assert.equal(savedMeeting.additionalProblems.length,0);
+    await plannedAction.getByText('Point de discussion : Non associé',{exact:true}).waitFor();
+    assert.equal(savedMeeting.unlinkedActions[0].startWeek,'2026-W51');
+    assert.equal(savedMeeting.unlinkedActions[0].targetWeek,'2026-W52');
     await desk.context.close();
 
     const phone = await open(browser,'admin',devices['iPhone 13']);
