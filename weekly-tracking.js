@@ -142,6 +142,7 @@
     .weekly-timeline-marker,.weekly-timeline-unplanned {overflow-wrap:anywhere}
     .weekly-timeline-marker summary {display:list-item;padding:6px 9px;border-radius:6px;background:#d9eee2;color:#11452f;cursor:pointer;font-weight:700}
     .weekly-timeline-marker[data-pending] summary {background:#fbe2e0;color:#8f2924}
+    .weekly-timeline-marker[data-failed] > summary {background:#a91f1f;color:#fff;font-weight:800}
     .weekly-timeline-marker .weekly-timeline-tasks {text-align:left}
     .weekly-timeline-unplanned {margin-top:12px;padding:8px 12px;border:1px solid #d9e5de;border-radius:8px;background:#fff}
     .weekly-timeline-unplanned summary {cursor:pointer;color:#11452f;font-weight:700}
@@ -172,7 +173,7 @@
     .weekly-action-state {display:inline-block;margin:4px 0 0;padding:2px 6px;border-radius:6px;background:#fde7e5;color:#8f2924;font-size:11px;font-weight:700;white-space:nowrap}
     .weekly-action-state[data-completed] {background:#dcefe4;color:#165636}
     .weekly-action-state[data-action-tone="late"] {background:#b9372d;color:white}
-    .weekly-action-state[data-action-tone="failed"] {background:#f5ded9;color:#802822}
+    .weekly-action-state[data-action-tone="failed"] {background:#a91f1f;color:#fff;font-weight:800}
     .weekly-action-state[data-action-tone="postponed"] {background:#fff0d9;color:#78420c}
     .weekly-action-editor,.weekly-action-editor fieldset {display:grid;gap:8px}
     .weekly-action-editor fieldset {border:1px solid #d9e5de;border-radius:8px;padding:10px;min-width:0}
@@ -1720,8 +1721,8 @@
         if (!tasks?.length) return '<td></td>';
         const pending = tasks.filter(([action]) => isActionPending(action)).length;
         const failed = tasks.filter(([action]) => action.notCompleted === true && action.completed !== true).length;
-        const status = pending ? `${pending} à faire` : failed ? `${failed} non réalisée${failed === 1 ? '' : 's'}` : '✓ Terminées';
-        return `<td><details class="weekly-timeline-marker"${pending ? ' data-pending' : ''}><summary aria-label="${escape(`${actor} · ${week} · ${tasks.length} action(s) · ${status}`)}">${tasks.length} action${tasks.length > 1 ? 's' : ''} · ${status}</summary>${taskList(tasks)}</details></td>`;
+        const status = [failed ? `${failed} non réalisée${failed === 1 ? '' : 's'}` : '', pending ? `${pending} à faire` : ''].filter(Boolean).join(' · ') || '✓ Terminées';
+        return `<td><details class="weekly-timeline-marker"${pending ? ' data-pending' : ''}${failed ? ' data-failed' : ''}><summary aria-label="${escape(`${actor} · ${week} · ${tasks.length} action(s) · ${status}`)}">${tasks.length} action${tasks.length > 1 ? 's' : ''} · ${status}</summary>${taskList(tasks)}</details></td>`;
       }).join('')}</tr>`).join('')}</tbody></table></div>` : '';
     const heading = controls ? `<div class="card-head"><h4>${title}</h4>${controls}</div>` : `<h4>${title}</h4>`;
     return `<section class="weekly-role-summary weekly-meeting-planning${controls ? ' weekly-dashboard-planning' : ''}" aria-label="${title}">${heading}${timeline}

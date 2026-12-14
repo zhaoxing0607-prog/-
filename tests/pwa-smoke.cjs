@@ -643,6 +643,19 @@ async function checkUpdate(page, admin = false) {
     assert.equal(failedAction.notCompleted,true);
     assert.equal(failedAction.completed,false);
     assert.equal(failedAction.postponedToWeek,'2026-W50');
+    const failedMarker = desk.page.getByRole('region',{name:'Planning des actions',exact:true}).locator('details[data-failed] > summary');
+    await failedMarker.filter({hasText:/^2 actions · 1 non réalisée · 1 à faire$/}).waitFor();
+    const colorOf = locator => locator.evaluate(node => {
+      const style = getComputedStyle(node);
+      return [style.backgroundColor,style.color];
+    });
+    assert.deepEqual(await colorOf(failedMarker),['rgb(169, 31, 31)','rgb(255, 255, 255)']);
+    const otherAction = actionList.locator(':scope > li').filter({hasText:'Préparer les pièces'});
+    await otherAction.getByRole('button',{name:'Modifier',exact:true}).click();
+    await editActions.getByRole('combobox',{name:'Semaine de fin prévue'}).selectOption('2026-W51');
+    await editActions.getByRole('button',{name:'Enregistrer',exact:true}).click();
+    await failedMarker.filter({hasText:/^1 action · 1 non réalisée$/}).waitFor();
+    assert.deepEqual(await colorOf(failedMarker),['rgb(169, 31, 31)','rgb(255, 255, 255)']);
     await desk.page.clock.setFixedTime(new Date('2026-12-11T12:45:00Z'));
     await desk.page.getByRole('button',{name:/Ajouter un point de discussion/}).click();
     await newPoint.getByRole('textbox',{name:'Point de discussion',exact:true}).fill('Deuxième problème ouvert : non-conformité de l’interaction entre le tissu et l’outil lorsque la ligne de fabrication redémarre avec la configuration de production habituelle');
