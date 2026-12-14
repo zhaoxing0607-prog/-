@@ -2224,6 +2224,7 @@
     const checkbox = (name, checked = false) => checklistOption('actor', name, name, checked);
     const title = selected ? 'Modifier l’action' : 'Ajouter une action';
     const status = initial.completed === true ? 'done' : initial.notCompleted === true ? 'failed' : 'pending';
+    const showDelayFields = isActionLate(initial);
 
     showForm(title, `<div class="weekly-action-editor">
       <label>Action<textarea name="actionText">${escape(initial.text)}</textarea></label>
@@ -2234,11 +2235,11 @@
         <div class="weekly-action-actor-entry"><input type="text" name="manualActor" aria-label="Nom d’un autre acteur" placeholder="Saisir un autre nom"><button type="button" class="link-btn" data-weekly-add-actor>Ajouter</button></div>
       </details><div class="weekly-action-period-fields"><label>Semaine de début prévue${actionWeekSelect(meeting.date, initial.startWeek, 'actionStartWeek')}</label>
       <label>Semaine de fin prévue${actionWeekSelect(meeting.date, initial.targetWeek)}</label></div>
-      ${isActionLate(initial) ? '<p class="sub" role="status">Action retardée. Renseignez une nouvelle semaine ou marquez l’action comme non réalisée.</p>' : ''}
+      ${showDelayFields ? '<p class="sub" role="status">Action retardée. Renseignez une nouvelle semaine ou marquez l’action comme non réalisée.</p>' : ''}
       <div class="weekly-action-period-fields"><label>État de l’action<select name="actionProgress">
         ${[['pending','À faire'],['done','Terminée'],['failed','Non réalisée']].map(([value,label]) => `<option value="${value}"${status === value ? ' selected' : ''}>${label}</option>`).join('')}
-      </select></label><label>Décaler à la semaine${actionWeekSelect(meeting.date, initial.postponedToWeek, 'actionPostponement')}</label></div>
-      <label>Motif du report ou de la non-réalisation (facultatif)<textarea name="actionDelayReason" maxlength="1000">${escape(initial.delayReason)}</textarea></label>
+      </select></label>${showDelayFields ? `<label>Décaler à la semaine${actionWeekSelect(meeting.date, initial.postponedToWeek, 'actionPostponement')}</label>` : ''}</div>
+      ${showDelayFields ? `<label>Motif du report ou de la non-réalisation (facultatif)<textarea name="actionDelayReason" maxlength="1000">${escape(initial.delayReason)}</textarea></label>` : ''}
     </div>`, form => {
       const current = findProject(project.id)?.meetings?.find(item => item.id === meeting.id);
       if (!current) throw new Error('Ce compte rendu est introuvable.');
@@ -2254,20 +2255,25 @@
       if (selected && (!source || JSON.stringify(source.actions) !== originalActions)) throw new Error('Cette action a changé. Rouvrez l’éditeur pour réessayer.');
       const actors = uniqueActorNames([...form.getAll('actor'), form.get('manualActor')]);
       const progress = form.get('actionProgress');
-      const postponedToWeek = parseActionWeek(form.get('actionPostponement'));
-      const delayReason = String(form.get('actionDelayReason') || '').trim();
       const next = {...initial, text:String(form.get('actionText') || '').trim(), actors, actor:actors[0] || '',
         startWeek:parseActionWeek(form.get('actionStartWeek')), targetWeek:parseActionWeek(form.get('actionWeek')),
         completed:progress === 'done'};
       if (!next.text && !actors.length) throw new Error('Renseignez l’intitulé ou un acteur.');
       if (next.startWeek && next.targetWeek && next.startWeek > next.targetWeek) throw new Error('La semaine de fin ne peut pas précéder la semaine de début.');
-      if (postponedToWeek && (!next.targetWeek || postponedToWeek <= next.targetWeek)) throw new Error('Le report doit être après la semaine de fin initiale.');
       if (progress === 'failed') next.notCompleted = true;
       else delete next.notCompleted;
-      if (postponedToWeek) next.postponedToWeek = postponedToWeek;
-      else delete next.postponedToWeek;
-      if (delayReason) next.delayReason = delayReason;
-      else delete next.delayReason;
+      if (showDelayFields) {
+        const postponedToWeek = parseActionWeek(form.get('actionPostponement'));
+        const delayReason = String(form.get('actionDelayReason') || '').trim();
+        if (postponedToWeek) next.postponedToWeek = postponedToWeek;
+        else delete next.postponedToWeek;
+        if (delayReason) next.delayReason = delayReason;
+        else delete next.delayReason;
+      }
+      if (next.postponedToWeek && (!next.targetWeek || next.postponedToWeek <= next.targetWeek)) {
+        throw new Error(showDelayFields ? 'Le report doit être après la semaine de fin initiale.'
+          : 'La semaine de fin initiale doit précéder la semaine de report enregistrée.');
+      }
       if (next.completed && initial.completed !== true) next.completedAt = new Date().toISOString();
       if (!next.completed) delete next.completedAt;
       const rollbacks = [];
