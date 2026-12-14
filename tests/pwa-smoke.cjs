@@ -41,7 +41,8 @@ const reportFixture = {...fixture, weeklyTrackingProjects:[
       {id:'pdf-old',date:'2026-12-01',issues:'Ancienne réunion',comment:'Conclusion obsolète'},
       {id:'pdf-latest',date:'2026-12-11',issues:'Réglage de la découpe',operationId:'step-0',problemState:'Terminé',
         comment:'Après les essais sur la ligne, le support est validé. Le suivi reprendra lundi.\nVérifier la stabilité durant la production.',
-        actions:[{text:'Contrôler la stabilité du support après redémarrage',actor:'Élodie Martin',targetWeek:'2026-W51'},
+        actions:[{text:'Contrôler la stabilité du support après redémarrage',actor:'Élodie Martin',targetWeek:'2026-W50',postponedToWeek:'2026-W51'},
+          {text:'Action abandonnée hors planning actif',actor:'Élodie Martin',targetWeek:'2026-W51',notCompleted:true},
           {text:'Action terminée à exclure',actor:'Élodie Martin',targetWeek:'2026-W51',completed:true},
           {text:'Action reportée terminée cette semaine',actor:'Élodie Martin',targetWeek:'2026-W49',completed:true,completedAt:'2026-12-09T12:00:00Z'},
           {text:'Action terminée sans horodatage',actor:'Élodie Martin',targetWeek:'2026-W50',completed:true},
@@ -609,12 +610,40 @@ async function checkUpdate(page, admin = false) {
     assert.equal(await editActions.locator('[name="actionText"]').count(),1);
     assert.equal(await editActions.locator('[name="actionText"]').inputValue(),'Vérifier le montage');
     await editActions.locator('[name="actionText"]').first().fill('Action renommée');
-    await editActions.locator('[name="actionCompleted"]').first().check();
+    await editActions.getByRole('combobox',{name:'État de l’action'}).selectOption('done');
     await editActions.getByRole('button',{name:'Enregistrer',exact:true}).click();
     await firstAction.getByText('Action renommée',{exact:false}).waitFor();
     assert(await firstAction.getByText('Commentaire de la première action').isVisible());
     await desk.page.getByText('Synchronisé · Administrateur',{exact:true}).waitFor();
     assert.equal(writes.at(-1).data.weeklyTrackingProjects[0].meetings[0].actions[0].completedAt,'2026-12-11T12:45:00.000Z');
+    const lateAction = actionList.locator(':scope > li').filter({hasText:'Rattraper le contrôle'});
+    await lateAction.getByText('Action retardée',{exact:true}).waitFor();
+    assert.equal(await firstAction.getByText('Action retardée',{exact:true}).count(),0);
+    await lateAction.getByRole('button',{name:'Modifier',exact:true}).click();
+    const postpone = editActions.getByRole('combobox',{name:'Décaler à la semaine'});
+    await postpone.selectOption('2026-W48');
+    await editActions.getByRole('button',{name:'Enregistrer',exact:true}).click();
+    await editActions.getByRole('alert').getByText(/Le report doit être après/).waitFor();
+    await postpone.selectOption('2026-W50');
+    await editActions.getByRole('textbox',{name:/Motif du report/}).fill('Pièces indisponibles.');
+    await editActions.getByRole('button',{name:'Enregistrer',exact:true}).click();
+    await lateAction.getByText('Décalée à : 2026-W50',{exact:true}).waitFor();
+    await lateAction.getByText('Fin prévue : 2026-W48',{exact:true}).waitFor();
+    await lateAction.getByText('Motif : Pièces indisponibles.',{exact:true}).waitFor();
+    assert.equal(await lateAction.getByText('Action retardée',{exact:true}).count(),0);
+    await desk.page.clock.setFixedTime(new Date('2026-12-13T23:00:00Z'));
+    await desk.page.evaluate(() => dispatchEvent(new Event('focus')));
+    await lateAction.getByText('Action retardée',{exact:true}).waitFor();
+    await lateAction.getByRole('button',{name:'Modifier',exact:true}).click();
+    await editActions.getByRole('combobox',{name:'État de l’action'}).selectOption('failed');
+    await editActions.getByRole('button',{name:'Enregistrer',exact:true}).click();
+    await lateAction.getByText('Non réalisée',{exact:true}).waitFor();
+    await desk.page.getByText('Synchronisé · Administrateur',{exact:true}).waitFor();
+    const failedAction = writes.at(-1).data.weeklyTrackingProjects[0].meetings[0].actions.find(action=>action.text==='Rattraper le contrôle');
+    assert.equal(failedAction.notCompleted,true);
+    assert.equal(failedAction.completed,false);
+    assert.equal(failedAction.postponedToWeek,'2026-W50');
+    await desk.page.clock.setFixedTime(new Date('2026-12-11T12:45:00Z'));
     await desk.page.getByRole('button',{name:/Ajouter un point de discussion/}).click();
     await newPoint.getByRole('textbox',{name:'Point de discussion',exact:true}).fill('Deuxième problème ouvert : non-conformité de l’interaction entre le tissu et l’outil lorsque la ligne de fabrication redémarre avec la configuration de production habituelle');
     await newPointChoice.selectOption({label:'Opération 20 · Contrôle final'});

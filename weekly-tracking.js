@@ -171,10 +171,12 @@
     .weekly-action-week[data-unset] {border-color:#d6dfda;background:#f1f4f2;color:#43554c}
     .weekly-action-state {display:inline-block;margin:4px 0 0;padding:2px 6px;border-radius:6px;background:#fde7e5;color:#8f2924;font-size:11px;font-weight:700;white-space:nowrap}
     .weekly-action-state[data-completed] {background:#dcefe4;color:#165636}
+    .weekly-action-state[data-action-tone="late"] {background:#b9372d;color:white}
+    .weekly-action-state[data-action-tone="failed"] {background:#f5ded9;color:#802822}
+    .weekly-action-state[data-action-tone="postponed"] {background:#fff0d9;color:#78420c}
     .weekly-action-editor,.weekly-action-editor fieldset {display:grid;gap:8px}
     .weekly-action-editor fieldset {border:1px solid #d9e5de;border-radius:8px;padding:10px;min-width:0}
     .weekly-action-editor label {display:grid;gap:4px}
-    .weekly-action-editor label.weekly-action-completed {display:flex;align-items:center;gap:8px;cursor:pointer}
     .weekly-action-actors {padding:8px;border:1px solid #d9e5de;border-radius:8px}
     .weekly-action-actors summary {cursor:pointer;font-weight:700;color:#123e2f;overflow-wrap:anywhere}
     .weekly-action-actors summary .sub {margin-left:4px;font-weight:400}
@@ -499,6 +501,21 @@
     }
     return week;
   }
+  const isActionPending = action => action.completed !== true && action.notCompleted !== true;
+  const parisActionWeek = () => weekLabel(productionDateTime(new Date(), false).date);
+  function actionDueWeek(action) {
+    for (const value of [action.postponedToWeek, action.targetWeek]) {
+      try {
+        const week = parseActionWeek(value);
+        if (week) return week;
+      } catch { /* An invalid legacy week does not define an échéance. */ }
+    }
+    return '';
+  }
+  function isActionLate(action, week = parisActionWeek()) {
+    const due = actionDueWeek(action);
+    return isActionPending(action) && Boolean(due && due < week);
+  }
   const today = () => {
     const date = new Date();
     date.setMinutes(date.getMinutes() - date.getTimezoneOffset());
@@ -734,7 +751,7 @@
   }
 
   function mobilePersonalOverview() {
-    const date = today();
+    const date = productionDateTime(new Date(), false).date;
     const thisWeek = weekLabel(date);
     const later = new Date(date + 'T00:00:00Z');
     later.setUTCDate(later.getUTCDate() + 7);
@@ -748,15 +765,13 @@
       return meetingActions(latest)
         .filter(({action}) => actionActors(action).some(name => personKey(name) === ownActor))
         .map(({action, problem}) => {
-          let week = '';
-          try { week = parseActionWeek(action.targetWeek); } catch { /* Invalid legacy week: unplanned. */ }
-          return {project, problem, action, week};
+          return {project, problem, action, week:actionDueWeek(action)};
         });
     });
     const current = personalActions.filter(entry => entry.week === thisWeek);
     const done = current.filter(entry => entry.action.completed === true).length;
-    const next = personalActions.filter(entry => entry.week === nextWeek && entry.action.completed !== true).length;
-    const overdue = personalActions.filter(entry => entry.week && entry.week < thisWeek && entry.action.completed !== true)
+    const next = personalActions.filter(entry => entry.week === nextWeek && isActionPending(entry.action)).length;
+    const overdue = personalActions.filter(entry => isActionLate(entry.action, thisWeek))
       .sort((a, b) => a.week.localeCompare(b.week));
     const overdueRows = overdue.map(({project, problem, action, week}) =>
       `<li><button type="button" class="link-btn" data-weekly-from-dashboard="${escape(project.id)}"><strong>${escape(action.text || 'Action à préciser')}</strong><small>${escape([week, project.name, problem?.issues].filter(Boolean).join(' · '))}</small></button></li>`).join('');
@@ -765,7 +780,7 @@
       <h2 id="tm-personal-name">${escape(currentMemberName)}</h2>
       <dl class="tm-personal-counts">
         ${count('projects', 'Projets suivis', personalProjects.length)}
-        ${count('current', 'À terminer cette semaine', current.length - done, thisWeek)}
+        ${count('current', 'À terminer cette semaine', current.filter(entry => isActionPending(entry.action)).length, thisWeek)}
         ${count('done', 'Terminées cette semaine', done, thisWeek)}
         ${count('next', 'À faire la semaine prochaine', next, nextWeek)}
       </dl>
@@ -775,7 +790,7 @@
   }
 
   function dashboardActionTimeline() {
-    const date = today();
+    const date = productionDateTime(new Date(), false).date;
     const thisWeek = weekLabel(date);
     const previousDate = new Date(`${date}T00:00:00Z`);
     previousDate.setUTCDate(previousDate.getUTCDate() - 7);
@@ -784,7 +799,7 @@
     const {items, people} = globalPlanningItems();
     if (ownActor) people.set(ownActor, currentMemberName);
     const current = dashboardActor === '' || people.has(dashboardActor) ? dashboardActor : ownActor;
-    const pending = items.filter(item => item.action && item.action.completed !== true && (!current || item.actors.has(current)));
+    const pending = items.filter(item => item.action && isActionPending(item.action) && (!current || item.actors.has(current)));
     const group = (title, week, status) => {
       const actions = pending.filter(item => item.week === week);
       const label = `${actions.length} action${actions.length === 1 ? '' : 's'} ${status}`;
@@ -819,9 +834,7 @@
             actionActorKeys.add(actor);
             actors.add(actor);
           }
-          let week;
-          try { week = parseActionWeek(action.targetWeek); } catch { week = ''; }
-          items.push({type: 'actions', project, problem, action, week, actors: actionActorKeys});
+          items.push({type: 'actions', project, problem, action, week:actionDueWeek(action), actors: actionActorKeys});
         }
         const date = problem?.resolutionDueDate;
         if (Number.isFinite(utcDay(date))) {
@@ -863,10 +876,11 @@
         return `<li><button type="button" class="weekly-global-item" data-weekly-from-dashboard="${escape(project.id)}" data-weekly-dashboard-subject><strong>${escape(project.name)}</strong><small>${subjectStates.get('blocked')} · ${escape(duration)}</small></button></li>`;
       }
       const done = action ? action.completed === true : problemStateLabel(problem.problemState) === 'Terminé';
-      const overdue = !action && !done && week && week < currentWeek;
+      const overdue = action ? isActionLate(action) : !done && week && week < currentWeek;
       const title = action ? action.text || 'Action à préciser' : problem.issues || 'Problème';
       const note = action
-        ? [project.name, actionActors(action).join(', ') || 'Non attribué', done ? 'Terminée' : 'À faire'].join(' · ')
+        ? [project.name, actionActors(action).join(', ') || 'Non attribué',
+          done ? 'Terminée' : action.notCompleted === true ? 'Non réalisée' : overdue ? 'Action retardée' : 'À faire'].join(' · ')
         : `${project.name} · ${done ? 'Résolu' : overdue ? 'En retard' : 'Résolution prévue'}`;
       const comment = action ? '' : String(problem.comment ?? '').trim();
       return `<li><button type="button" class="weekly-global-item" data-weekly-from-dashboard="${escape(project.id)}"${action ? '' : ' data-resolution'}${done ? ' data-done' : ''}${overdue ? ' data-overdue' : ''}${comment ? ` data-weekly-problem-comment="${escape(comment)}"` : ''}><strong>${escape(title)}</strong><small>${escape(note)}</small></button></li>`;
@@ -1072,8 +1086,7 @@
       let completedCount = 0;
       let completedByTargetCount = 0;
       const pendingActions = (meeting ? meetingActions(meeting) : []).flatMap(({action}) => {
-        let targetWeek = '';
-        try { targetWeek = parseActionWeek(action.targetWeek); } catch { /* Treat invalid legacy weeks as unplanned. */ }
+        const targetWeek = actionDueWeek(action);
         if (action.completed === true) {
           const completedDate = productionDateTime(action.completedAt).date;
           if (weekLabel(completedDate) === week) completedCount++;
@@ -1083,7 +1096,9 @@
           }
           return [];
         }
-        return [{actor: actionActors(action).join(', ') || 'Non attribué', subject: project.name, action: action.text || 'Action à préciser', targetWeek}];
+        const text = action.text || 'Action à préciser';
+        return [{actor: actionActors(action).join(', ') || 'Non attribué', subject: project.name,
+          action:action.notCompleted === true ? `${text} (Non réalisée)` : text, targetWeek, notCompleted:action.notCompleted === true}];
       });
       const history = cloud?.enabled && userId
         ? await cloud.listWeeklyProductionReadings(project.id).catch(() => { throw new Error(`Impossible de charger les relevés de production du sujet « ${project.name} ». Réessayez.`); })
@@ -1102,7 +1117,7 @@
     }
     const pending = selected.flatMap(subject => subject.pendingActions);
     const compareActors = (a, b) => a.actor.localeCompare(b.actor, 'fr') || a.subject.localeCompare(b.subject, 'fr');
-    const actions = pending.filter(item => item.targetWeek === nextWeek).sort(compareActors)
+    const actions = pending.filter(item => item.targetWeek === nextWeek && !item.notCompleted).sort(compareActors)
       .map(({actor, subject, action}) => ({actor, subject, action}));
     const remainingThisWeek = pending.filter(item => item.targetWeek === week).sort(compareActors);
     const completedCount = selected.reduce((total, item) => total + item.completedCount, 0);
@@ -1670,7 +1685,7 @@
         }
       }
       for (const action of actions) {
-        const week = action.targetWeek || '';
+        const week = actionDueWeek(action);
         const names = actionActors(action);
         if (!weeks.has(week)) weeks.set(week, new Map());
         const people = weeks.get(week);
@@ -1703,8 +1718,9 @@
       <tbody>${deadlineRow}${resolutionRow}${actors.map(actor => `<tr><th scope="row">${escape(actor)}</th>${orderedWeeks.map(week => {
         const tasks = weeks.get(week)?.get(actor);
         if (!tasks?.length) return '<td></td>';
-        const pending = tasks.filter(([action]) => action.completed !== true).length;
-        const status = pending ? `${pending} à faire` : '✓ Terminées';
+        const pending = tasks.filter(([action]) => isActionPending(action)).length;
+        const failed = tasks.filter(([action]) => action.notCompleted === true && action.completed !== true).length;
+        const status = pending ? `${pending} à faire` : failed ? `${failed} non réalisée${failed === 1 ? '' : 's'}` : '✓ Terminées';
         return `<td><details class="weekly-timeline-marker"${pending ? ' data-pending' : ''}><summary aria-label="${escape(`${actor} · ${week} · ${tasks.length} action(s) · ${status}`)}">${tasks.length} action${tasks.length > 1 ? 's' : ''} · ${status}</summary>${taskList(tasks)}</details></td>`;
       }).join('')}</tr>`).join('')}</tbody></table></div>` : '';
     const heading = controls ? `<div class="card-head"><h4>${title}</h4>${controls}</div>` : `<h4>${title}</h4>`;
@@ -2103,7 +2119,11 @@
   }
 
   function actionState(action) {
-    return action.completed === true ? '<span class="weekly-action-state" data-completed>✓ Terminée</span>' : '<span class="weekly-action-state">À faire</span>';
+    if (action.completed === true) return '<span class="weekly-action-state" data-completed>✓ Terminée</span>';
+    if (action.notCompleted === true) return '<span class="weekly-action-state" data-action-tone="failed">Non réalisée</span>';
+    if (isActionLate(action)) return '<span class="weekly-action-state" data-action-tone="late">Action retardée</span>';
+    if (action.postponedToWeek) return '<span class="weekly-action-state" data-action-tone="postponed">Décalée</span>';
+    return '<span class="weekly-action-state">À faire</span>';
   }
 
   function actionCommentMarkup(action, index, editable) {
@@ -2123,7 +2143,9 @@
       const comment = Boolean(action.comment?.trim());
       return `<li><div class="weekly-action-line"><div><strong>${escape(action.text || 'Action à préciser')}</strong><span class="sub weekly-actor-role">Acteurs : ${escape(assigned.join(', ') || 'Non attribué')}</span>
         <span class="sub">Point de discussion : ${problem ? `<button type="button" class="weekly-timeline-problem-link" data-weekly-jump-problem="${problems.indexOf(problem)}">${escape(problem.issues || 'Sans intitulé')}</button>` : 'Non associé'}</span>
-        <div class="weekly-action-period"><span class="weekly-action-week"${action.startWeek ? '' : ' data-unset'}>Début prévu : ${escape(action.startWeek || 'Non défini')}</span><span class="weekly-action-week"${action.targetWeek ? '' : ' data-unset'}>Fin prévue : ${escape(action.targetWeek || 'Non définie')}</span></div>${actionState(action)}</div>
+        <div class="weekly-action-period"><span class="weekly-action-week"${action.startWeek ? '' : ' data-unset'}>Début prévu : ${escape(action.startWeek || 'Non défini')}</span><span class="weekly-action-week"${action.targetWeek ? '' : ' data-unset'}>Fin prévue : ${escape(action.targetWeek || 'Non définie')}</span>
+          ${action.postponedToWeek ? `<span class="weekly-action-week">Décalée à : ${escape(action.postponedToWeek)}</span>` : ''}</div>${actionState(action)}
+        ${action.delayReason ? `<p class="sub">Motif : ${escape(action.delayReason)}</p>` : ''}</div>
         ${comment || editable ? `<div class="weekly-action-side"><div class="weekly-action-comment">${actionCommentMarkup(action, index, editable)}</div>
           ${editable ? `<div class="weekly-action-controls"><button type="button" class="relation-link weekly-problem-edit" data-weekly-edit-action="${index}">Modifier</button><button type="button" class="relation-link weekly-problem-delete" data-weekly-delete-action="${index}">Supprimer</button></div>` : ''}</div>` : ''}</div></li>`;
     }).join('');
@@ -2200,6 +2222,7 @@
     const assigned = new Set(actionActors(initial).map(personKey));
     const checkbox = (name, checked = false) => checklistOption('actor', name, name, checked);
     const title = selected ? 'Modifier l’action' : 'Ajouter une action';
+    const status = initial.completed === true ? 'done' : initial.notCompleted === true ? 'failed' : 'pending';
 
     showForm(title, `<div class="weekly-action-editor">
       <label>Action<textarea name="actionText">${escape(initial.text)}</textarea></label>
@@ -2210,7 +2233,11 @@
         <div class="weekly-action-actor-entry"><input type="text" name="manualActor" aria-label="Nom d’un autre acteur" placeholder="Saisir un autre nom"><button type="button" class="link-btn" data-weekly-add-actor>Ajouter</button></div>
       </details><div class="weekly-action-period-fields"><label>Semaine de début prévue${actionWeekSelect(meeting.date, initial.startWeek, 'actionStartWeek')}</label>
       <label>Semaine de fin prévue${actionWeekSelect(meeting.date, initial.targetWeek)}</label></div>
-      <label class="weekly-action-completed"><input type="checkbox" name="actionCompleted"${initial.completed === true ? ' checked' : ''}> Action terminée</label>
+      ${isActionLate(initial) ? '<p class="sub" role="status">Action retardée. Renseignez une nouvelle semaine ou marquez l’action comme non réalisée.</p>' : ''}
+      <div class="weekly-action-period-fields"><label>État de l’action<select name="actionProgress">
+        ${[['pending','À faire'],['done','Terminée'],['failed','Non réalisée']].map(([value,label]) => `<option value="${value}"${status === value ? ' selected' : ''}>${label}</option>`).join('')}
+      </select></label><label>Décaler à la semaine${actionWeekSelect(meeting.date, initial.postponedToWeek, 'actionPostponement')}</label></div>
+      <label>Motif du report ou de la non-réalisation (facultatif)<textarea name="actionDelayReason" maxlength="1000">${escape(initial.delayReason)}</textarea></label>
     </div>`, form => {
       const current = findProject(project.id)?.meetings?.find(item => item.id === meeting.id);
       if (!current) throw new Error('Ce compte rendu est introuvable.');
@@ -2225,11 +2252,21 @@
       const source = selected && currentGroups.find(group => group.key === selected.key);
       if (selected && (!source || JSON.stringify(source.actions) !== originalActions)) throw new Error('Cette action a changé. Rouvrez l’éditeur pour réessayer.');
       const actors = uniqueActorNames([...form.getAll('actor'), form.get('manualActor')]);
+      const progress = form.get('actionProgress');
+      const postponedToWeek = parseActionWeek(form.get('actionPostponement'));
+      const delayReason = String(form.get('actionDelayReason') || '').trim();
       const next = {...initial, text:String(form.get('actionText') || '').trim(), actors, actor:actors[0] || '',
         startWeek:parseActionWeek(form.get('actionStartWeek')), targetWeek:parseActionWeek(form.get('actionWeek')),
-        completed:form.has('actionCompleted')};
+        completed:progress === 'done'};
       if (!next.text && !actors.length) throw new Error('Renseignez l’intitulé ou un acteur.');
       if (next.startWeek && next.targetWeek && next.startWeek > next.targetWeek) throw new Error('La semaine de fin ne peut pas précéder la semaine de début.');
+      if (postponedToWeek && (!next.targetWeek || postponedToWeek <= next.targetWeek)) throw new Error('Le report doit être après la semaine de fin initiale.');
+      if (progress === 'failed') next.notCompleted = true;
+      else delete next.notCompleted;
+      if (postponedToWeek) next.postponedToWeek = postponedToWeek;
+      else delete next.postponedToWeek;
+      if (delayReason) next.delayReason = delayReason;
+      else delete next.delayReason;
       if (next.completed && initial.completed !== true) next.completedAt = new Date().toISOString();
       if (!next.completed) delete next.completedAt;
       const rollbacks = [];
@@ -2858,7 +2895,9 @@
     </a>
   </section>`;
   const renderBase = render;
+  let renderedActionWeek = '';
   render = () => {
+    renderedActionWeek = parisActionWeek();
     hideProblemComment();
     renderBase();
     updateButton();
@@ -2894,6 +2933,8 @@
     if (view === 'reports') render();
   });
   window.addEventListener('focus', () => {
+    if (['reports', 'dashboard', 'mine'].includes(view) && !dialog.open && !content.querySelector('.weekly-cell-form') &&
+        renderedActionWeek !== parisActionWeek()) render();
     if (view === 'reports' && !dialog.open) {
       refreshRequirements(selectedId).catch(() => {});
       refreshActualProduction(selectedId).catch(() => {});
