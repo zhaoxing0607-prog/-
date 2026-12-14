@@ -430,21 +430,29 @@ async function checkUpdate(page, admin = false) {
     const journalDialog = desk.page.getByRole('dialog',{name:'Ajouter une entrée au journal',exact:true});
     const journalEditor = journalDialog.getByRole('textbox',{name:'Que s’est-il passé ?'});
     const journalImage = await fs.readFile(path.join(root,'pwa-icons','icon-192.png'));
-    const pasteJournal = () => journalEditor.evaluate((field, bytes) => {
+    const pasteJournal = (name = 'journal-capture.png') => journalEditor.evaluate((field, {bytes,name}) => {
       const clipboardData = new DataTransfer();
-      clipboardData.items.add(new File([Uint8Array.from(bytes)],'journal-capture.png',{type:'image/png'}));
+      clipboardData.items.add(new File([Uint8Array.from(bytes)],name,{type:'image/png'}));
       return !field.dispatchEvent(new ClipboardEvent('paste',{clipboardData,bubbles:true,cancelable:true}));
-    }, Array.from(journalImage));
+    }, {bytes:Array.from(journalImage),name});
     assert.equal(await journalDialog.locator('[name="journalDate"]').inputValue(),'2026-12-11');
+    assert.equal(await journalDialog.locator('input[type="file"]').count(),0);
     assert(await pasteJournal());
-    await journalDialog.getByText('journal-capture.png',{exact:false}).waitFor();
+    const composer = journalDialog.locator('.weekly-journal-composer');
+    const pastedPreview = composer.getByRole('img',{name:'Aperçu : journal-capture.png',exact:true});
+    await pastedPreview.evaluate(image => image.decode());
+    await composer.getByRole('button',{name:'Retirer journal-capture.png',exact:true}).click();
+    await pastedPreview.waitFor({state:'detached'});
+    assert(await pasteJournal());
+    await pastedPreview.waitFor();
     await journalDialog.getByRole('button',{name:'Annuler',exact:true}).click();
     assert.equal(journalUploads.length,0);
     await openJournal();
     await journalDialog.locator('[name="journalDate"]').fill('2026-12-10');
     await journalEditor.fill('Essai atelier.\nNouvelle position validée.');
     assert(await pasteJournal());
-    await journalDialog.locator('input[type="file"]').setInputFiles({name:'journal-photo.png',mimeType:'image/png',buffer:journalImage});
+    assert(await pasteJournal('journal-photo.png'));
+    await composer.getByRole('img',{name:'Aperçu : journal-photo.png',exact:true}).waitFor();
     await journalDialog.getByRole('button',{name:'Enregistrer',exact:true}).click();
     await journal.getByText('10/12/2026',{exact:true}).waitFor();
     await journal.getByText(/Nouvelle position validée/).waitFor();

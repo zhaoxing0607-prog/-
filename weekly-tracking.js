@@ -366,8 +366,12 @@
     .weekly-journal-entry-head time {color:#155740;font-weight:750}
     .weekly-journal-entry-head .sub {display:inline;margin-left:6px}
     .weekly-journal-text {margin:8px 0 0;white-space:pre-wrap;overflow-wrap:anywhere}
-    .weekly-journal-staged {padding-inline-start:20px;margin-block:0;overflow-wrap:anywhere}
-    .weekly-journal-staged button {margin-inline-start:8px}
+    .weekly-journal-composer {border:1px solid #c7d6ce;border-radius:8px;background:#fff;min-width:0}
+    .weekly-journal-composer:focus-within {outline:2px solid #155740;outline-offset:1px}
+    .weekly-form .weekly-journal-composer textarea {display:block;border:0;outline:0;background:transparent}
+    .weekly-journal-staged:not([hidden]) {display:flex;flex-wrap:wrap;gap:8px;padding:8px;margin:0;border-top:1px solid #dce7e0;list-style:none}
+    .weekly-journal-staged li {display:grid;gap:4px;justify-items:start;max-width:100%;padding:5px;border:1px solid #dce7e0;border-radius:6px;overflow-wrap:anywhere}
+    .weekly-journal-staged img {display:block;width:100px;height:76px;object-fit:contain;background:#eef6f1;border-radius:4px}
     .weekly-project-link {text-align:left}
     .weekly-participants {display:grid;gap:4px;overflow-wrap:anywhere}
     .weekly-subject-date {display:inline-flex;align-items:center;flex-wrap:wrap;gap:6px}
@@ -1404,10 +1408,12 @@
     const staged = [];
     showForm(entry ? 'Modifier l’entrée du journal' : 'Ajouter une entrée au journal', `
       <label>Date<input type="date" name="journalDate" required value="${escape(entry?.date || productionDateTime(new Date(), false).date)}"></label>
-      <label class="weekly-large-editor">Que s’est-il passé ?<textarea name="journalText" maxlength="8000">${escape(entry?.text)}</textarea></label>
-      ${canAttach ? `<label>Ajouter des photos<input type="file" data-weekly-journal-files accept="image/jpeg,image/png,image/webp" multiple></label>
-        <p class="sub">Vous pouvez aussi coller une image dans le texte (Ctrl+V / ⌘+V). JPG, PNG ou WebP, 3 Mo par photo, 8 photos par entrée.</p>
-        <ul class="weekly-journal-staged" data-weekly-journal-staged aria-live="polite" hidden></ul>
+      <label for="weekly-journal-text">Que s’est-il passé ?</label>
+      <div class="weekly-large-editor weekly-journal-composer">
+        <textarea id="weekly-journal-text" name="journalText" maxlength="8000"${canAttach ? ' aria-describedby="weekly-journal-paste-help" placeholder="Écrivez ici ou collez une image…"' : ''}>${escape(entry?.text)}</textarea>
+        ${canAttach ? '<ul class="weekly-journal-staged" data-weekly-journal-staged aria-live="polite" hidden></ul>' : ''}
+      </div>
+      ${canAttach ? `<p class="sub" id="weekly-journal-paste-help">Collez une image directement ici (Ctrl+V / ⌘+V). JPG, PNG ou WebP, 3 Mo par photo, 8 photos par entrée.</p>
         <p class="weekly-error" data-weekly-journal-error role="status" hidden></p>` : ''}`, async form => {
       const date = String(form.get('journalDate') || '');
       const text = String(form.get('journalText') || '').trim();
@@ -1428,7 +1434,7 @@
       const uploaded = [];
       pendingPhotoUploads.add(uploadKey);
       try {
-        for (const file of staged) uploaded.push(await cloud.uploadPannePhoto(`journal-${project.id}-${entryKey}-${newId()}`, file));
+        for (const {file} of staged) uploaded.push(await cloud.uploadPannePhoto(`journal-${project.id}-${entryKey}-${newId()}`, file));
         const current = currentProject();
         const previous = current.journalEntries;
         const now = new Date().toISOString();
@@ -1451,13 +1457,15 @@
     }, {lockDuringSave:true, success: 'Entrée du journal enregistrée'});
     const editor = dialog.querySelector('[name="journalText"]');
     if (canAttach) {
-      const picker = dialog.querySelector('[data-weekly-journal-files]');
       const list = dialog.querySelector('[data-weekly-journal-staged]');
       const error = dialog.querySelector('[data-weekly-journal-error]');
       const busy = () => editor.form.querySelector('[type=submit]').disabled;
       const renderFiles = () => {
         list.hidden = !staged.length;
-        list.innerHTML = staged.map((file, index) => `<li>${escape(file.name || 'Image collée')}<button type="button" class="link-btn" data-weekly-unstage-journal="${index}">Retirer</button></li>`).join('');
+        list.innerHTML = staged.map(({file, url}, index) => {
+          const name = escape(file.name || 'Image collée');
+          return `<li><img src="${escape(url)}" alt="Aperçu : ${name}"><span>${name}</span><button type="button" class="link-btn" data-weekly-unstage-journal="${index}" aria-label="Retirer ${name}">Retirer</button></li>`;
+        }).join('');
       };
       const stage = files => {
         if (busy() || !files.length) return;
@@ -1466,10 +1474,12 @@
         error.hidden = !invalid && !tooMany;
         error.textContent = invalid ? 'Choisissez des images JPG, PNG ou WebP de 3 Mo maximum.' : tooMany ? 'Une entrée peut contenir 8 photos au maximum.' : '';
         if (invalid || tooMany) return;
-        staged.push(...files);
+        staged.push(...files.map(file => ({file, url:URL.createObjectURL(file)})));
         renderFiles();
       };
-      picker.addEventListener('change', () => { stage([...picker.files]); picker.value = ''; });
+      dialog.addEventListener('close', () => {
+        for (const {url} of staged) URL.revokeObjectURL(url);
+      }, {once:true});
       editor.addEventListener('paste', event => {
         const files = weeklyClipboardImages(event);
         if (!files.length) return;
@@ -1479,9 +1489,11 @@
       list.addEventListener('click', event => {
         const button = event.target.closest('[data-weekly-unstage-journal]');
         if (!button || busy()) return;
-        staged.splice(Number(button.dataset.weeklyUnstageJournal), 1);
+        const [removed] = staged.splice(Number(button.dataset.weeklyUnstageJournal), 1);
+        if (removed) URL.revokeObjectURL(removed.url);
         error.hidden = true;
         renderFiles();
+        editor.focus();
       });
     }
     editor.focus();
