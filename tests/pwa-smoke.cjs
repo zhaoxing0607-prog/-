@@ -621,6 +621,8 @@ async function checkUpdate(page, admin = false) {
     assert.equal(await firstAction.getByText('Action retardée',{exact:true}).count(),0);
     await lateAction.getByRole('button',{name:'Modifier',exact:true}).click();
     const postpone = editActions.getByRole('combobox',{name:'Décaler à la semaine'});
+    const progress = editActions.getByRole('combobox',{name:'État de l’action'});
+    assert.equal(await progress.inputValue(),'delayed');
     await postpone.selectOption('2026-W48');
     await editActions.getByRole('button',{name:'Enregistrer',exact:true}).click();
     await editActions.getByRole('alert').getByText(/Le report doit être après/).waitFor();
@@ -632,6 +634,8 @@ async function checkUpdate(page, admin = false) {
     await lateAction.getByText('Motif : Pièces indisponibles.',{exact:true}).waitFor();
     assert.equal(await lateAction.getByText('Action retardée',{exact:true}).count(),0);
     await lateAction.getByRole('button',{name:'Modifier',exact:true}).click();
+    assert.equal(await progress.inputValue(),'delayed');
+    await progress.selectOption('pending');
     assert.equal(await postpone.count(),0);
     assert.equal(await editActions.getByRole('textbox',{name:/Motif du report/}).count(),0);
     await editActions.getByRole('button',{name:'Enregistrer',exact:true}).click();
@@ -703,7 +707,14 @@ async function checkUpdate(page, admin = false) {
     const newActionRow = desk.page.getByRole('dialog',{name:'Ajouter une action',exact:true});
     assert.equal(await newActionRow.getByRole('combobox',{name:'Décaler à la semaine'}).count(),0);
     assert.equal(await newActionRow.getByRole('textbox',{name:/Motif du report/}).count(),0);
-    assert.equal(await newActionRow.getByRole('combobox',{name:'État de l’action'}).inputValue(),'pending');
+    const newProgress = newActionRow.getByRole('combobox',{name:'État de l’action'});
+    assert.equal(await newProgress.inputValue(),'pending');
+    await newProgress.selectOption({label:'Action retardée'});
+    await newActionRow.getByRole('combobox',{name:'Décaler à la semaine'}).waitFor();
+    await newActionRow.getByRole('textbox',{name:/Motif du report/}).waitFor();
+    await newProgress.selectOption('failed');
+    assert.equal(await newActionRow.getByRole('combobox',{name:'Décaler à la semaine'}).count(),0);
+    await newProgress.selectOption('delayed');
     await newActionRow.getByRole('textbox',{name:'Action',exact:true}).fill('Préparer la vérification finale');
     const discussion = newActionRow.getByRole('combobox',{name:'Point de discussion associé'});
     const secondDiscussionKey = await discussion.getByRole('option',{name:/N° 2 · Deuxième problème ouvert/}).getAttribute('value');
@@ -719,6 +730,7 @@ async function checkUpdate(page, admin = false) {
     const plannedAction = actionList.locator(':scope > li').filter({hasText:'Préparer la vérification finale'});
     await plannedAction.getByText('Début prévu : 2026-W51',{exact:true}).waitFor();
     await plannedAction.getByText('Fin prévue : 2026-W52',{exact:true}).waitFor();
+    await plannedAction.getByText('Action retardée',{exact:true}).waitFor();
     await plannedAction.getByRole('button',{name:/Deuxième problème ouvert/}).click();
     assert.equal(await secondPoint.locator('[data-weekly-toggle-problem]').getAttribute('aria-expanded'),'true');
     await secondPoint.locator('[data-weekly-toggle-problem]').click();
@@ -749,6 +761,7 @@ async function checkUpdate(page, admin = false) {
     await plannedAction.getByText('Point de discussion : Non associé',{exact:true}).waitFor();
     assert.equal(savedMeeting.unlinkedActions[0].startWeek,'2026-W51');
     assert.equal(savedMeeting.unlinkedActions[0].targetWeek,'2026-W52');
+    assert.equal(savedMeeting.unlinkedActions[0].delayed,true);
     const deleteAction = plannedAction.getByRole('button',{name:'Supprimer',exact:true});
     const [actionPrompt] = await Promise.all([desk.page.waitForEvent('dialog').then(async prompt => {
       const message = prompt.message();

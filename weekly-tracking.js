@@ -177,6 +177,7 @@
     .weekly-action-state[data-action-tone="postponed"] {background:#fff0d9;color:#78420c}
     .weekly-action-editor,.weekly-action-editor fieldset {display:grid;gap:8px}
     .weekly-action-editor fieldset {border:1px solid #d9e5de;border-radius:8px;padding:10px;min-width:0}
+    .weekly-action-editor fieldset[hidden] {display:none}
     .weekly-action-editor label {display:grid;gap:4px}
     .weekly-action-actors {padding:8px;border:1px solid #d9e5de;border-radius:8px}
     .weekly-action-actors summary {cursor:pointer;font-weight:700;color:#123e2f;overflow-wrap:anywhere}
@@ -517,6 +518,8 @@
     const due = actionDueWeek(action);
     return isActionPending(action) && Boolean(due && due < week);
   }
+  const showsActionDelay = action => isActionLate(action) ||
+    (isActionPending(action) && action.delayed === true && !action.postponedToWeek);
   const today = () => {
     const date = new Date();
     date.setMinutes(date.getMinutes() - date.getTimezoneOffset());
@@ -877,7 +880,7 @@
         return `<li><button type="button" class="weekly-global-item" data-weekly-from-dashboard="${escape(project.id)}" data-weekly-dashboard-subject><strong>${escape(project.name)}</strong><small>${subjectStates.get('blocked')} · ${escape(duration)}</small></button></li>`;
       }
       const done = action ? action.completed === true : problemStateLabel(problem.problemState) === 'Terminé';
-      const overdue = action ? isActionLate(action) : !done && week && week < currentWeek;
+      const overdue = action ? showsActionDelay(action) : !done && week && week < currentWeek;
       const title = action ? action.text || 'Action à préciser' : problem.issues || 'Problème';
       const note = action
         ? [project.name, actionActors(action).join(', ') || 'Non attribué',
@@ -2122,7 +2125,7 @@
   function actionState(action) {
     if (action.completed === true) return '<span class="weekly-action-state" data-completed>✓ Terminée</span>';
     if (action.notCompleted === true) return '<span class="weekly-action-state" data-action-tone="failed">Non réalisée</span>';
-    if (isActionLate(action)) return '<span class="weekly-action-state" data-action-tone="late">Action retardée</span>';
+    if (showsActionDelay(action)) return '<span class="weekly-action-state" data-action-tone="late">Action retardée</span>';
     if (action.postponedToWeek) return '<span class="weekly-action-state" data-action-tone="postponed">Décalée</span>';
     return '<span class="weekly-action-state">À faire</span>';
   }
@@ -2223,8 +2226,9 @@
     const assigned = new Set(actionActors(initial).map(personKey));
     const checkbox = (name, checked = false) => checklistOption('actor', name, name, checked);
     const title = selected ? 'Modifier l’action' : 'Ajouter une action';
-    const status = initial.completed === true ? 'done' : initial.notCompleted === true ? 'failed' : 'pending';
-    const showDelayFields = isActionLate(initial);
+    const status = initial.completed === true ? 'done' : initial.notCompleted === true ? 'failed'
+      : initial.delayed === true || isActionLate(initial) ? 'delayed' : 'pending';
+    const showDelayFields = status === 'delayed';
 
     showForm(title, `<div class="weekly-action-editor">
       <label>Action<textarea name="actionText">${escape(initial.text)}</textarea></label>
@@ -2235,11 +2239,13 @@
         <div class="weekly-action-actor-entry"><input type="text" name="manualActor" aria-label="Nom d’un autre acteur" placeholder="Saisir un autre nom"><button type="button" class="link-btn" data-weekly-add-actor>Ajouter</button></div>
       </details><div class="weekly-action-period-fields"><label>Semaine de début prévue${actionWeekSelect(meeting.date, initial.startWeek, 'actionStartWeek')}</label>
       <label>Semaine de fin prévue${actionWeekSelect(meeting.date, initial.targetWeek)}</label></div>
-      ${showDelayFields ? '<p class="sub" role="status">Action retardée. Renseignez une nouvelle semaine ou marquez l’action comme non réalisée.</p>' : ''}
-      <div class="weekly-action-period-fields"><label>État de l’action<select name="actionProgress">
-        ${[['pending','À faire'],['done','Terminée'],['failed','Non réalisée']].map(([value,label]) => `<option value="${value}"${status === value ? ' selected' : ''}>${label}</option>`).join('')}
-      </select></label>${showDelayFields ? `<label>Décaler à la semaine${actionWeekSelect(meeting.date, initial.postponedToWeek, 'actionPostponement')}</label>` : ''}</div>
-      ${showDelayFields ? `<label>Motif du report ou de la non-réalisation (facultatif)<textarea name="actionDelayReason" maxlength="1000">${escape(initial.delayReason)}</textarea></label>` : ''}
+      <label>État de l’action<select name="actionProgress" aria-controls="weekly-action-delay-fields">
+        ${[['pending','À faire'],['delayed','Action retardée'],['done','Terminée'],['failed','Non réalisée']].map(([value,label]) => `<option value="${value}"${status === value ? ' selected' : ''}>${label}</option>`).join('')}
+      </select></label>
+      <fieldset id="weekly-action-delay-fields"${showDelayFields ? '' : ' hidden disabled'}><legend>Report de l’action</legend>
+        <label>Décaler à la semaine${actionWeekSelect(meeting.date, initial.postponedToWeek, 'actionPostponement')}</label>
+        <label>Motif du report ou de la non-réalisation (facultatif)<textarea name="actionDelayReason" maxlength="1000">${escape(initial.delayReason)}</textarea></label>
+      </fieldset>
     </div>`, form => {
       const current = findProject(project.id)?.meetings?.find(item => item.id === meeting.id);
       if (!current) throw new Error('Ce compte rendu est introuvable.');
@@ -2255,6 +2261,7 @@
       if (selected && (!source || JSON.stringify(source.actions) !== originalActions)) throw new Error('Cette action a changé. Rouvrez l’éditeur pour réessayer.');
       const actors = uniqueActorNames([...form.getAll('actor'), form.get('manualActor')]);
       const progress = form.get('actionProgress');
+      const saveDelayFields = progress === 'delayed';
       const next = {...initial, text:String(form.get('actionText') || '').trim(), actors, actor:actors[0] || '',
         startWeek:parseActionWeek(form.get('actionStartWeek')), targetWeek:parseActionWeek(form.get('actionWeek')),
         completed:progress === 'done'};
@@ -2262,7 +2269,9 @@
       if (next.startWeek && next.targetWeek && next.startWeek > next.targetWeek) throw new Error('La semaine de fin ne peut pas précéder la semaine de début.');
       if (progress === 'failed') next.notCompleted = true;
       else delete next.notCompleted;
-      if (showDelayFields) {
+      if (saveDelayFields) next.delayed = true;
+      else delete next.delayed;
+      if (saveDelayFields) {
         const postponedToWeek = parseActionWeek(form.get('actionPostponement'));
         const delayReason = String(form.get('actionDelayReason') || '').trim();
         if (postponedToWeek) next.postponedToWeek = postponedToWeek;
@@ -2271,7 +2280,7 @@
         else delete next.delayReason;
       }
       if (next.postponedToWeek && (!next.targetWeek || next.postponedToWeek <= next.targetWeek)) {
-        throw new Error(showDelayFields ? 'Le report doit être après la semaine de fin initiale.'
+        throw new Error(saveDelayFields ? 'Le report doit être après la semaine de fin initiale.'
           : 'La semaine de fin initiale doit précéder la semaine de report enregistrée.');
       }
       if (next.completed && initial.completed !== true) next.completedAt = new Date().toISOString();
@@ -2287,6 +2296,12 @@
       catch (error) { for (const rollback of rollbacks.reverse()) rollback(); throw error; }
     });
     const editor = dialog.querySelector('.weekly-action-editor');
+    const progress = editor.querySelector('[name="actionProgress"]');
+    const delayFields = editor.querySelector('#weekly-action-delay-fields');
+    progress.addEventListener('change', () => {
+      const show = progress.value === 'delayed';
+      delayFields.hidden = delayFields.disabled = !show;
+    });
     const manual = editor.querySelector('[name="manualActor"]');
     const updateSummary = () => {
       editor.querySelector('[data-weekly-actor-summary]').textContent = [...editor.querySelectorAll('[name="actor"]:checked')]
