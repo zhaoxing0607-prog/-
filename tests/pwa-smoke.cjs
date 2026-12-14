@@ -15,8 +15,9 @@ const fixture = {
   moulds: [{id:'MJ-TEST',name:'Moule de recette',project:'P-TEST'}],
   repairs: [{id:'WX-TEST',mould:'MJ-TEST',issue:'Panne de recette',owner:'Test Mobile',status:'À traiter'}],
   purchases: [{id:'CG-TEST',part:'Achat de recette',status:'Consultation'}],
-  weeklyTrackingProjects: [{id:'SUJET-TEST',name:'Sujet de recette',perimeter:'creil',meetings:[
-    {id:'CR-TEST',date:'2026-12-04',issues:'Problème de recette',problemState:'Test',operation:'OP20 · Contrôle intermédiaire',
+  weeklyTrackingProjects: [{id:'SUJET-TEST',name:'Sujet de recette',perimeter:'creil',pilot:'Test Mobile',productionTargets:{deadline:'2027-01-27'},meetings:[
+    {id:'CR-TEST',date:'2026-12-04',attendees:['Participant historique'],issues:'Problème de recette',problemState:'Test',operation:'OP20 · Contrôle intermédiaire',
+      priority:'Élevée',resolutionDueDate:'2026-12-28',
       photos:[{path:'recette/document.pdf',name:'document.pdf',bucket:'achat-attachments'}],
       actions:[
         {text:'Vérifier le montage',actor:'Test Mobile',targetWeek:'2026-W49'},
@@ -73,6 +74,8 @@ const mailDirectory = [
 let requestedMailIds = [];
 let reads = [], writes = [], failRead = false, failWrite = false;
 let journalUploads = [];
+let referenceOrders = [], orderRevision = 0;
+const goalWrites = [];
 let origin;
 const server = http.createServer(async (req, res) => {
   const uri = new URL(req.url, origin);
@@ -128,6 +131,41 @@ const server = http.createServer(async (req, res) => {
     if (uri.pathname.endsWith('toolmanager_weekly_production_readings') && uri.searchParams.get('project_id') === 'eq.PDF-CREIL') {
       response = [{id:1,reference:'ST24-A',quantity:0,recorded_at:'2026-12-11T09:30:00Z'},{id:2,reference:'ST24-B',quantity:2450,recorded_at:'2026-12-10'}];
     }
+    if (uri.searchParams.get('project_id') === 'eq.SUJET-TEST') {
+      if (uri.pathname.endsWith('toolmanager_weekly_requirements')) response = [{deadline:'2027-01-27',quantity:800000,project_amount_cents:12345}];
+      if (uri.pathname.endsWith('toolmanager_weekly_production_readings')) response = [{id:3,reference:'PROD-TEST',quantity:450,recorded_at:'2026-12-11T16:31:00Z'}];
+      if (uri.pathname.endsWith('toolmanager_weekly_reference_orders')) response = referenceOrders;
+    }
+    if (uri.pathname.endsWith('/rpc/toolmanager_save_weekly_requirements')) {
+      let payload = '';
+      for await (const chunk of req) payload += chunk;
+      goalWrites.push(JSON.parse(payload));
+    }
+    if (uri.pathname.endsWith('/rpc/toolmanager_write_weekly_reference_order')) {
+      let payload = '';
+      for await (const chunk of req) payload += chunk;
+      const fields = JSON.parse(payload);
+      const existing = referenceOrders.find(order => order.id === fields.p_id);
+      if ((fields.p_id && existing?.updated_at !== fields.p_expected_updated_at) || (!fields.p_id && fields.p_remove)) {
+        res.writeHead(400, {'content-type':'application/json'});
+        res.end(JSON.stringify({code:'P0002',message:'Cette commande a changé.'}));
+        return;
+      }
+      if (fields.p_remove) {
+        referenceOrders = referenceOrders.filter(order => order.id !== fields.p_id);
+        response = existing;
+      } else {
+        if (referenceOrders.some(order => order.id !== fields.p_id && order.reference.toLowerCase() === fields.p_reference.toLowerCase())) {
+          res.writeHead(409, {'content-type':'application/json'});
+          res.end(JSON.stringify({code:'23505',message:'Référence en double.'}));
+          return;
+        }
+        const revision = ++orderRevision;
+        response = {id:fields.p_id || `order-${revision}`, reference:fields.p_reference, quantity:fields.p_quantity,
+          delivery_date:fields.p_delivery_date, requirements:fields.p_requirements, updated_at:new Date(Date.UTC(2026,11,14,0,0,revision)).toISOString()};
+        referenceOrders = [...referenceOrders.filter(order => order.id !== response.id), response];
+      }
+    }
     res.setHeader('content-type','application/json');
     res.end(JSON.stringify(response));
     return;
@@ -179,6 +217,11 @@ async function tap(page, locator) {
   });
   assert(hit, 'Mobile button must be tappable at ' + JSON.stringify({x,y,details}));
   await page.touchscreen.tap(x,y);
+}
+
+async function tapSectionToggle(locator) {
+  await locator.evaluate(button => button.scrollIntoView({block:'center', inline:'nearest', behavior:'instant'}));
+  await tap(locator.page(), locator);
 }
 
 async function checkWeeklyExport(browser) {
@@ -338,6 +381,9 @@ async function checkUpdate(page, admin = false) {
   await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
   origin = 'http://127.0.0.1:' + server.address().port;
   const browser = await chromium.launch({channel:process.env.TM_BROWSER_CHANNEL || 'msedge'});
+  const checkJournalPosition = async journal => {
+    assert.equal(await journal.evaluate(section => section.previousElementSibling?.getAttribute('aria-label')), 'Rapports du projet');
+  };
   try {
     await checkWeeklyExport(browser);
     const desk = await open(browser,'admin',{viewport:{width:1366,height:900}});
@@ -426,6 +472,67 @@ async function checkUpdate(page, admin = false) {
     await desk.page.getByRole('button',{name:'Sujet de recette',exact:true}).click();
     const journal = desk.page.getByRole('region',{name:'Journal du projet'});
     await journal.getByText('Aucune entrée dans le journal.',{exact:true}).waitFor();
+    await checkJournalPosition(journal);
+    const journalToggle = journal.locator('[data-weekly-toggle-meeting-section="journal"]');
+    const production = desk.page.getByRole('region',{name:'Production',exact:true});
+    const productionToggle = production.locator('[data-weekly-toggle-meeting-section="production"]');
+    const productionHistory = production.getByRole('table',{name:'Historique des relevés de production'});
+    await production.getByText(/800\s*000 pièces/).waitFor();
+    await productionHistory.getByText('PROD-TEST',{exact:true}).waitFor();
+    await productionToggle.click();
+    assert.equal(await productionToggle.getAttribute('aria-expanded'),'false');
+    assert(await productionHistory.isHidden());
+    assert(await production.getByText('Quantité à produire',{exact:true}).isHidden());
+    assert.equal(await journalToggle.getAttribute('aria-expanded'),'true');
+    await productionToggle.click();
+    await production.getByRole('button',{name:'Modifier les exigences',exact:true}).click();
+    const targetsEditor = desk.page.getByRole('dialog',{name:'Modifier les exigences',exact:true});
+    assert.equal(await targetsEditor.locator('[name="productionDeadline"]').inputValue(),'2027-01-27');
+    assert.equal(await targetsEditor.locator('[name="projectAmount"]').count(),0);
+    assert.equal(await production.getByText('Montant prévisionnel de l’outillage').count(),0);
+    await targetsEditor.locator('[name="productionQuantity"]').fill('810000');
+    await targetsEditor.getByRole('button',{name:'Enregistrer',exact:true}).click();
+    await targetsEditor.waitFor({state:'hidden'});
+    assert.equal(goalWrites.at(-1).p_project_amount_cents,12345);
+    assert.equal(goalWrites.at(-1).p_quantity,810000);
+    const orders = production.getByRole('region',{name:'Commandes par référence',exact:true});
+    const addOrder = orders.getByRole('button',{name:/Ajouter une référence/});
+    const orderForm = desk.page.getByRole('dialog',{name:'Ajouter une commande par référence',exact:true});
+    const newOrder = async (reference, quantity, date = '', requirements = '') => {
+      await addOrder.click();
+      await orderForm.locator('[name="orderReference"]').fill(reference);
+      await orderForm.locator('[name="orderQuantity"]').fill(String(quantity));
+      await orderForm.locator('[name="orderDeliveryDate"]').fill(date);
+      await orderForm.locator('[name="orderRequirements"]').fill(requirements);
+      await orderForm.getByRole('button',{name:'Enregistrer',exact:true}).click();
+    };
+    await newOrder('REF-A',1200,'2027-01-20','Emballer séparément.');
+    await orders.getByRole('rowheader',{name:'REF-A',exact:true}).waitFor();
+    await newOrder('REF-B',250,'','Contrôle dimensionnel.');
+    await orders.getByRole('rowheader',{name:'REF-B',exact:true}).waitFor();
+    await newOrder('ref-a',99);
+    await orderForm.getByRole('alert').getByText(/Une commande existe déjà/).waitFor();
+    await orderForm.getByRole('button',{name:'Annuler',exact:true}).click();
+    await orders.getByRole('button',{name:'Modifier la commande REF-B'}).click();
+    const editOrder = desk.page.getByRole('dialog',{name:'Modifier la commande par référence'});
+    await editOrder.locator('[name="orderQuantity"]').fill('300');
+    await editOrder.getByRole('button',{name:'Enregistrer',exact:true}).click();
+    await orders.getByText('300 pièces',{exact:true}).waitFor();
+    assert.equal(referenceOrders.find(order=>order.reference==='REF-A').quantity,1200);
+    await production.getByRole('button',{name:/Ajouter un relevé/}).click();
+    const readingDialog = desk.page.getByRole('dialog',{name:'Ajouter un relevé de production'});
+    assert.deepEqual(await readingDialog.locator('datalist option').evaluateAll(options=>options.map(option=>option.value)),['REF-A','REF-B']);
+    await readingDialog.getByRole('button',{name:'Annuler',exact:true}).click();
+    await Promise.all([desk.page.waitForEvent('dialog').then(prompt => prompt.accept()), orders.getByRole('button',{name:'Supprimer la commande REF-B'}).click()]);
+    await orders.getByRole('rowheader',{name:'REF-B',exact:true}).waitFor({state:'detached'});
+    assert.equal(referenceOrders.length,1);
+    await productionHistory.getByText('PROD-TEST',{exact:true}).click();
+    const inlineReading = productionHistory.locator('.weekly-production-inline');
+    await inlineReading.getByRole('textbox').fill('Relevé non enregistré');
+    await productionToggle.click();
+    assert.equal(await productionToggle.getAttribute('aria-expanded'),'true');
+    assert.equal(await inlineReading.getByRole('textbox').inputValue(),'Relevé non enregistré');
+    await inlineReading.getByRole('button',{name:'Annuler',exact:true}).click();
     const openJournal = () => journal.getByRole('button',{name:/Ajouter une entrée/}).click();
     await openJournal();
     const journalDialog = desk.page.getByRole('dialog',{name:'Ajouter une entrée au journal',exact:true});
@@ -464,8 +571,24 @@ async function checkUpdate(page, admin = false) {
     const entry = writes.at(-1).data.weeklyTrackingProjects[0].journalEntries[0];
     assert.equal(entry.author,'Test Mobile');
     assert.deepEqual(entry.photos.map(file=>file.name),['journal-capture.png','journal-photo.png']);
+    await journalToggle.click();
+    assert.equal(await journalToggle.getAttribute('aria-expanded'),'false');
+    assert(await journal.getByText(/Nouvelle position validée/).isHidden());
+    assert(await journal.getByRole('button',{name:/Ajouter une entrée/}).isHidden());
+    assert(await productionHistory.isVisible());
+    const flow = desk.page.getByRole('region',{name:'Schéma cinématique'});
+    const flowToggle = flow.locator('[data-weekly-toggle-meeting-section="flow"]');
+    await flowToggle.click();
+    assert.equal(await flowToggle.getAttribute('aria-expanded'),'false');
+    assert(await flow.getByText('Aucune opération définie.').isHidden());
     await desk.page.getByRole('button',{name:/Fiche et historique du sujet/}).click();
+    assert.equal(await journalToggle.getAttribute('aria-expanded'),'false');
+    await journalToggle.press('Enter');
     await journal.getByText(/Nouvelle position validée/).waitFor();
+    await checkJournalPosition(journal);
+    assert.equal(await flowToggle.getAttribute('aria-expanded'),'false');
+    await flowToggle.press('Enter');
+    await flow.getByText('Aucune opération définie.').waitFor();
     await journal.getByRole('button',{name:'Modifier l’entrée',exact:true}).click();
     const editJournal = desk.page.getByRole('dialog',{name:'Modifier l’entrée du journal'});
     await editJournal.getByRole('textbox',{name:'Que s’est-il passé ?'}).fill('Essai atelier mis à jour.');
@@ -475,7 +598,6 @@ async function checkUpdate(page, admin = false) {
     await journal.getByText('Essai atelier mis à jour.',{exact:true}).waitFor();
     await journal.getByRole('img',{name:'journal-capture.png',exact:true}).waitFor();
     await journal.getByRole('img',{name:'journal-photo.png',exact:true}).waitFor();
-    const flow = desk.page.getByRole('region',{name:'Schéma cinématique'});
     await flow.getByRole('button',{name:'Modifier les opérations'}).click();
     const flowEditor = desk.page.getByRole('dialog',{name:'Schéma cinématique'});
     const flowRows = flowEditor.locator('[data-weekly-flow-row]');
@@ -487,6 +609,11 @@ async function checkUpdate(page, admin = false) {
     await flowEditor.getByRole('button',{name:'Enregistrer',exact:true}).click();
     const nodes = flow.locator('.weekly-operation-flow-node');
     assert.equal(await nodes.count(),2);
+    await flowToggle.click();
+    assert(await nodes.first().isHidden());
+    assert(await flow.getByRole('button',{name:'Modifier les opérations'}).isHidden());
+    await flowToggle.click();
+    await nodes.first().waitFor();
     assert.deepEqual(await nodes.locator('[data-weekly-operation-status]').allTextContents(), ['Sans problème','Sans problème']);
     assert.deepEqual(await nodes.locator('small:first-child').allTextContents(), ['Opération 10','Opération 20']);
     assert(await nodes.nth(1).evaluate(b => b.closest('li').getBoundingClientRect().left > b.closest('li').previousElementSibling.getBoundingClientRect().left));
@@ -500,8 +627,10 @@ async function checkUpdate(page, admin = false) {
     const savedFlow = writes.at(-1).data.weeklyTrackingProjects[0].operationFlow;
     assert.equal(new Set(savedFlow.map(item => item.id)).size,2);
     assert.deepEqual(savedFlow.map(({name})=>name), ['OP20 · Contrôle','OP10 · Découpe']);
-    await desk.page.getByRole('button',{name:/Ajouter un point de discussion/}).click();
-    const newPoint = desk.page.getByRole('dialog',{name:'Ajouter un point de discussion'});
+    const frequentProblems = desk.page.getByRole('region',{name:'Problèmes fréquents',exact:true});
+    await frequentProblems.getByRole('heading',{name:'Problèmes fréquents',exact:true}).waitFor();
+    await frequentProblems.getByRole('button',{name:/Ajouter un problème/}).click();
+    const newPoint = desk.page.getByRole('dialog',{name:'Ajouter un problème'});
     const newPointChoice = newPoint.getByRole('combobox',{name:'Opération du schéma'});
     assert.deepEqual(await newPointChoice.locator('option:not([value=""])').allTextContents(), ['Opération 10 · OP20 · Contrôle','Opération 20 · OP10 · Découpe']);
     assert.equal(await newPoint.locator('input[name="operation"]').count(),0);
@@ -510,6 +639,12 @@ async function checkUpdate(page, admin = false) {
     await newPoint.getByRole('button',{name:'Annuler',exact:true}).click();
     const problemRow = desk.page.locator('[data-weekly-problem]');
     await problemRow.getByRole('button',{name:/Afficher les détails/}).click();
+    for (const [key, value] of [['priority','Élevée'], ['resolutionDueDate','2026-12-28']]) {
+      const field = problemRow.locator(`[data-weekly-note="${key}"]`);
+      await field.dblclick();
+      assert.equal(await field.locator(`[name="${key}"]`).inputValue(),value);
+      await field.getByRole('button',{name:'Annuler',exact:true}).click();
+    }
     const positions = await problemRow.evaluate(row => ['description','analysis','solutions','comment']
       .map(key => row.querySelector(`td[data-weekly-note="${key}"]`).getBoundingClientRect().toJSON()));
     assert(positions.every((rect, index) => !index || (rect.x === positions[0].x && rect.y > positions[index-1].y)));
@@ -531,7 +666,9 @@ async function checkUpdate(page, admin = false) {
     await problemToggle.click();
     assert.equal(await problemToggle.getAttribute('aria-expanded'), 'false');
     await problemRow.getByRole('button',{name:'Modifier',exact:true}).click();
-    const editReport = desk.page.getByRole('dialog',{name:'Modifier le compte rendu'});
+    const editReport = desk.page.getByRole('dialog',{name:'Modifier le problème'});
+    const excludedProblemFields = '[name="date"], [name="attendees"], .weekly-attendees, [name="priority"], [name="resolutionDueDate"]';
+    assert.equal(await editReport.locator(excludedProblemFields).count(),0);
     for (const field of ['Description','Analyse','Solution','Conclusion']) {
       assert.equal(await editReport.getByRole('textbox',{name:field,exact:true}).count(),0);
     }
@@ -550,6 +687,13 @@ async function checkUpdate(page, admin = false) {
     await editReport.getByRole('button',{name:'Enregistrer',exact:true}).click();
     await operationBadge.getByText('OP20 · Contrôle',{exact:true}).waitFor();
     await operationBadge.getByText('Opération 10',{exact:true}).waitFor();
+    await desk.page.getByText('Synchronisé · Administrateur',{exact:true}).waitFor();
+    const editedProblemMeeting = writes.at(-1).data.weeklyTrackingProjects[0].meetings[0];
+    assert.equal(editedProblemMeeting.operationId,savedFlow[0].id);
+    assert.equal(editedProblemMeeting.priority,'Élevée');
+    assert.equal(editedProblemMeeting.resolutionDueDate,'2026-12-28');
+    assert.equal(editedProblemMeeting.date,'2026-12-11');
+    assert.deepEqual(editedProblemMeeting.attendees,['Participant historique']);
     await nodes.first().getByText('Avec problème',{exact:true}).waitFor();
     assert.equal(await nodes.first().getAttribute('data-status'),'issue');
     await nodes.nth(1).getByText('Sans problème',{exact:true}).waitFor();
@@ -589,12 +733,39 @@ async function checkUpdate(page, admin = false) {
     const actionSection = desk.page.getByRole('region',{name:'Actions et acteurs',exact:true});
     assert.equal(await problemRow.locator('.weekly-action-list').count(),0);
     const actionList = actionSection.locator('.weekly-action-list');
+    const planningSection = desk.page.getByRole('region',{name:'Planning des actions',exact:true});
+    const sectionTitles = await Promise.all([flow, frequentProblems, actionSection, planningSection].map(section =>
+      section.locator(':scope > .card-head > h4').evaluate(title => {
+        const style = getComputedStyle(title);
+        return [style.color,style.fontSize,style.fontWeight,style.lineHeight,title.getBoundingClientRect().left];
+      })));
+    assert(sectionTitles.slice(1).every(style => JSON.stringify(style) === JSON.stringify(sectionTitles[0])));
+    const timeline = planningSection.getByRole('table');
+    await timeline.getByRole('rowheader',{name:'Date limite de production',exact:true}).waitFor();
+    await timeline.locator('time[datetime="2027-01-27"]').waitFor();
+    assert.equal(await timeline.getByRole('rowheader',{name:'Résolutions prévues'}).count(),0);
+    assert.equal(await timeline.getByRole('columnheader',{name:'2026-W53',exact:true}).count(),0);
+    const planningToggle = planningSection.locator('[data-weekly-toggle-meeting-section]');
+    const actionsToggle = actionSection.locator('[data-weekly-toggle-meeting-section]');
+    await actionsToggle.press('Enter');
+    assert.equal(await actionsToggle.getAttribute('aria-expanded'),'false');
+    assert(await actionList.isHidden());
+    assert(await actionSection.getByRole('button',{name:/Ajouter une action/}).isHidden());
+    assert(await timeline.isVisible());
+    await planningToggle.click();
+    assert.equal(await planningToggle.getAttribute('aria-expanded'),'false');
+    await actionsToggle.click();
+    assert(await actionList.isVisible());
+    assert(await timeline.isHidden());
     const emptyComment = actionList.getByRole('button',{name:'Action 1 · Modifier le commentaire',exact:true});
     assert.equal(await emptyComment.innerText(),'—');
     await emptyComment.click();
     const firstAction = actionList.locator(':scope > li').first();
     const inlineComment = firstAction.locator('.weekly-action-comment');
     await inlineComment.getByRole('textbox',{name:'Commentaire de l’action 1'}).fill('Commentaire de la première action');
+    await actionsToggle.click();
+    assert.equal(await actionsToggle.getAttribute('aria-expanded'),'true');
+    assert.equal(await inlineComment.getByRole('textbox').inputValue(),'Commentaire de la première action');
     assert.equal(await desk.page.locator('dialog[open]').count(),0);
     await inlineComment.getByRole('button',{name:'Enregistrer',exact:true}).click();
     await firstAction.getByText('Commentaire de la première action').waitFor();
@@ -614,6 +785,10 @@ async function checkUpdate(page, admin = false) {
     await editActions.getByRole('button',{name:'Enregistrer',exact:true}).click();
     await firstAction.getByText('Action renommée',{exact:false}).waitFor();
     assert(await firstAction.getByText('Commentaire de la première action').isVisible());
+    assert.equal(await planningToggle.getAttribute('aria-expanded'),'false');
+    assert(await timeline.isHidden());
+    await planningToggle.click();
+    await timeline.waitFor();
     await desk.page.getByText('Synchronisé · Administrateur',{exact:true}).waitFor();
     assert.equal(writes.at(-1).data.weeklyTrackingProjects[0].meetings[0].actions[0].completedAt,'2026-12-11T12:45:00.000Z');
     const lateAction = actionList.locator(':scope > li').filter({hasText:'Rattraper le contrôle'});
@@ -670,8 +845,8 @@ async function checkUpdate(page, admin = false) {
     await failedMarker.filter({hasText:/^1 action · 1 non réalisée$/}).waitFor();
     assert.deepEqual(await colorOf(failedMarker),['rgb(169, 31, 31)','rgb(255, 255, 255)']);
     await desk.page.clock.setFixedTime(new Date('2026-12-11T12:45:00Z'));
-    await desk.page.getByRole('button',{name:/Ajouter un point de discussion/}).click();
-    await newPoint.getByRole('textbox',{name:'Point de discussion',exact:true}).fill('Deuxième problème ouvert : non-conformité de l’interaction entre le tissu et l’outil lorsque la ligne de fabrication redémarre avec la configuration de production habituelle');
+    await frequentProblems.getByRole('button',{name:/Ajouter un problème/}).click();
+    await newPoint.getByRole('textbox',{name:'Titre du problème',exact:true}).fill('Deuxième problème ouvert : non-conformité de l’interaction entre le tissu et l’outil lorsque la ligne de fabrication redémarre avec la configuration de production habituelle');
     await newPointChoice.selectOption({label:'Opération 20 · Contrôle final'});
     await newPoint.getByRole('button',{name:'Enregistrer',exact:true}).click();
     await flow.getByRole('button',{name:'Ouvrir le point de discussion N° 2'}).click();
@@ -829,6 +1004,33 @@ async function checkUpdate(page, admin = false) {
         assert.equal(await meetingDate.locator('[name="date"]').inputValue(), '2026-12-04');
         await meetingDate.getByRole('button',{name:'Annuler',exact:true}).click();
         await p.getByRole('button',{name:'Sujet de recette',exact:true}).click();
+        const mobileProblems = p.getByRole('region',{name:'Problèmes fréquents',exact:true});
+        const mobileProduction = p.getByRole('region',{name:'Production',exact:true});
+        await mobileProduction.getByText('PROD-TEST',{exact:true}).waitFor();
+        assert(await mobileProduction.evaluate(section => section.querySelector('.weekly-production-history').getBoundingClientRect().right <= document.documentElement.clientWidth));
+        const mobileFlow = p.getByRole('region',{name:'Schéma cinématique',exact:true});
+        const mobileFlowToggle = mobileFlow.locator('[data-weekly-toggle-meeting-section="flow"]');
+        await tapSectionToggle(mobileFlowToggle);
+        assert(await mobileFlow.getByText('Aucune opération définie.').isHidden());
+        await tapSectionToggle(mobileFlowToggle);
+        await mobileFlow.getByText('Aucune opération définie.').waitFor();
+        await mobileProblems.getByRole('button',{name:'Modifier',exact:true}).click();
+        const mobileProblemEditor = p.getByRole('dialog',{name:'Modifier le problème'});
+        assert.equal(await mobileProblemEditor.getByRole('textbox',{name:'Titre du problème',exact:true}).inputValue(),'Problème de recette');
+        assert.equal(await mobileProblemEditor.locator(excludedProblemFields).count(),0);
+        await mobileProblemEditor.getByRole('button',{name:'Annuler',exact:true}).click();
+        const mobilePlanning = p.getByRole('region',{name:'Planning des actions',exact:true});
+        const mobileActions = p.getByRole('region',{name:'Actions et acteurs',exact:true});
+        const mobilePlanningToggle = mobilePlanning.locator('[data-weekly-toggle-meeting-section]');
+        const mobileActionsToggle = mobileActions.locator('[data-weekly-toggle-meeting-section]');
+        await tapSectionToggle(mobilePlanningToggle);
+        assert(await mobilePlanning.getByRole('table').isHidden());
+        assert(await mobileActions.getByRole('list').isVisible());
+        await tapSectionToggle(mobileActionsToggle);
+        await tapSectionToggle(mobilePlanningToggle);
+        assert(await mobilePlanning.getByRole('table').isVisible());
+        assert(await mobileActions.getByRole('list').isHidden());
+        await tapSectionToggle(mobileActionsToggle);
         await p.locator('.weekly-timeline-marker summary[aria-label*="Test Mobile · 2026-W49"]').click();
         await p.locator('.weekly-timeline-tasks').getByText(/Vérifier le montage/).waitFor();
         await p.locator('.weekly-timeline-tasks:visible [data-weekly-jump-problem]').first().click();
@@ -866,9 +1068,9 @@ async function checkUpdate(page, admin = false) {
         await description.getByText('Texte enregistré',{exact:true}).waitFor();
         assert(await description.getByLabel('Télécharger document.pdf').isVisible());
         const title = p.locator('.weekly-problem-title[data-weekly-note="issues"]');
-        const titleDialog = p.getByRole('dialog',{name:'Modifier · Titre du point de discussion'});
+        const titleDialog = p.getByRole('dialog',{name:'Modifier · Titre du problème'});
         await title.click();
-        const titleInput = titleDialog.getByRole('textbox',{name:'Titre du point de discussion'});
+        const titleInput = titleDialog.getByRole('textbox',{name:'Titre du problème'});
         assert.equal(await titleInput.inputValue(), 'Problème de recette');
         await titleInput.fill('Titre annulé');
         await titleDialog.getByRole('button',{name:'Annuler',exact:true}).click();
@@ -938,7 +1140,16 @@ async function checkUpdate(page, admin = false) {
     await android.page.getByRole('button',{name:'Sujet de recette',exact:true}).click();
     const readOnlyJournal = android.page.getByRole('region',{name:'Journal du projet'});
     await readOnlyJournal.waitFor();
+    await checkJournalPosition(readOnlyJournal);
+    const readOnlyOrders = android.page.getByRole('region',{name:'Commandes par référence',exact:true});
+    await readOnlyOrders.getByRole('rowheader',{name:'REF-A',exact:true}).waitFor();
+    assert.equal(await readOnlyOrders.getByRole('button').count(),0);
     assert.equal(await readOnlyJournal.getByRole('button',{name:/Ajouter une entrée/}).count(),0);
+    const readOnlyJournalToggle = readOnlyJournal.locator('[data-weekly-toggle-meeting-section="journal"]');
+    await tapSectionToggle(readOnlyJournalToggle);
+    assert(await readOnlyJournal.getByText('Aucune entrée dans le journal.').isHidden());
+    await tapSectionToggle(readOnlyJournalToggle);
+    await readOnlyJournal.getByText('Aucune entrée dans le journal.').waitFor();
     await android.page.getByRole('navigation',{name:'Navigation mobile'}).getByRole('button',{name:'Plus',exact:true}).click();
     await android.page.getByRole('region',{name:'Autres raccourcis'}).getByRole('button',{name:'Projets de développement'}).click();
     assert(!(await android.page.locator('#mainAddBtn').isVisible()));

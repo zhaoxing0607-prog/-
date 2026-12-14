@@ -569,8 +569,22 @@ window.MoldCloud = (() => {
         p_project_id: projectId,
         p_deadline: targets.deadline || null,
         p_quantity: targets.quantity,
-        p_project_amount_cents: targets.projectAmountCents
+        p_project_amount_cents: targets.projectAmountCents ?? null
       })
+    });
+  }
+
+  async function listWeeklyReferenceOrders(projectId) {
+    const filter = encodeURIComponent('eq.' + projectId);
+    return request(`/rest/v1/toolmanager_weekly_reference_orders?project_id=${filter}&select=id,reference,quantity,delivery_date,requirements,updated_at&order=reference.asc`, {cache:'no-store'});
+  }
+
+  async function writeWeeklyReferenceOrder(projectId, order, remove = false) {
+    return request('/rest/v1/rpc/toolmanager_write_weekly_reference_order', {
+      method:'POST', body:JSON.stringify({p_project_id:projectId, p_id:order.id || null,
+        p_expected_updated_at:order.updated_at || null, p_reference:order.reference ?? null,
+        p_quantity:order.quantity ?? null, p_delivery_date:order.delivery_date || null,
+        p_requirements:order.requirements ?? '', p_remove:remove})
     });
   }
 
@@ -972,6 +986,8 @@ window.MoldCloud = (() => {
     listWeeklyMailAddresses,
     getWeeklyRequirements,
     saveWeeklyRequirements,
+    listWeeklyReferenceOrders,
+    writeWeeklyReferenceOrder,
     listWeeklyProductionReadings,
     addWeeklyProductionReading,
     updateWeeklyProductionReading,
