@@ -603,8 +603,11 @@ async function checkUpdate(page, admin = false) {
     await inlineComment.getByRole('button',{name:'Annuler',exact:true}).click();
     assert(await inlineComment.getByText('Commentaire de la première action').isVisible());
     assert.equal(await actionList.locator(':scope > li').nth(1).locator('time').count(),0);
-    await actionSection.getByRole('button',{name:'Modifier les actions',exact:true}).click();
-    const editActions = desk.page.getByRole('dialog',{name:'Actions et acteurs'});
+    assert.equal(await actionSection.getByRole('button',{name:'Modifier les actions',exact:true}).count(),0);
+    await firstAction.getByRole('button',{name:'Modifier',exact:true}).click();
+    const editActions = desk.page.getByRole('dialog',{name:'Modifier l’action',exact:true});
+    assert.equal(await editActions.locator('[name="actionText"]').count(),1);
+    assert.equal(await editActions.locator('[name="actionText"]').inputValue(),'Vérifier le montage');
     await editActions.locator('[name="actionText"]').first().fill('Action renommée');
     await editActions.locator('[name="actionCompleted"]').first().check();
     await editActions.getByRole('button',{name:'Enregistrer',exact:true}).click();
@@ -646,7 +649,7 @@ async function checkUpdate(page, admin = false) {
     if (process.env.TM_DISCUSSION_LAYOUT_SAMPLE) await secondPoint.screenshot({path:process.env.TM_DISCUSSION_LAYOUT_SAMPLE+'-narrow.png'});
     await desk.page.setViewportSize({width:1366,height:900});
     await actionSection.getByRole('button',{name:/Ajouter une action/}).click();
-    const newActionRow = editActions.locator('[data-weekly-action-row]').last();
+    const newActionRow = desk.page.getByRole('dialog',{name:'Ajouter une action',exact:true});
     await newActionRow.getByRole('textbox',{name:'Action',exact:true}).fill('Préparer la vérification finale');
     const discussion = newActionRow.getByRole('combobox',{name:'Point de discussion associé'});
     const secondDiscussionKey = await discussion.getByRole('option',{name:/N° 2 · Deuxième problème ouvert/}).getAttribute('value');
@@ -655,10 +658,10 @@ async function checkUpdate(page, admin = false) {
     const actionEnd = newActionRow.getByRole('combobox',{name:'Semaine de fin prévue'});
     await actionStart.selectOption('2026-W51');
     await actionEnd.selectOption('2026-W50');
-    await editActions.getByRole('button',{name:'Enregistrer',exact:true}).click();
-    await editActions.getByRole('alert').getByText(/La semaine de fin ne peut pas précéder/).waitFor();
+    await newActionRow.getByRole('button',{name:'Enregistrer',exact:true}).click();
+    await newActionRow.getByRole('alert').getByText(/La semaine de fin ne peut pas précéder/).waitFor();
     await actionEnd.selectOption('2026-W52');
-    await editActions.getByRole('button',{name:'Enregistrer',exact:true}).click();
+    await newActionRow.getByRole('button',{name:'Enregistrer',exact:true}).click();
     const plannedAction = actionList.locator(':scope > li').filter({hasText:'Préparer la vérification finale'});
     await plannedAction.getByText('Début prévu : 2026-W51',{exact:true}).waitFor();
     await plannedAction.getByText('Fin prévue : 2026-W52',{exact:true}).waitFor();
@@ -692,6 +695,20 @@ async function checkUpdate(page, admin = false) {
     await plannedAction.getByText('Point de discussion : Non associé',{exact:true}).waitFor();
     assert.equal(savedMeeting.unlinkedActions[0].startWeek,'2026-W51');
     assert.equal(savedMeeting.unlinkedActions[0].targetWeek,'2026-W52');
+    const deleteAction = plannedAction.getByRole('button',{name:'Supprimer',exact:true});
+    const [actionPrompt] = await Promise.all([desk.page.waitForEvent('dialog').then(async prompt => {
+      const message = prompt.message();
+      await prompt.dismiss();
+      return message;
+    }), deleteAction.click()]);
+    assert.match(actionPrompt,/Préparer la vérification finale/);
+    assert(await plannedAction.isVisible());
+    await Promise.all([desk.page.waitForEvent('dialog').then(prompt => prompt.accept()),deleteAction.click()]);
+    await plannedAction.waitFor({state:'detached'});
+    await desk.page.getByText('Synchronisé · Administrateur',{exact:true}).waitFor();
+    const afterActionDelete = writes.at(-1).data.weeklyTrackingProjects[0].meetings[0];
+    assert.deepEqual(afterActionDelete.unlinkedActions,[]);
+    assert.deepEqual(afterActionDelete.actions,savedMeeting.actions);
     await desk.context.close();
 
     const phone = await open(browser,'admin',devices['iPhone 13']);

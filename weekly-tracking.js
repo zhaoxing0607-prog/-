@@ -156,6 +156,10 @@
     .weekly-action-period {display:flex;flex-wrap:wrap;gap:6px 12px;margin:6px 0}
     .weekly-action-period-fields {display:grid;grid-template-columns:repeat(auto-fit,minmax(min(150px,100%),1fr));gap:8px 12px}
     .weekly-action-line {display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,260px),1fr));gap:8px 18px}
+    .weekly-action-side {display:flex;align-items:flex-start;justify-content:space-between;flex-wrap:wrap;gap:8px 12px;min-width:0}
+    .weekly-action-side .weekly-action-comment {flex:1 1 11rem}
+    .weekly-action-controls {display:flex;flex-wrap:wrap;gap:8px;margin-inline-start:auto}
+    .weekly-action-controls .weekly-problem-delete {color:#9b352e}
     .weekly-action-comment {min-width:0;white-space:pre-wrap;overflow-wrap:anywhere}
     .weekly-action-comment-trigger {display:block;max-width:100%;margin-top:3px;text-align:left;white-space:pre-wrap;overflow-wrap:anywhere}
     .weekly-action-comment-trigger[data-filled] {color:inherit;font-weight:400}
@@ -2120,10 +2124,11 @@
       return `<li><div class="weekly-action-line"><div><strong>${escape(action.text || 'Action à préciser')}</strong><span class="sub weekly-actor-role">Acteurs : ${escape(assigned.join(', ') || 'Non attribué')}</span>
         <span class="sub">Point de discussion : ${problem ? `<button type="button" class="weekly-timeline-problem-link" data-weekly-jump-problem="${problems.indexOf(problem)}">${escape(problem.issues || 'Sans intitulé')}</button>` : 'Non associé'}</span>
         <div class="weekly-action-period"><span class="weekly-action-week"${action.startWeek ? '' : ' data-unset'}>Début prévu : ${escape(action.startWeek || 'Non défini')}</span><span class="weekly-action-week"${action.targetWeek ? '' : ' data-unset'}>Fin prévue : ${escape(action.targetWeek || 'Non définie')}</span></div>${actionState(action)}</div>
-        ${comment || editable ? `<div class="weekly-action-comment">${actionCommentMarkup(action, index, editable)}</div>` : ''}</div></li>`;
+        ${comment || editable ? `<div class="weekly-action-side"><div class="weekly-action-comment">${actionCommentMarkup(action, index, editable)}</div>
+          ${editable ? `<div class="weekly-action-controls"><button type="button" class="relation-link weekly-problem-edit" data-weekly-edit-action="${index}">Modifier</button><button type="button" class="relation-link weekly-problem-delete" data-weekly-delete-action="${index}">Supprimer</button></div>` : ''}</div>` : ''}</div></li>`;
     }).join('');
     return `<section class="weekly-role-summary" aria-label="Actions et acteurs"><div class="card-head weekly-project-heading"><h4>Actions et acteurs</h4>
-      ${editable ? `<div class="weekly-project-heading-actions">${items ? '<button type="button" class="link-btn" data-weekly-edit-actions>Modifier les actions</button>' : ''}<button type="button" class="link-btn" data-weekly-edit-actions="new">＋ Ajouter une action</button></div>` : ''}</div>
+      ${editable ? '<button type="button" class="link-btn" data-weekly-add-individual-action>＋ Ajouter une action</button>' : ''}</div>
       ${items ? `<ol class="weekly-action-list">${items}</ol>` : '<p class="sub">Aucune action enregistrée.</p>'}</section>`;
   }
 
@@ -2171,108 +2176,104 @@
     editor.focus({preventScroll:true});
   }
 
-  function editActions(project, meeting, addNew = false) {
+  function removeMeetingAction(meeting, displayIndex) {
+    if (!canEdit() || dialog.open || pendingPhotoUploads.has(meeting.id)) return;
+    const selected = meetingActions(meeting)[displayIndex];
+    if (!selected || !confirm(`Supprimer l’action « ${selected.action.text || 'Sans intitulé'} » de ce compte rendu ?`)) return;
+    const rollback = setActionGroup(selected, selected.actions.filter((_, index) => index !== selected.index));
+    try { save(); }
+    catch (error) { rollback(); toast(error.message); return; }
+    render();
+    toast('Action supprimée');
+  }
+
+  function editMeetingAction(project, meeting, displayIndex) {
     if (dialog.open || !canEdit()) return;
     const groups = meetingActionGroups(meeting);
-    const snapshot = groups => JSON.stringify(groups.map(group => [group.key, group.actions]));
-    const originalSnapshot = snapshot(groups);
-    const previous = meetingActions(meeting);
-    const choices = uniqueActorNames([...previous.flatMap(({action}) => actionActors(action)), ...actorChoices(project, meeting)]);
+    const selected = displayIndex === undefined ? undefined : meetingActions(meeting)[displayIndex];
+    if (displayIndex !== undefined && !selected) return;
+    const initial = selected?.action || {};
+    const initialKey = selected?.key || 'unlinked';
+    const originalActions = JSON.stringify(selected?.actions);
+    const choices = uniqueActorNames([...actionActors(initial), ...actorChoices(project, meeting)]);
     const available = new Map(choices.map(name => [personKey(name), name]));
+    const assigned = new Set(actionActors(initial).map(personKey));
     const checkbox = (name, checked = false) => checklistOption('actor', name, name, checked);
-    const selectedNames = row => [...row.querySelectorAll('[name="actor"]:checked')].map(input => input.value);
-    const updateSummary = row => {
-      row.querySelector('[data-weekly-actor-summary]').textContent = selectedNames(row).join(', ') || 'Aucun acteur sélectionné';
-    };
-    const rowHtml = ({action = {}, key = 'unlinked'} = {}, sourceIndex = '') => {
-      const currentActors = new Set(actionActors(action).map(personKey));
-      return `<fieldset data-weekly-action-row data-weekly-action-source="${sourceIndex}"><legend></legend><label>Action<textarea name="actionText">${escape(action.text)}</textarea></label>
-        <label>Point de discussion associé<select name="actionDiscussion"><option value="unlinked">Sans point associé</option>
-          ${groups.filter(group => group.problem).map((group, index) => `<option value="${escape(group.key)}"${group.key === key ? ' selected' : ''}>${discussionNumber(index)} · ${escape(group.problem.issues || 'Sans intitulé')}</option>`).join('')}</select></label>
-        <details class="weekly-action-actors"><summary>Acteurs <span class="sub" data-weekly-actor-summary></span></summary>
-          <div class="weekly-options" data-weekly-actor-options>${[...available].map(([key, name]) => checkbox(name, currentActors.has(key))).join('')}</div>
-          <div class="weekly-action-actor-entry"><input type="text" data-weekly-actor-name aria-label="Nom d’un autre acteur" placeholder="Saisir un autre nom"><button type="button" class="link-btn" data-weekly-add-actor>Ajouter</button></div>
-        </details><div class="weekly-action-period-fields"><label>Semaine de début prévue${actionWeekSelect(meeting.date, action.startWeek, 'actionStartWeek')}</label>
-        <label>Semaine de fin prévue${actionWeekSelect(meeting.date, action.targetWeek)}</label></div>
-        <label class="weekly-action-completed"><input type="checkbox" name="actionCompleted"${action.completed === true ? ' checked' : ''}> Action terminée</label>
-        <button type="button" class="link-btn" data-weekly-remove-action>Retirer cette action</button></fieldset>`;
-    };
-    showForm('Actions et acteurs', `<div class="weekly-action-editor">${previous.map(rowHtml).join('')}${addNew || !previous.length ? rowHtml() : ''}</div><div><button type="button" class="link-btn" data-weekly-add-action>＋ Ajouter une action</button></div>`, () => {
-      const actions = [...editor.querySelectorAll('[data-weekly-action-row]')].map(row => {
-        const actors = uniqueActorNames([...selectedNames(row), row.querySelector('[data-weekly-actor-name]').value]);
-        const source = row.dataset.weeklyActionSource;
-        const original = source === '' ? undefined : previous[Number(source)]?.action;
-        const next = {...original, text: row.querySelector('[name="actionText"]').value.trim(), actors, actor: actors[0] || '',
-          startWeek: parseActionWeek(row.querySelector('[name="actionStartWeek"]').value),
-          targetWeek: parseActionWeek(row.querySelector('[name="actionWeek"]').value), completed: row.querySelector('[name="actionCompleted"]').checked};
-        if (next.startWeek && next.targetWeek && next.startWeek > next.targetWeek) throw new Error('La semaine de fin ne peut pas précéder la semaine de début.');
-        if (next.completed && original?.completed !== true) next.completedAt = new Date().toISOString();
-        if (!next.completed) delete next.completedAt;
-        return {key:row.querySelector('[name="actionDiscussion"]').value, action:next};
-      });
-      const isFilled = ({action}) => action.text || action.actors.length;
-      if (actions.some(item => (item.action.startWeek || item.action.targetWeek || item.key !== 'unlinked') && !isFilled(item))) throw new Error('Renseignez l’intitulé ou un acteur pour chaque action planifiée ou liée.');
-      if (actions.some(item => item.action.completed && !isFilled(item))) throw new Error('Renseignez l’action avant de la marquer comme terminée.');
+    const title = selected ? 'Modifier l’action' : 'Ajouter une action';
+
+    showForm(title, `<div class="weekly-action-editor">
+      <label>Action<textarea name="actionText">${escape(initial.text)}</textarea></label>
+      <label>Point de discussion associé<select name="actionDiscussion"><option value="unlinked">Sans point associé</option>
+        ${groups.filter(group => group.problem).map((group, index) => `<option value="${escape(group.key)}"${group.key === initialKey ? ' selected' : ''}>${discussionNumber(index)} · ${escape(group.problem.issues || 'Sans intitulé')}</option>`).join('')}</select></label>
+      <details class="weekly-action-actors"><summary>Acteurs <span class="sub" data-weekly-actor-summary></span></summary>
+        <div class="weekly-options" data-weekly-actor-options>${[...available].map(([key, name]) => checkbox(name, assigned.has(key))).join('')}</div>
+        <div class="weekly-action-actor-entry"><input type="text" name="manualActor" aria-label="Nom d’un autre acteur" placeholder="Saisir un autre nom"><button type="button" class="link-btn" data-weekly-add-actor>Ajouter</button></div>
+      </details><div class="weekly-action-period-fields"><label>Semaine de début prévue${actionWeekSelect(meeting.date, initial.startWeek, 'actionStartWeek')}</label>
+      <label>Semaine de fin prévue${actionWeekSelect(meeting.date, initial.targetWeek)}</label></div>
+      <label class="weekly-action-completed"><input type="checkbox" name="actionCompleted"${initial.completed === true ? ' checked' : ''}> Action terminée</label>
+    </div>`, form => {
       const current = findProject(project.id)?.meetings?.find(item => item.id === meeting.id);
-      if (!current) throw new Error('Ce point de discussion est introuvable.');
+      if (!current) throw new Error('Ce compte rendu est introuvable.');
       if (pendingPhotoUploads.has(meeting.id)) throw new Error('Réessayez après l’importation des images.');
       const currentGroups = meetingActionGroups(current);
-      if (snapshot(currentGroups) !== originalSnapshot) throw new Error('Les actions ou les points de discussion ont changé. Rouvrez l’éditeur pour réessayer.');
-      const byGroup = new Map(currentGroups.map(group => [group.key, []]));
-      for (const {key, action} of actions.filter(isFilled)) {
-        if (!byGroup.has(key)) throw new Error('Ce point de discussion n’est plus disponible.');
-        byGroup.get(key).push(action);
+      const key = form.get('actionDiscussion');
+      const originalDestination = groups.find(group => group.key === key);
+      const destination = currentGroups.find(group => group.key === key);
+      if (!originalDestination || !destination || destination.problem?.issues !== originalDestination.problem?.issues) {
+        throw new Error('Ce point de discussion a changé. Rouvrez l’éditeur pour réessayer.');
       }
-      const rollbacks = currentGroups.flatMap(group => {
-        const updated = byGroup.get(group.key);
-        return JSON.stringify(updated) === JSON.stringify(group.actions) ? [] : [setActionGroup(group, updated)];
-      });
+      const source = selected && currentGroups.find(group => group.key === selected.key);
+      if (selected && (!source || JSON.stringify(source.actions) !== originalActions)) throw new Error('Cette action a changé. Rouvrez l’éditeur pour réessayer.');
+      const actors = uniqueActorNames([...form.getAll('actor'), form.get('manualActor')]);
+      const next = {...initial, text:String(form.get('actionText') || '').trim(), actors, actor:actors[0] || '',
+        startWeek:parseActionWeek(form.get('actionStartWeek')), targetWeek:parseActionWeek(form.get('actionWeek')),
+        completed:form.has('actionCompleted')};
+      if (!next.text && !actors.length) throw new Error('Renseignez l’intitulé ou un acteur.');
+      if (next.startWeek && next.targetWeek && next.startWeek > next.targetWeek) throw new Error('La semaine de fin ne peut pas précéder la semaine de début.');
+      if (next.completed && initial.completed !== true) next.completedAt = new Date().toISOString();
+      if (!next.completed) delete next.completedAt;
+      const rollbacks = [];
+      if (source && source.key === destination.key) {
+        rollbacks.push(setActionGroup(source, source.actions.map((action, index) => index === selected.index ? next : action)));
+      } else {
+        if (source) rollbacks.push(setActionGroup(source, source.actions.filter((_, index) => index !== selected.index)));
+        rollbacks.push(setActionGroup(destination, [...destination.actions, next]));
+      }
       try { save(); }
       catch (error) { for (const rollback of rollbacks.reverse()) rollback(); throw error; }
     });
     const editor = dialog.querySelector('.weekly-action-editor');
-    const rows = () => [...editor.querySelectorAll('[data-weekly-action-row]')];
-    const renumber = () => rows().forEach((row, index) => { row.querySelector('legend').textContent = `Action ${index + 1}`; });
+    const manual = editor.querySelector('[name="manualActor"]');
+    const updateSummary = () => {
+      editor.querySelector('[data-weekly-actor-summary]').textContent = [...editor.querySelectorAll('[name="actor"]:checked')]
+        .map(input => input.value).join(', ') || 'Aucun acteur sélectionné';
+    };
     const addChoice = value => {
       const name = String(value ?? '').trim();
       const key = personKey(name);
       if (!key || available.has(key)) return;
       available.set(key, name);
-      for (const row of rows()) row.querySelector('[data-weekly-actor-options]').insertAdjacentHTML('beforeend', checkbox(name));
+      editor.querySelector('[data-weekly-actor-options]').insertAdjacentHTML('beforeend', checkbox(name));
     };
-    const addManualActor = row => {
-      const input = row.querySelector('[data-weekly-actor-name]');
-      const key = personKey(input.value);
-      if (!key) { input.focus(); return; }
-      addChoice(input.value);
-      const option = [...row.querySelectorAll('[name="actor"]')].find(element => personKey(element.value) === key);
-      option.checked = true;
-      input.value = '';
-      updateSummary(row);
-      input.focus();
+    const addManualActor = () => {
+      const key = personKey(manual.value);
+      if (!key) { manual.focus(); return; }
+      addChoice(manual.value);
+      const option = [...editor.querySelectorAll('[name="actor"]')].find(input => personKey(input.value) === key);
+      if (option) option.checked = true;
+      manual.value = '';
+      updateSummary();
+      manual.focus();
     };
-    renumber();
-    rows().forEach(updateSummary);
-    if (addNew) editor.lastElementChild?.querySelector('textarea')?.focus();
-    dialog.querySelector('[data-weekly-add-action]').onclick = () => {
-      editor.insertAdjacentHTML('beforeend', rowHtml());
-      renumber();
-      updateSummary(editor.lastElementChild);
-      editor.lastElementChild.querySelector('textarea').focus();
-    };
-    editor.addEventListener('change', event => {
-      if (event.target.matches('[name="actor"]')) updateSummary(event.target.closest('[data-weekly-action-row]'));
-    });
-    editor.addEventListener('keydown', event => {
-      if (event.key !== 'Enter' || event.isComposing || !event.target.matches('[data-weekly-actor-name]')) return;
+    updateSummary();
+    editor.addEventListener('change', event => { if (event.target.matches('[name="actor"]')) updateSummary(); });
+    editor.querySelector('[data-weekly-add-actor]').onclick = addManualActor;
+    manual.addEventListener('keydown', event => {
+      if (event.key !== 'Enter' || event.isComposing) return;
       event.preventDefault();
-      addManualActor(event.target.closest('[data-weekly-action-row]'));
+      addManualActor();
     });
-    editor.addEventListener('click', event => {
-      const remove = event.target.closest('[data-weekly-remove-action]');
-      if (remove) { remove.closest('[data-weekly-action-row]').remove(); renumber(); }
-      if (event.target.closest('[data-weekly-add-actor]')) addManualActor(event.target.closest('[data-weekly-action-row]'));
-    });
+    editor.querySelector('textarea').focus();
     window.MoldCloud?.listActiveMembers?.().then(members => {
       if (editor.isConnected) members.forEach(member => addChoice(member.display_name));
     }).catch(() => {});
@@ -3110,12 +3111,14 @@
         if (meeting && !pendingPhotoUploads.has(meeting.id)) editActionComment(project, meeting, Number(actionComment.dataset.weeklyActionComment), actionComment.closest('.weekly-action-comment'));
         return;
       }
-      const actions = event.target.closest('[data-weekly-edit-actions]');
-      if (actions) {
+      const actionButton = event.target.closest('[data-weekly-add-individual-action], [data-weekly-edit-action], [data-weekly-delete-action]');
+      if (actionButton) {
         const editor = content.querySelector('.weekly-cell-form [data-weekly-field-input]');
         if (editor) { editor.focus(); return; }
         const meeting = project.meetings?.find(item => item.id === selectedMeetingId);
-        if (meeting && !pendingPhotoUploads.has(meeting.id)) editActions(project, meeting, actions.dataset.weeklyEditActions === 'new');
+        if (!meeting || pendingPhotoUploads.has(meeting.id)) return;
+        if (actionButton.hasAttribute('data-weekly-delete-action')) removeMeetingAction(meeting, Number(actionButton.dataset.weeklyDeleteAction));
+        else editMeetingAction(project, meeting, actionButton.hasAttribute('data-weekly-edit-action') ? Number(actionButton.dataset.weeklyEditAction) : undefined);
         return;
       }
       const remove = event.target.closest('[data-weekly-remove-problem]');
