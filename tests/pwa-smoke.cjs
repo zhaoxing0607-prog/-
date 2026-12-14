@@ -71,6 +71,7 @@ const mailDirectory = [
 ];
 let requestedMailIds = [];
 let reads = [], writes = [], failRead = false, failWrite = false;
+let journalUploads = [];
 let origin;
 const server = http.createServer(async (req, res) => {
   const uri = new URL(req.url, origin);
@@ -81,6 +82,18 @@ const server = http.createServer(async (req, res) => {
   }
   if (uri.pathname.startsWith('/mock/')) {
     let response = [];
+    if (uri.pathname === '/mock/storage/v1/journal-image.png') {
+      res.setHeader('content-type','image/png');
+      res.end(await fs.readFile(path.join(root,'pwa-icons','icon-192.png')));
+      return;
+    }
+    if (uri.pathname.startsWith('/mock/storage/v1/object/panne-photos/journal-') && req.method === 'POST') {
+      for await (const _chunk of req) { /* Read the upload before responding. */ }
+      journalUploads.push(uri.pathname);
+    }
+    if (uri.pathname.startsWith('/mock/storage/v1/object/sign/panne-photos/journal-')) {
+      response = {signedURL:'/journal-image.png'};
+    }
     if (uri.pathname.endsWith('toolmanager_members')) {
       response = uri.searchParams.has('user_id')
         ? [{role:req.headers.authorization === 'Bearer viewer' ? 'viewer' : 'admin',display_name:'Test Mobile',active:true}]
@@ -410,6 +423,49 @@ async function checkUpdate(page, admin = false) {
     assert.equal(meetings[0].date,'2026-12-11');
     assert.equal(meetings[0].issues,'Problème de recette');
     await desk.page.getByRole('button',{name:'Sujet de recette',exact:true}).click();
+    const journal = desk.page.getByRole('region',{name:'Journal du projet'});
+    await journal.getByText('Aucune entrée dans le journal.',{exact:true}).waitFor();
+    const openJournal = () => journal.getByRole('button',{name:/Ajouter une entrée/}).click();
+    await openJournal();
+    const journalDialog = desk.page.getByRole('dialog',{name:'Ajouter une entrée au journal',exact:true});
+    const journalEditor = journalDialog.getByRole('textbox',{name:'Que s’est-il passé ?'});
+    const journalImage = await fs.readFile(path.join(root,'pwa-icons','icon-192.png'));
+    const pasteJournal = () => journalEditor.evaluate((field, bytes) => {
+      const clipboardData = new DataTransfer();
+      clipboardData.items.add(new File([Uint8Array.from(bytes)],'journal-capture.png',{type:'image/png'}));
+      return !field.dispatchEvent(new ClipboardEvent('paste',{clipboardData,bubbles:true,cancelable:true}));
+    }, Array.from(journalImage));
+    assert.equal(await journalDialog.locator('[name="journalDate"]').inputValue(),'2026-12-11');
+    assert(await pasteJournal());
+    await journalDialog.getByText('journal-capture.png',{exact:false}).waitFor();
+    await journalDialog.getByRole('button',{name:'Annuler',exact:true}).click();
+    assert.equal(journalUploads.length,0);
+    await openJournal();
+    await journalDialog.locator('[name="journalDate"]').fill('2026-12-10');
+    await journalEditor.fill('Essai atelier.\nNouvelle position validée.');
+    assert(await pasteJournal());
+    await journalDialog.locator('input[type="file"]').setInputFiles({name:'journal-photo.png',mimeType:'image/png',buffer:journalImage});
+    await journalDialog.getByRole('button',{name:'Enregistrer',exact:true}).click();
+    await journal.getByText('10/12/2026',{exact:true}).waitFor();
+    await journal.getByText(/Nouvelle position validée/).waitFor();
+    await journal.getByRole('img',{name:'journal-capture.png',exact:true}).waitFor();
+    await journal.getByRole('img',{name:'journal-photo.png',exact:true}).waitFor();
+    assert.equal(journalUploads.length,2);
+    await desk.page.getByText('Synchronisé · Administrateur',{exact:true}).waitFor();
+    const entry = writes.at(-1).data.weeklyTrackingProjects[0].journalEntries[0];
+    assert.equal(entry.author,'Test Mobile');
+    assert.deepEqual(entry.photos.map(file=>file.name),['journal-capture.png','journal-photo.png']);
+    await desk.page.getByRole('button',{name:/Fiche et historique du sujet/}).click();
+    await journal.getByText(/Nouvelle position validée/).waitFor();
+    await journal.getByRole('button',{name:'Modifier l’entrée',exact:true}).click();
+    const editJournal = desk.page.getByRole('dialog',{name:'Modifier l’entrée du journal'});
+    await editJournal.getByRole('textbox',{name:'Que s’est-il passé ?'}).fill('Essai atelier mis à jour.');
+    await editJournal.getByRole('button',{name:'Enregistrer',exact:true}).click();
+    await journal.getByText('Essai atelier mis à jour.',{exact:true}).waitFor();
+    await desk.page.getByRole('button',{name:'Ouvrir le compte rendu du 11/12/2026',exact:true}).click();
+    await journal.getByText('Essai atelier mis à jour.',{exact:true}).waitFor();
+    await journal.getByRole('img',{name:'journal-capture.png',exact:true}).waitFor();
+    await journal.getByRole('img',{name:'journal-photo.png',exact:true}).waitFor();
     const flow = desk.page.getByRole('region',{name:'Schéma cinématique'});
     await flow.getByRole('button',{name:'Modifier les opérations'}).click();
     const flowEditor = desk.page.getByRole('dialog',{name:'Schéma cinématique'});
@@ -761,6 +817,11 @@ async function checkUpdate(page, admin = false) {
     const android = await open(browser,'viewer',devices['Pixel 7']);
     await android.page.locator('#authBackdrop').waitFor({state:'hidden'});
     assert.equal(await android.page.evaluate(() => MoldCloud.getRole()), 'viewer');
+    await android.page.getByRole('navigation',{name:'Navigation mobile'}).getByRole('button',{name:'Suivi hebdomadaire et planning des actions',exact:true}).click();
+    await android.page.getByRole('button',{name:'Sujet de recette',exact:true}).click();
+    const readOnlyJournal = android.page.getByRole('region',{name:'Journal du projet'});
+    await readOnlyJournal.waitFor();
+    assert.equal(await readOnlyJournal.getByRole('button',{name:/Ajouter une entrée/}).count(),0);
     await android.page.getByRole('navigation',{name:'Navigation mobile'}).getByRole('button',{name:'Plus',exact:true}).click();
     await android.page.getByRole('region',{name:'Autres raccourcis'}).getByRole('button',{name:'Projets de développement'}).click();
     assert(!(await android.page.locator('#mainAddBtn').isVisible()));

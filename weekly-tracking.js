@@ -360,6 +360,14 @@
     .weekly-photos .weekly-document-link {display:inline-flex;gap:4px;padding:5px 7px;border-radius:6px;background:#e8f2ec;color:#155740}
     .weekly-document-link:not([href]) {opacity:.65}
     .weekly-photos img {display:block;width:88px;height:66px;object-fit:contain;border-radius:6px;background:#eef6f1}
+    .weekly-journal-list {display:grid;gap:8px;list-style:none;padding:0;margin:0}
+    .weekly-journal-entry {padding:10px 12px;border:1px solid #dce7e0;border-radius:8px;background:#fff;min-width:0}
+    .weekly-journal-entry-head {display:flex;align-items:baseline;justify-content:space-between;gap:4px 12px;flex-wrap:wrap}
+    .weekly-journal-entry-head time {color:#155740;font-weight:750}
+    .weekly-journal-entry-head .sub {display:inline;margin-left:6px}
+    .weekly-journal-text {margin:8px 0 0;white-space:pre-wrap;overflow-wrap:anywhere}
+    .weekly-journal-staged {padding-inline-start:20px;margin-block:0;overflow-wrap:anywhere}
+    .weekly-journal-staged button {margin-inline-start:8px}
     .weekly-project-link {text-align:left}
     .weekly-participants {display:grid;gap:4px;overflow-wrap:anywhere}
     .weekly-subject-date {display:inline-flex;align-items:center;flex-wrap:wrap;gap:6px}
@@ -1345,6 +1353,7 @@
         ${roleSummary(project)}
         ${projectRequirements(project)}
         ${operationFlowMarkup(project)}
+        ${journalMarkup(project)}
         ${subjectRelations(project)}
         ${expenseSection(project)}
       </section>
@@ -1356,6 +1365,126 @@
   function roleSummary(project) {
     return `<section class="weekly-role-summary" aria-label="Rôles et responsabilités"><div class="card-head"><h4>Rôles et responsabilités</h4>${canEdit() ? '<button type="button" class="link-btn" data-weekly-edit>Modifier les rôles</button>' : ''}</div>
       <dl class="weekly-fields">${roles.map(([key, label, defaultWork]) => `<div><dt>${label}</dt><dd>${escape(project[key] || 'Non attribué')}<span class="sub">${escape(project.roleResponsibilities?.[key] || defaultWork)}</span></dd></div>`).join('')}</dl></section>`;
+  }
+
+  const projectJournal = project => Array.isArray(project?.journalEntries) ? project.journalEntries : [];
+
+  function journalMarkup(project) {
+    const entries = [...projectJournal(project)].sort((a, b) => b.date.localeCompare(a.date) ||
+      String(b.createdAt || '').localeCompare(String(a.createdAt || '')));
+    const editable = canEdit();
+    return `<section class="weekly-role-summary" aria-label="Journal du projet">
+      <div class="card-head weekly-project-heading"><h4>Journal du projet</h4>${editable ? '<button type="button" class="link-btn" data-weekly-add-journal>＋ Ajouter une entrée</button>' : ''}</div>
+      ${entries.length ? `<ul class="weekly-journal-list">${entries.map(entry => {
+        const photos = (entry.photos || []).filter(file => file?.path);
+        return `<li class="weekly-journal-entry" data-weekly-journal-entry>
+          <div class="weekly-journal-entry-head"><div><time datetime="${escape(entry.date)}">${escape(shortDate(entry.date))}</time>
+          ${entry.author ? `<span class="sub">${escape(entry.author)}</span>` : ''}</div>
+          ${editable ? `<button type="button" class="link-btn" data-weekly-edit-journal="${escape(entry.id)}">Modifier l’entrée</button>` : ''}</div>
+          ${entry.text ? `<p class="weekly-journal-text">${escape(entry.text)}</p>` : ''}
+          ${photos.length ? `<div class="weekly-photos">${photos.map(file => {
+            const name = escape(file.name || 'Photo');
+            return `<div class="weekly-photo-item"><a data-weekly-photo="${escape(file.path)}" target="_blank" rel="noopener noreferrer" aria-label="Ouvrir ${name}"><span>${name}</span></a></div>`;
+          }).join('')}</div>` : ''}</li>`;
+      }).join('')}</ul>` : '<p class="sub">Aucune entrée dans le journal.</p>'}
+    </section>`;
+  }
+
+  function editJournalEntry(project, entryId) {
+    if (!canEdit() || dialog.open || project.id !== selectedId) return;
+    const inline = content.querySelector('.weekly-cell-form [data-weekly-field-input]');
+    if (inline) { inline.focus(); return; }
+    const cloud = window.MoldCloud;
+    const userId = cloud?.getUserId?.();
+    const canAttach = !!cloud?.canManageAttachments?.();
+    const entry = projectJournal(project).find(item => item.id === entryId);
+    if (entryId && !entry) return;
+    const entrySnapshot = JSON.stringify(entry);
+    const entryKey = entry?.id || newId();
+    const staged = [];
+    showForm(entry ? 'Modifier l’entrée du journal' : 'Ajouter une entrée au journal', `
+      <label>Date<input type="date" name="journalDate" required value="${escape(entry?.date || productionDateTime(new Date(), false).date)}"></label>
+      <label class="weekly-large-editor">Que s’est-il passé ?<textarea name="journalText" maxlength="8000">${escape(entry?.text)}</textarea></label>
+      ${canAttach ? `<label>Ajouter des photos<input type="file" data-weekly-journal-files accept="image/jpeg,image/png,image/webp" multiple></label>
+        <p class="sub">Vous pouvez aussi coller une image dans le texte (Ctrl+V / ⌘+V). JPG, PNG ou WebP, 3 Mo par photo, 8 photos par entrée.</p>
+        <ul class="weekly-journal-staged" data-weekly-journal-staged aria-live="polite" hidden></ul>
+        <p class="weekly-error" data-weekly-journal-error role="status" hidden></p>` : ''}`, async form => {
+      const date = String(form.get('journalDate') || '');
+      const text = String(form.get('journalText') || '').trim();
+      if (!Number.isFinite(utcDay(date))) throw new Error('Choisissez une date valide.');
+      if (text.length > 8000) throw new Error('Le texte ne peut pas dépasser 8 000 caractères.');
+      if (!text && !staged.length && !entry?.photos?.length) throw new Error('Écrivez une note ou ajoutez une photo.');
+      const uploadKey = `journal:${entryKey}`;
+      const currentProject = () => {
+        const current = findProject(project.id);
+        if (!canEdit() || cloud?.getUserId?.() !== userId || !current) throw new Error('Ce projet ne peut plus être modifié.');
+        if (entry && JSON.stringify(projectJournal(current).find(item => item.id === entry.id)) !== entrySnapshot) {
+          throw new Error('Cette entrée a changé. Rouvrez l’éditeur pour réessayer.');
+        }
+        return current;
+      };
+      currentProject();
+      if (staged.length && !cloud?.canManageAttachments?.()) throw new Error('Vous ne pouvez plus joindre de photos.');
+      const uploaded = [];
+      pendingPhotoUploads.add(uploadKey);
+      try {
+        for (const file of staged) uploaded.push(await cloud.uploadPannePhoto(`journal-${project.id}-${entryKey}-${newId()}`, file));
+        const current = currentProject();
+        const previous = current.journalEntries;
+        const now = new Date().toISOString();
+        const updated = {id:entryKey, date, text, author:entry?.author || window.MoldCloud?.getMember?.()?.display_name || '',
+          createdAt:entry?.createdAt || now, updatedAt:now, photos:[...(entry?.photos || []), ...uploaded]};
+        current.journalEntries = entry ? projectJournal(current).map(item => item.id === entry.id ? updated : item)
+          : [...projectJournal(current), updated];
+        try { save(); }
+        catch (error) {
+          if (previous === undefined) delete current.journalEntries;
+          else current.journalEntries = previous;
+          throw error;
+        }
+      } catch (error) {
+        if (cloud?.getUserId?.() === userId) await Promise.allSettled(uploaded.map(file => cloud.removePannePhoto(file.path)));
+        throw error;
+      } finally {
+        pendingPhotoUploads.delete(uploadKey);
+      }
+    }, {lockDuringSave:true, success: 'Entrée du journal enregistrée'});
+    const editor = dialog.querySelector('[name="journalText"]');
+    if (canAttach) {
+      const picker = dialog.querySelector('[data-weekly-journal-files]');
+      const list = dialog.querySelector('[data-weekly-journal-staged]');
+      const error = dialog.querySelector('[data-weekly-journal-error]');
+      const busy = () => editor.form.querySelector('[type=submit]').disabled;
+      const renderFiles = () => {
+        list.hidden = !staged.length;
+        list.innerHTML = staged.map((file, index) => `<li>${escape(file.name || 'Image collée')}<button type="button" class="link-btn" data-weekly-unstage-journal="${index}">Retirer</button></li>`).join('');
+      };
+      const stage = files => {
+        if (busy() || !files.length) return;
+        const invalid = files.some(file => !file.size || !photoTypes.includes(file.type) || file.size > 3 * 1024 * 1024);
+        const tooMany = (entry?.photos?.length || 0) + staged.length + files.length > 8;
+        error.hidden = !invalid && !tooMany;
+        error.textContent = invalid ? 'Choisissez des images JPG, PNG ou WebP de 3 Mo maximum.' : tooMany ? 'Une entrée peut contenir 8 photos au maximum.' : '';
+        if (invalid || tooMany) return;
+        staged.push(...files);
+        renderFiles();
+      };
+      picker.addEventListener('change', () => { stage([...picker.files]); picker.value = ''; });
+      editor.addEventListener('paste', event => {
+        const files = weeklyClipboardImages(event);
+        if (!files.length) return;
+        event.preventDefault();
+        stage(files);
+      });
+      list.addEventListener('click', event => {
+        const button = event.target.closest('[data-weekly-unstage-journal]');
+        if (!button || busy()) return;
+        staged.splice(Number(button.dataset.weeklyUnstageJournal), 1);
+        error.hidden = true;
+        renderFiles();
+      });
+    }
+    editor.focus();
   }
 
   function canEditRequirements(project) {
@@ -1741,6 +1870,7 @@
       <div class="weekly-meeting-roles">${roleSummary(project)}</div>
       ${projectRequirements(project)}
       ${operationFlowMarkup(project, meeting)}
+      ${journalMarkup(project)}
       <section class="weekly-problem-section" aria-labelledby="weekly-problem-heading">
       <div class="card-head"><h4 class="weekly-problem-heading" id="weekly-problem-heading">${discussionPointsLabel}</h4><div class="weekly-problem-section-actions">
         <button type="button" class="relation-link" data-weekly-toggle-problem-section aria-controls="weekly-problem-section-body" aria-expanded="${!sectionCollapsed}">${discussionSectionToggleLabel(sectionCollapsed)}</button>
@@ -2163,6 +2293,12 @@
     }
   }
 
+  function weeklyClipboardImages(event) {
+    if (!event.clipboardData) return [];
+    const images = [...(event.clipboardData.items || [])].map(item => item.kind === 'file' ? item.getAsFile() : null).filter(Boolean);
+    return (images.length ? images : [...event.clipboardData.files]).filter(file => file.type.startsWith('image/'));
+  }
+
   const largeMeetingFields = new Set(['issues', 'description', 'analysis', 'solutions', 'comment']);
   function openLargeMeetingEditor(key, label, problem, findProblem, meetingId) {
     const cloud = window.MoldCloud;
@@ -2206,9 +2342,7 @@
       }, {lockDuringSave: true});
     const editor = dialog.querySelector('[data-weekly-field-input]');
     if (canPaste) editor.addEventListener('paste', event => {
-      if (!event.clipboardData) return;
-      const fromItems = [...(event.clipboardData.items || [])].map(item => item.kind === 'file' ? item.getAsFile() : null).filter(Boolean);
-      const files = (fromItems.length ? fromItems : [...event.clipboardData.files]).filter(file => file.type.startsWith('image/'));
+      const files = weeklyClipboardImages(event);
       if (!files.length) return;
       event.preventDefault();
       if (editor.form.querySelector('[type=submit]').disabled) return;
@@ -2792,6 +2926,11 @@
       return;
     }
     const project = findProject(selectedId);
+    const journalButton = event.target.closest('[data-weekly-add-journal], [data-weekly-edit-journal]');
+    if (journalButton) {
+      if (project) editJournalEntry(project, journalButton.dataset.weeklyEditJournal);
+      return;
+    }
     const productionField = event.target.closest('[data-weekly-production-field]');
     const editReading = event.target.closest('[data-weekly-edit-reading-field]');
     if (editReading) {
