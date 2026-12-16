@@ -418,6 +418,7 @@ async function checkUpdate(page, admin = false) {
     for (const key of ['reports','journal','roles','production','flow','problems','actions','planning','expenses']) {
       assert(panels.some(panel => panel.key === key), `Missing section: ${key}`);
     }
+    assert.equal(panels.at(-1).key,'conclusion');
     assert(panels.every(panel => panel.collapsed), 'Clicking a subject must start with every section collapsed');
   };
   const checkJournalPosition = async journal => {
@@ -511,7 +512,12 @@ async function checkUpdate(page, admin = false) {
     await desk.page.getByRole('button',{name:'Sujet de recette',exact:true}).click();
     await checkSubjectCollapsed(desk.page);
     const journal = desk.page.getByRole('region',{name:'Journal du projet'});
-    await sectionToggle(desk.page,'journal').click();
+    const journalHeading = journal.getByRole('heading',{name:'Journal du projet',exact:true});
+    await journalHeading.scrollIntoViewIfNeeded();
+    const headingBox = await journalHeading.boundingBox();
+    await desk.page.mouse.click(headingBox.x + 8, headingBox.y + headingBox.height / 2);
+    assert.equal(await sectionToggle(desk.page,'journal').getAttribute('aria-expanded'),'true');
+    assert.equal(await desk.page.locator('#weekly-meeting-actions-heading + .weekly-section-count').innerText(),'9');
     await journal.getByText('Aucune entrée dans le journal.',{exact:true}).waitFor();
     await checkJournalPosition(journal);
     const journalToggle = journal.locator('[data-weekly-toggle-meeting-section="journal"]');
@@ -1075,9 +1081,33 @@ async function checkUpdate(page, admin = false) {
     const afterActionDelete = writes.at(-1).data.weeklyTrackingProjects[0].meetings[0];
     assert.deepEqual(afterActionDelete.unlinkedActions,[]);
     assert.deepEqual(afterActionDelete.actions,savedMeeting.actions);
+    const summary = desk.page.getByRole('region',{name:'Conclusion',exact:true});
+    await sectionToggle(desk.page,'conclusion').click();
+    await summary.getByRole('button',{name:'Rédiger la conclusion'}).click();
+    const summaryEditor = desk.page.getByRole('dialog',{name:'Conclusion du projet'});
+    const summaryField = summaryEditor.getByRole('textbox',{name:'Bilan du projet'});
+    const summaryText = 'Bilan de recette <test>\nValidation en cours.';
+    await summaryField.fill(summaryText);
+    await summaryEditor.getByRole('button',{name:'Enregistrer'}).click();
+    await summary.getByText('Dernière modification : 11/12/2026 à 13:45',{exact:true}).waitFor();
+    await desk.page.getByText('Synchronisé · Administrateur',{exact:true}).waitFor();
+    const savedSubject = writes.at(-1).data.weeklyTrackingProjects[0];
+    assert.equal(savedSubject.projectConclusion.text,summaryText);
+    assert.deepEqual(savedSubject.meetings[0],afterActionDelete);
+    await summary.getByRole('button',{name:'Modifier la conclusion'}).click();
+    assert.equal(await summaryField.inputValue(),summaryText);
+    await summaryField.fill('Modification annulée');
+    await summaryEditor.getByRole('button',{name:'Annuler'}).click();
+    assert.equal(await summary.locator('.weekly-project-conclusion').textContent(),summaryText);
     await desk.page.locator('[data-weekly-back-meetings]').click();
     await desk.page.getByRole('button',{name:'Sujet de recette',exact:true}).click();
     await checkSubjectCollapsed(desk.page);
+    await sectionToggle(desk.page,'conclusion').click();
+    assert.equal(await summary.locator('.weekly-project-conclusion').textContent(),summaryText);
+    await desk.page.getByRole('button',{name:/Fiche et historique du sujet/}).click();
+    await sectionToggle(desk.page,'meetings').waitFor();
+    assert.equal(await desk.page.locator('[data-weekly-toggle-meeting-section]').last().getAttribute('data-weekly-toggle-meeting-section'),'conclusion');
+    assert.equal(await summary.locator('.weekly-project-conclusion').textContent(),summaryText);
     await desk.context.close();
 
     const phone = await open(browser,'admin',devices['iPhone 13']);
@@ -1283,6 +1313,9 @@ async function checkUpdate(page, admin = false) {
     await android.page.getByRole('navigation',{name:'Navigation mobile'}).getByRole('button',{name:'Suivi hebdomadaire et planning des actions',exact:true}).click();
     await android.page.getByRole('button',{name:'Sujet de recette',exact:true}).click();
     await checkSubjectCollapsed(android.page);
+    await tapSectionToggle(sectionToggle(android.page,'conclusion'));
+    await android.page.getByText('Aucune conclusion rédigée pour ce projet.').waitFor();
+    assert.equal(await android.page.locator('[data-weekly-edit-conclusion]').count(),0);
     await tapSectionToggle(sectionToggle(android.page,'production'));
     const readOnlyJournal = android.page.getByRole('region',{name:'Journal du projet'});
     await readOnlyJournal.waitFor();
