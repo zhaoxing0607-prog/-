@@ -172,7 +172,10 @@
     .weekly-action-comment-trigger[data-filled]:hover {background:#e2f0e8}
     .weekly-action-comment-trigger:not([data-filled]) {min-inline-size:3rem;padding:4px 8px;border-bottom:1px dashed #9ab8a7}
     @media (pointer:coarse) {.weekly-action-comment-trigger {min-block-size:44px}}
-    .weekly-action-comment .weekly-cell-form textarea {min-height:64px}
+    .weekly-action-comment .weekly-cell-form {white-space:normal;grid-template-columns:minmax(0,1fr)}
+    .weekly-action-comment .weekly-cell-form textarea {min-height:80px;border:1px solid #b5cfc2;border-radius:8px}
+    .weekly-action-comment .weekly-cell-form .sub {margin:0}
+    .weekly-action-comment .weekly-error {margin:0;color:#9b352e}
     .weekly-action-week {display:table;max-width:100%;margin-top:5px;padding:4px 8px;border:1px solid #a9ccba;border-radius:8px;background:#e1f1e8;color:#11452f;font-weight:700;line-height:1.35;white-space:normal}
     .weekly-action-week[data-unset] {border-color:#d6dfda;background:#f1f4f2;color:#43554c}
     .weekly-action-state {display:inline-block;margin:4px 0 0;padding:2px 6px;border-radius:6px;background:#fde7e5;color:#8f2924;font-size:11px;font-weight:700;white-space:nowrap}
@@ -272,7 +275,6 @@
     .weekly-global-planning h4 {margin:0;font-size:18px}
     .weekly-global-planning > .sub {margin:8px 0 12px}
     .weekly-global-filters {display:flex;flex-wrap:wrap;gap:8px 12px}
-    .weekly-global-view-controls {display:flex;flex-wrap:wrap;gap:0 10px}
     .weekly-global-types {display:inline-flex;gap:3px;margin-top:8px;padding:3px;border:1px solid #d9e5de;border-radius:8px;background:#e8f1ec}
     .weekly-global-types label {position:relative;padding:6px 12px;border-radius:5px;color:#194e3c;font-size:13px;font-weight:700;cursor:pointer}
     .weekly-global-types label:has(input:checked) {background:#155740;color:#fff}
@@ -405,9 +407,9 @@
     .weekly-journal-composer {border:1px solid #c7d6ce;border-radius:8px;background:#fff;min-width:0}
     .weekly-journal-composer:focus-within {outline:2px solid #155740;outline-offset:1px}
     .weekly-form .weekly-journal-composer textarea {display:block;border:0;outline:0;background:transparent}
-    .weekly-journal-staged:not([hidden]) {display:flex;flex-wrap:wrap;gap:8px;padding:8px;margin:0;border-top:1px solid #dce7e0;list-style:none}
-    .weekly-journal-staged li {display:grid;gap:4px;justify-items:start;max-width:100%;padding:5px;border:1px solid #dce7e0;border-radius:6px;overflow-wrap:anywhere}
-    .weekly-journal-staged img {display:block;width:100px;height:76px;object-fit:contain;background:#eef6f1;border-radius:4px}
+    .weekly-staged-photos:not([hidden]) {display:flex;flex-wrap:wrap;gap:8px;padding:8px;margin:0;border-top:1px solid #dce7e0;list-style:none}
+    .weekly-staged-photos li {display:grid;gap:4px;justify-items:start;max-width:100%;padding:5px;border:1px solid #dce7e0;border-radius:6px;overflow-wrap:anywhere}
+    .weekly-staged-photos img {display:block;width:100px;height:76px;object-fit:contain;background:#eef6f1;border-radius:4px}
     .weekly-project-link {text-align:left}
     .weekly-participants {display:grid;gap:4px;overflow-wrap:anywhere}
     .weekly-subject-date {display:inline-flex;align-items:center;flex-wrap:wrap;gap:6px}
@@ -1051,12 +1053,8 @@
           <label class="weekly-week-filter">Périmètre <select data-weekly-global-filter="perimeter">${scopes.map(([key, label]) => option(key, label, perimeter)).join('')}</select></label>
         </div>
       </div>
-      <div class="weekly-global-view-controls">
-        <div class="weekly-global-types" role="radiogroup" aria-label="Affichage">${[['list', 'Liste'], ['grid', 'Grille']].map(([key, label]) =>
-          `<label><input type="radio" name="weekly-global-layout" value="${key}" data-weekly-global-filter="layout"${key === layout ? ' checked' : ''}>${label}</label>`).join('')}</div>
-        <div class="weekly-global-types" role="radiogroup" aria-label="Type d’élément">${globalPlanningTypes.map(([key, label]) =>
-          `<label><input type="radio" name="weekly-global-type" value="${key}" data-weekly-global-filter="type"${key === type ? ' checked' : ''}>${label}</label>`).join('')}</div>
-      </div>
+      <div class="weekly-global-types" role="radiogroup" aria-label="Affichage">${[['list', 'Liste'], ['grid', 'Grille']].map(([key, label]) =>
+        `<label><input type="radio" name="weekly-global-layout" value="${key}" data-weekly-global-filter="layout"${key === layout ? ' checked' : ''}>${label}</label>`).join('')}</div>
       <p class="sub">Chaque semaine figure dans le mois de son jeudi.</p>
       ${calendarMarkup}
       ${unscheduled.length ? `<details class="weekly-global-unscheduled"><summary>${unscheduledLabel} (${unscheduled.length})</summary>${globalPlanningItemList(unscheduled)}</details>` : ''}
@@ -1500,7 +1498,7 @@
       <label for="weekly-journal-text">Que s’est-il passé ?</label>
       <div class="weekly-large-editor weekly-journal-composer">
         <textarea id="weekly-journal-text" name="journalText" maxlength="8000"${canAttach ? ' aria-describedby="weekly-journal-paste-help" placeholder="Écrivez ici ou collez une image…"' : ''}>${escape(entry?.text)}</textarea>
-        ${canAttach ? '<ul class="weekly-journal-staged" data-weekly-journal-staged aria-live="polite" hidden></ul>' : ''}
+        ${canAttach ? '<ul class="weekly-staged-photos" aria-live="polite" hidden></ul>' : ''}
       </div>
       ${canAttach ? `<p class="sub" id="weekly-journal-paste-help">Collez une image directement ici (Ctrl+V / ⌘+V). JPG, PNG ou WebP, 3 Mo par photo, 8 photos par entrée.</p>
         <p class="weekly-error" data-weekly-journal-error role="status" hidden></p>` : ''}`, async form => {
@@ -1523,7 +1521,7 @@
       const uploaded = [];
       pendingPhotoUploads.add(uploadKey);
       try {
-        for (const {file} of staged) uploaded.push(await cloud.uploadPannePhoto(`journal-${project.id}-${entryKey}-${newId()}`, file));
+        for (const file of staged) uploaded.push(await cloud.uploadPannePhoto(`journal-${project.id}-${entryKey}-${newId()}`, file));
         const current = currentProject();
         const previous = current.journalEntries;
         const now = new Date().toISOString();
@@ -1545,47 +1543,46 @@
       }
     }, {lockDuringSave:true, success: 'Entrée du journal enregistrée'});
     const editor = dialog.querySelector('[name="journalText"]');
-    if (canAttach) {
-      const list = dialog.querySelector('[data-weekly-journal-staged]');
-      const error = dialog.querySelector('[data-weekly-journal-error]');
-      const busy = () => editor.form.querySelector('[type=submit]').disabled;
-      const renderFiles = () => {
-        list.hidden = !staged.length;
-        list.innerHTML = staged.map(({file, url}, index) => {
-          const name = escape(file.name || 'Image collée');
-          return `<li><img src="${escape(url)}" alt="Aperçu : ${name}"><span>${name}</span><button type="button" class="link-btn" data-weekly-unstage-journal="${index}" aria-label="Retirer ${name}">Retirer</button></li>`;
-        }).join('');
-      };
-      const stage = files => {
-        if (busy() || !files.length) return;
-        const invalid = files.some(file => !file.size || !photoTypes.includes(file.type) || file.size > 3 * 1024 * 1024);
-        const tooMany = (entry?.photos?.length || 0) + staged.length + files.length > 8;
-        error.hidden = !invalid && !tooMany;
-        error.textContent = invalid ? 'Choisissez des images JPG, PNG ou WebP de 3 Mo maximum.' : tooMany ? 'Une entrée peut contenir 8 photos au maximum.' : '';
-        if (invalid || tooMany) return;
-        staged.push(...files.map(file => ({file, url:URL.createObjectURL(file)})));
-        renderFiles();
-      };
-      dialog.addEventListener('close', () => {
-        for (const {url} of staged) URL.revokeObjectURL(url);
-      }, {once:true});
-      editor.addEventListener('paste', event => {
-        const files = weeklyClipboardImages(event);
-        if (!files.length) return;
-        event.preventDefault();
-        stage(files);
-      });
-      list.addEventListener('click', event => {
-        const button = event.target.closest('[data-weekly-unstage-journal]');
-        if (!button || busy()) return;
-        const [removed] = staged.splice(Number(button.dataset.weeklyUnstageJournal), 1);
-        if (removed) URL.revokeObjectURL(removed.url);
-        error.hidden = true;
-        renderFiles();
-        editor.focus();
-      });
-    }
+    if (canAttach) bindPhotoPaste(editor, staged, () => entry?.photos?.length || 0);
     editor.focus();
+  }
+
+  function bindPhotoPaste(editor, staged, savedCount) {
+    const form = editor.form;
+    const list = form.querySelector('.weekly-staged-photos');
+    const error = form.querySelector('.weekly-error[role=status]');
+    const busy = () => form.querySelector('[type=submit]').disabled;
+    editor.addEventListener('paste', event => {
+      const files = weeklyClipboardImages(event);
+      if (!files.length) return;
+      event.preventDefault();
+      if (busy()) return;
+      const invalid = files.some(file => !file.size || !photoTypes.includes(file.type) || file.size > 3 * 1024 * 1024);
+      const tooMany = savedCount() + staged.length + files.length > 8;
+      error.hidden = !invalid && !tooMany;
+      error.textContent = invalid ? 'Choisissez des images JPG, PNG ou WebP de 3 Mo maximum.' : tooMany ? '8 photos au maximum.' : '';
+      if (invalid || tooMany) return;
+      for (const file of files) {
+        staged.push(file);
+        const name = escape(file.name || 'Image collée');
+        const item = document.createElement('li');
+        item.innerHTML = `<img alt="Aperçu : ${name}"><span>${name}</span><button type="button" class="link-btn" aria-label="Retirer ${name}">Retirer</button>`;
+        const image = item.querySelector('img');
+        const url = URL.createObjectURL(file);
+        image.onload = image.onerror = () => URL.revokeObjectURL(url);
+        image.src = url;
+        item.querySelector('button').onclick = () => {
+          if (busy()) return;
+          staged.splice([...list.children].indexOf(item), 1);
+          item.remove();
+          list.hidden = !staged.length;
+          error.hidden = true;
+          editor.focus();
+        };
+        list.append(item);
+      }
+      list.hidden = false;
+    });
   }
 
   function canEditRequirements(project) {
@@ -2340,10 +2337,23 @@
   const actionFilterResult = (visible, total) => visible === 0 ? 'Aucune action ne correspond aux filtres.'
     : `${visible} action${visible === 1 ? '' : 's'} affichée${visible === 1 ? '' : 's'} sur ${total}.`;
 
+  const actionCommentPhotos = action => (action.commentPhotos || []).filter(file => file?.path);
+
+  function commentPhotoLinks(photos, removable = false) {
+    if (!photos.length) return '';
+    return `<div class="weekly-photos">${photos.map(file => {
+      const name = escape(file.name || 'Photo');
+      return `<div class="weekly-photo-item"><a data-weekly-photo="${escape(file.path)}" target="_blank" rel="noopener noreferrer" aria-label="Ouvrir ${name}">${name}</a>
+        ${removable ? `<button type="button" class="link-btn weekly-photo-remove" data-remove-comment-photo aria-label="Retirer ${name}">Retirer</button>` : ''}</div>`;
+    }).join('')}</div>`;
+  }
+
   function actionCommentMarkup(action, index, editable) {
-    const comment = Boolean(action.comment?.trim());
-    if (!editable) return comment ? meetingFieldMarkup(action, 'comment') : '';
-    return `<button type="button" class="relation-link weekly-action-comment-trigger" data-weekly-action-comment="${index}"${comment ? ' data-filled' : ''} title="Modifier le commentaire" aria-label="Action ${index + 1} · Modifier le commentaire">${comment ? meetingFieldMarkup(action, 'comment') : '—'}</button>`;
+    const photos = actionCommentPhotos(action);
+    const comment = action.comment?.trim() || (photos.length ? `${photos.length} photo${photos.length > 1 ? 's' : ''}` : '');
+    const label = comment ? meetingFieldMarkup({...action, comment}, 'comment') : '';
+    const trigger = editable ? `<button type="button" class="relation-link weekly-action-comment-trigger" data-weekly-action-comment="${index}"${comment ? ' data-filled' : ''} title="Modifier le commentaire" aria-label="Action ${index + 1} · Modifier le commentaire">${label || '—'}</button>` : label;
+    return trigger + commentPhotoLinks(photos);
   }
 
   function meetingActionsMarkup(project, meeting) {
@@ -2363,7 +2373,7 @@
         const labels = roles.filter(([key]) => personKey(project[key]) === personKey(name)).map(([, label]) => label);
         return labels.length ? `${name} (${labels.join(' · ')})` : name;
       });
-      const comment = Boolean(action.comment?.trim());
+      const comment = action.comment?.trim() || actionCommentPhotos(action).length;
       return `<li value="${index + 1}" data-weekly-action-week="${escape(week)}" data-weekly-action-status="${status}"${matches ? '' : ' hidden'}><div class="weekly-action-line"><div><strong>${escape(action.text || 'Action à préciser')}</strong><span class="sub weekly-actor-role">Acteurs : ${escape(assigned.join(', ') || 'Non attribué')}</span>
         <span class="sub">Point de discussion : ${problem ? `<button type="button" class="weekly-timeline-problem-link" data-weekly-jump-problem="${problems.indexOf(problem)}">${escape(problem.issues || 'Sans intitulé')}</button>` : 'Non associé'}</span>
         <div class="weekly-action-period"><span class="weekly-action-week"${action.startWeek ? '' : ' data-unset'}>Début prévu : ${escape(action.startWeek || 'Non défini')}</span><span class="weekly-action-week"${action.targetWeek ? '' : ' data-unset'}>Fin prévue : ${escape(action.targetWeek || 'Non définie')}</span>
@@ -2392,37 +2402,86 @@
     if (!selected || !container) return;
     const {action} = selected;
     const originalActions = JSON.stringify(selected.actions);
+    const cloud = window.MoldCloud;
+    const userId = cloud?.getUserId?.();
+    const canAttach = !!cloud?.canManageAttachments?.();
+    const kept = actionCommentPhotos(action);
+    const staged = [];
     container.innerHTML = `<form class="weekly-cell-form"><textarea name="comment" data-weekly-field-input aria-label="Commentaire de l’action ${index + 1}">${escape(action.comment)}</textarea>
+      ${commentPhotoLinks(kept, canAttach)}
+      ${canAttach ? '<ul class="weekly-staged-photos" aria-live="polite" hidden></ul><p class="sub">Collez une image ici (Ctrl+V / ⌘+V).</p>' : ''}
+      <p class="weekly-error" role="status" hidden></p>
       <div class="weekly-actions"><button type="button" class="back-btn">Annuler</button><button type="submit" class="primary-btn">Enregistrer</button></div></form>`;
     const form = container.querySelector('form');
     const editor = form.elements.namedItem('comment');
+    const submit = form.querySelector('[type=submit]');
+    const error = form.querySelector('[role=status]');
+    if (canAttach) bindPhotoPaste(editor, staged, () => kept.length);
+    loadWeeklyAttachments(form);
+    for (const button of form.querySelectorAll('[data-remove-comment-photo]')) {
+      button.onclick = () => {
+        const item = button.closest('.weekly-photo-item');
+        kept.splice([...item.parentElement.children].indexOf(item), 1);
+        item.remove();
+        error.hidden = true;
+        editor.focus();
+      };
+    }
     const finish = record => {
       container.innerHTML = actionCommentMarkup(record, index, canEdit());
+      loadWeeklyAttachments(container);
       container.querySelector('button')?.focus({preventScroll:true});
     };
-    form.querySelector('[type=button]').onclick = () => finish(action);
+    form.querySelector('.back-btn').onclick = () => finish(action);
     form.onkeydown = event => {
-      if (event.key === 'Escape') { event.preventDefault(); finish(action); }
+      if (event.key === 'Escape' && !submit.disabled) { event.preventDefault(); finish(action); }
     };
-    form.onsubmit = event => {
-      event.preventDefault();
-      if (!canEdit()) return;
+    const currentGroup = () => {
+      if (!form.isConnected || !canEdit() || cloud?.getUserId?.() !== userId) throw new Error('Cette action ne peut plus être modifiée.');
       const current = findProject(project.id)?.meetings?.find(item => item.id === meeting.id);
       const group = current && meetingActionGroups(current).find(item => item.key === selected.key);
       if (!group || JSON.stringify(group.actions) !== originalActions) {
-        toast('Cette action a changé. Rouvrez l’éditeur pour réessayer.');
-        return;
+        throw new Error('Cette action a changé. Rouvrez l’éditeur pour réessayer.');
       }
+      return group;
+    };
+    form.onsubmit = async event => {
+      event.preventDefault();
+      if (submit.disabled || pendingPhotoUploads.has(meeting.id)) return;
       const value = editor.value.trim();
-      if (value === String(action.comment || '').trim()) { finish(action); return; }
-      const next = {...action};
-      setMeetingText(next, 'comment', value);
-      const rollback = setActionGroup(group, group.actions.map((item, position) => position === selected.index ? next : item));
-      try { save(); }
-      catch (error) {
-        rollback();
-        toast(error.message);
+      const photosChanged = staged.length > 0 || kept.length !== actionCommentPhotos(action).length;
+      if (!photosChanged && value === String(action.comment || '').trim()) { finish(action); return; }
+      const uploaded = [];
+      const next = {...action, comment:value};
+      error.hidden = true;
+      pendingPhotoUploads.add(meeting.id);
+      for (const control of form.elements) control.disabled = true;
+      if (staged.length) submit.textContent = 'Envoi…';
+      try {
+        let group = currentGroup();
+        if (photosChanged && !cloud?.canManageAttachments?.()) throw new Error('Vous ne pouvez plus modifier les photos.');
+        for (const file of staged) {
+          uploaded.push(await cloud.uploadPannePhoto(`action-${meeting.id}-${newId()}`, file));
+          group = currentGroup();
+        }
+        if (photosChanged) {
+          if (kept.length || uploaded.length) next.commentPhotos = [...kept, ...uploaded];
+          else delete next.commentPhotos;
+        }
+        if (value || next.commentPhotos?.length) next.commentDate = productionDateTime(new Date(), false).date;
+        else delete next.commentDate;
+        const rollback = setActionGroup(group, group.actions.map((item, position) => position === selected.index ? next : item));
+        try { save(); }
+        catch (cause) { rollback(); throw cause; }
+      } catch (cause) {
+        if (cloud?.getUserId?.() === userId) await Promise.allSettled(uploaded.map(file => cloud.removePannePhoto(file.path)));
+        error.textContent = cause.message || 'Impossible d’enregistrer le commentaire.';
+        error.hidden = false;
         return;
+      } finally {
+        pendingPhotoUploads.delete(meeting.id);
+        for (const control of form.elements) control.disabled = false;
+        submit.textContent = 'Enregistrer';
       }
       finish(next);
       toast('Commentaire enregistré');
@@ -3525,7 +3584,7 @@
       hideProblemComment();
       const {weeklyGlobalFilter: field} = event.target.dataset;
       const planning = event.target.closest('.weekly-global-planning');
-      const openMonths = ['actor', 'perimeter', 'type'].includes(field)
+      const openMonths = ['actor', 'perimeter'].includes(field)
         ? new Set(Array.from(planning.querySelectorAll('.weekly-global-month[open]'), month => month.dataset.month))
         : undefined;
       dashboardPlanningFilters[field] = event.target.value;

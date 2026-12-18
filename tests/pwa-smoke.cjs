@@ -77,6 +77,8 @@ const mailDirectory = [
 let requestedMailIds = [];
 let reads = [], writes = [], failRead = false, failWrite = false;
 let journalUploads = [];
+const commentUploads = [];
+let failCommentPhoto = false;
 let referenceOrders = [], orderRevision = 0;
 let productionReadings = [{id:3,reference:'PROD-TEST',quantity:450,recorded_at:'2026-12-11T16:31:00Z'}];
 const goalWrites = [];
@@ -99,7 +101,16 @@ const server = http.createServer(async (req, res) => {
       for await (const _chunk of req) { /* Read the upload before responding. */ }
       journalUploads.push(uri.pathname);
     }
-    if (uri.pathname.startsWith('/mock/storage/v1/object/sign/panne-photos/journal-')) {
+    if (uri.pathname.startsWith('/mock/storage/v1/object/panne-photos/action-') && req.method === 'POST') {
+      for await (const _chunk of req) { /* Read the upload before responding. */ }
+      if (failCommentPhoto) {
+        res.writeHead(400, {'content-type':'application/json'});
+        res.end(JSON.stringify({message:'Photo refusée'}));
+        return;
+      }
+      commentUploads.push(uri.pathname);
+    }
+    if (/^\/mock\/storage\/v1\/object\/sign\/panne-photos\/(journal|action)-/.test(uri.pathname)) {
       response = {signedURL:'/journal-image.png'};
     }
     if (uri.pathname.endsWith('toolmanager_members')) {
@@ -429,11 +440,36 @@ async function checkUpdate(page, admin = false) {
     const desk = await open(browser,'admin',{viewport:{width:1366,height:900}});
     await desk.page.waitForFunction(() => window.MoldCloud.getRole() === 'admin');
     assert(await desk.page.locator('.sidebar').isVisible());
+    const sidebarNav = desk.page.getByRole('navigation',{name:'Navigation principale'});
+    const navItems = sidebarNav.getByRole('button');
+    assert.deepEqual(await navItems.evaluateAll(items => items.map(item => item.dataset.view)),
+      ['dashboard','messages','reports','parts','moulds','projects','repairs','purchases','materials']);
+    assert.equal(await navItems.locator('svg[aria-hidden="true"]').count(),9);
+    await desk.page.setViewportSize({width:1024,height:540});
+    const calculator = sidebarNav.getByRole('button',{name:'Calcul matière'});
+    await calculator.click();
+    assert(await calculator.evaluate(button => button.classList.contains('active')));
+    assert(await desk.page.locator('#sidebarLogoutBtn').evaluate(button => button.getBoundingClientRect().bottom <= innerHeight));
+    await desk.page.setViewportSize({width:820,height:760});
+    await sidebarNav.getByRole('button',{name:'Tableau de bord'}).click();
+    assert(await sidebarNav.evaluate(nav => nav.scrollWidth === nav.clientWidth));
+    await desk.page.setViewportSize({width:1366,height:900});
     assert(!(await desk.page.locator('.tm-mobile-nav').isVisible()));
     assert(!(await desk.page.locator('.tm-personal-overview').isVisible()));
     const deskFirstCard = desk.page.locator('#content > :visible').first();
     assert(await deskFirstCard.evaluate(card => card.matches('.my-related-hero')));
     await deskFirstCard.getByRole('heading', {name:'Test Mobile', exact:true}).waitFor();
+    const globalPlan = desk.page.getByRole('region',{name:'Planning global',exact:true});
+    await globalPlan.getByRole('columnheader',{name:'Actions',exact:true}).waitFor();
+    assert.equal(await globalPlan.getByRole('radio').count(),2);
+    assert.equal(await globalPlan.getByRole('combobox').count(),4);
+    await globalPlan.getByRole('radio',{name:'Grille'}).check();
+    await globalPlan.getByRole('button',{name:'Agrandir la semaine 2026-W49'}).click();
+    const weekDialog = desk.page.getByRole('dialog',{name:'Actions · 2026-W49'});
+    await weekDialog.getByText('Vérifier le montage',{exact:true}).waitFor();
+    await weekDialog.getByRole('button',{name:'Fermer'}).click();
+    await globalPlan.getByRole('radio',{name:'Liste'}).check();
+    await globalPlan.getByText('Vérifier le montage',{exact:true}).waitFor();
     const appCard = desk.page.getByRole('region',{name:'Application mobile ToolManager'});
     assert(await appCard.isVisible());
     const installLink = appCard.getByRole('link',{name:/Ouvrir le lien d’installation/});
@@ -622,11 +658,12 @@ async function checkUpdate(page, admin = false) {
     const journalDialog = desk.page.getByRole('dialog',{name:'Ajouter une entrée au journal',exact:true});
     const journalEditor = journalDialog.getByRole('textbox',{name:'Que s’est-il passé ?'});
     const journalImage = await fs.readFile(path.join(root,'pwa-icons','icon-192.png'));
-    const pasteJournal = (name = 'journal-capture.png') => journalEditor.evaluate((field, {bytes,name}) => {
+    const pasteImage = (editor, name) => editor.evaluate((field, {bytes,name}) => {
       const clipboardData = new DataTransfer();
       clipboardData.items.add(new File([Uint8Array.from(bytes)],name,{type:'image/png'}));
       return !field.dispatchEvent(new ClipboardEvent('paste',{clipboardData,bubbles:true,cancelable:true}));
     }, {bytes:Array.from(journalImage),name});
+    const pasteJournal = (name = 'journal-capture.png') => pasteImage(journalEditor, name);
     assert.equal(await journalDialog.locator('[name="journalDate"]').inputValue(),'2026-12-11');
     assert.equal(await journalDialog.locator('input[type="file"]').count(),0);
     assert(await pasteJournal());
@@ -876,7 +913,29 @@ async function checkUpdate(page, admin = false) {
     await emptyComment.click();
     const firstAction = actionList.locator(':scope > li').first();
     const inlineComment = firstAction.locator('.weekly-action-comment');
+    const pasteComment = name => pasteImage(inlineComment.getByRole('textbox'), name);
+    assert(await pasteComment('brouillon.png'));
+    await inlineComment.getByRole('img',{name:'Aperçu : brouillon.png'}).evaluate(image => image.decode());
+    await inlineComment.getByRole('button',{name:'Retirer brouillon.png'}).click();
+    assert.equal(await inlineComment.locator('img').count(),0);
+    assert(await pasteComment('annulé.png'));
+    await inlineComment.getByRole('button',{name:'Annuler'}).click();
+    assert.equal(commentUploads.length,0);
+    await emptyComment.click();
+    assert(await pasteComment('montage.png'));
+    failCommentPhoto = true;
+    await inlineComment.getByRole('button',{name:'Enregistrer'}).click();
+    await inlineComment.getByRole('status').waitFor();
+    await inlineComment.getByRole('img',{name:'Aperçu : montage.png'}).waitFor();
+    failCommentPhoto = false;
+    await inlineComment.getByRole('button',{name:'Enregistrer'}).click();
+    await inlineComment.getByRole('img',{name:'montage.png',exact:true}).waitFor();
+    await inlineComment.getByText('Commentaire du 11/12/2026',{exact:true}).waitFor();
+    assert.equal(commentUploads.length,1);
+    await emptyComment.click();
+    assert.equal(await inlineComment.getByRole('textbox').inputValue(),'');
     await inlineComment.getByRole('textbox',{name:'Commentaire de l’action 1'}).fill('Commentaire de la première action');
+    assert(await pasteComment('controle.png'));
     await filterWeek.selectOption('2026-W48');
     assert.equal(await filterWeek.inputValue(),'2026-W49');
     await actionsToggle.click();
@@ -885,11 +944,15 @@ async function checkUpdate(page, admin = false) {
     assert.equal(await desk.page.locator('dialog[open]').count(),0);
     await inlineComment.getByRole('button',{name:'Enregistrer',exact:true}).click();
     await firstAction.getByText('Commentaire de la première action').waitFor();
+    await inlineComment.getByRole('img',{name:'controle.png',exact:true}).waitFor();
+    assert.equal(commentUploads.length,2);
     await firstAction.getByText('Commentaire du 11/12/2026',{exact:true}).waitFor();
     await inlineComment.getByText('Commentaire de la première action').click();
+    await inlineComment.getByRole('button',{name:'Retirer montage.png'}).click();
     await inlineComment.getByRole('textbox',{name:'Commentaire de l’action 1'}).fill('Brouillon annulé');
     await inlineComment.getByRole('button',{name:'Annuler',exact:true}).click();
     assert(await inlineComment.getByText('Commentaire de la première action').isVisible());
+    await inlineComment.getByRole('img',{name:'montage.png',exact:true}).waitFor();
     assert.equal(await actionList.locator(':scope > li').nth(1).locator('time').count(),0);
     assert.equal(await actionSection.getByRole('button',{name:'Modifier les actions',exact:true}).count(),0);
     await firstAction.getByRole('button',{name:'Modifier',exact:true}).click();
@@ -909,6 +972,8 @@ async function checkUpdate(page, admin = false) {
     await timeline.waitFor();
     await desk.page.getByText('Synchronisé · Administrateur',{exact:true}).waitFor();
     assert.equal(writes.at(-1).data.weeklyTrackingProjects[0].meetings[0].actions[0].completedAt,'2026-12-11T12:45:00.000Z');
+    assert.deepEqual(writes.at(-1).data.weeklyTrackingProjects[0].meetings[0].actions[0].commentPhotos.map(photo => photo.name),['montage.png','controle.png']);
+    await inlineComment.getByRole('img',{name:'controle.png',exact:true}).waitFor();
     const lateAction = actionList.locator(':scope > li').filter({hasText:'Rattraper le contrôle'});
     await lateAction.getByText('Action retardée',{exact:true}).waitFor();
     assert.equal(await firstAction.getByText('Action retardée',{exact:true}).count(),0);
@@ -1307,12 +1372,17 @@ async function checkUpdate(page, admin = false) {
     await checkUpdate(p, true);
     await phone.context.close();
 
+    fixture.weeklyTrackingProjects[0].meetings[0].actions[0].commentPhotos = [{path:'action-test/photo.png',name:'photo.png'}];
     const android = await open(browser,'viewer',devices['Pixel 7']);
     await android.page.locator('#authBackdrop').waitFor({state:'hidden'});
     assert.equal(await android.page.evaluate(() => MoldCloud.getRole()), 'viewer');
     await android.page.getByRole('navigation',{name:'Navigation mobile'}).getByRole('button',{name:'Suivi hebdomadaire et planning des actions',exact:true}).click();
     await android.page.getByRole('button',{name:'Sujet de recette',exact:true}).click();
     await checkSubjectCollapsed(android.page);
+    await tapSectionToggle(sectionToggle(android.page,'actions'));
+    const viewerComment = android.page.locator('.weekly-action-comment').first();
+    await viewerComment.getByRole('img',{name:'photo.png',exact:true}).waitFor();
+    assert.equal(await viewerComment.getByRole('button').count(),0);
     await tapSectionToggle(sectionToggle(android.page,'conclusion'));
     await android.page.getByText('Aucune conclusion rédigée pour ce projet.').waitFor();
     assert.equal(await android.page.locator('[data-weekly-edit-conclusion]').count(),0);
