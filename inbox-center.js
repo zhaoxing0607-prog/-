@@ -7,12 +7,14 @@
   const formatDate = new Intl.DateTimeFormat('fr-FR', {dateStyle:'short', timeStyle:'short'});
   const date = value => value ? formatDate.format(new Date(value)) : '';
   const me = () => cloud?.getUserId();
+  const narrowChat = matchMedia('(max-width: 720px), (max-width: 960px) and (max-height: 520px) and (pointer: coarse)');
   const isActive = () => view === 'messages' && Boolean(userId && userId === me()) && Boolean(content.querySelector('.chat-layout'));
   let userId, selected, members = [], summaries = [], stream, summaryTimer, refreshThread = false, live = false, batchRead = null;
   let generation = 0, selection = 0, hasOlder = false, historyLoading = false, olderLoading = false, sending = false;
   let summaryRequest = 0, readWatermark = 0, initialLoad = false;
   const messages = new Map(), drafts = new Map(), attachmentDrafts = new Map(), photoUrls = new Map();
-  const attachmentHelp = 'JPG, PNG, WebP (5 Mo) ou PDF, DOCX, XLSX, PPTX, TXT, CSV, TIFF (10 Mo).';
+  window.ToolManagerUpdate?.addGuard(() => sending || attachmentDrafts.size > 0 || [...drafts.values()].some(draft => draft.trim()));
+  const attachmentHelp = 'Pièce jointe · 10 Mo maximum';
   const hiddenContactNames = new Set(['anne coustal', 'bruno', 'julien denize', 'patrick fauconnier']);
   const isHiddenContact = name => hiddenContactNames.has(String(name ?? '').normalize('NFD')
     .replace(/\p{Diacritic}/gu, '').trim().replace(/\s+/g, ' ').toLowerCase());
@@ -89,20 +91,22 @@
     const peer = contacts().find(item => item.id === selected);
     const thread = content.querySelector('[data-chat-thread]');
     if (!thread) return;
+    thread.closest('.chat-layout').dataset.chatPane = peer ? 'thread' : 'contacts';
     if (!peer) {
       thread.innerHTML = '<p class="empty">Choisissez un collègue pour ouvrir une conversation.</p>';
       return;
     }
-    thread.innerHTML = `<div class="chat-thread-head"><h3 data-chat-name>${escape(peer.name)}</h3><span>Conversation privée</span></div>
+    thread.innerHTML = `<div class="chat-thread-head"><button type="button" class="chat-mobile-back secondary" data-chat-back aria-label="Retour aux contacts">← Retour</button><h3 data-chat-name>${escape(peer.name)}</h3><span>Conversation privée</span></div>
       <button type="button" class="link-btn chat-older" data-chat-older hidden>Charger les messages précédents</button>
       <div class="chat-history" data-chat-history role="log" aria-label="Messages de la conversation" aria-live="polite" tabindex="0"></div>
       <p class="message-error" data-chat-error role="alert"></p>
       <form id="chatForm"${peer.active ? '' : ' hidden'}>
         <div class="chat-photo-draft" data-chat-photo-draft hidden><span data-chat-photo-name></span><button type="button" class="link-btn" data-chat-clear-photo>Retirer la pièce jointe</button></div>
-        <input type="file" data-chat-photo-input accept="image/jpeg,image/png,image/webp,image/tiff,.tif,.tiff,.pdf,.docx,.xlsx,.pptx,.txt,.csv" hidden>
+        <input type="file" data-chat-photo-input hidden>
         <button type="button" class="secondary chat-photo-pick" data-chat-pick-photo aria-label="Joindre un fichier" title="${attachmentHelp}">📎</button>
         <label class="chat-sr" for="chatBody">Votre message</label><textarea id="chatBody" name="body" maxlength="2000" rows="2" placeholder="Écrivez un message…" title="Entrée pour envoyer · Maj + Entrée pour revenir à la ligne">${escape(drafts.get(peer.id) || '')}</textarea>
         <button type="submit" class="primary"${sending ? ' disabled' : ''}>${sending ? 'Envoi…' : 'Envoyer'}</button>
+        <small class="chat-file-help">${attachmentHelp}</small>
       </form>`;
     renderAttachmentDraft();
     renderHistory('bottom');
@@ -113,7 +117,7 @@
     if (!state) return;
     const file = attachmentDrafts.get(selected);
     state.hidden = !file;
-    setText('[data-chat-photo-name]', file?.name || '');
+    setText('[data-chat-photo-name]', file ? `${file.name} · ${file.size >= 1048576 ? (file.size / 1048576).toFixed(1) + ' Mo' : Math.ceil(file.size / 1024) + ' Ko'}` : '');
   }
 
   function photoUrl(path) {
@@ -179,6 +183,7 @@
       if (!isActive() || generation !== version || selected !== peer) return;
       const link = document.createElement('a');
       link.href = url;
+      link.rel = 'noreferrer';
       link.download = message.attachment_name || 'Document';
       document.body.append(link);
       link.click();
@@ -336,6 +341,7 @@
       return;
     }
     if (content.querySelector('.chat-layout')) return;
+    if (narrowChat.matches && selected) selectPeer(null);
     content.innerHTML = `<div class="chat-layout card"><aside class="chat-sidebar" aria-label="Collègues">
       <div class="chat-sidebar-head"><h3>Collègues</h3><span data-chat-connection></span></div>
       <p class="message-error" data-chat-sync-error role="status"></p><div class="chat-contacts" data-chat-contacts></div></aside>
@@ -358,8 +364,27 @@
   window.openMailbox = showMailbox;
   window.closeMailbox = closeMailbox;
 
+  function selectPeer(peer) {
+    selected = peer;
+    selection++;
+    messages.clear();
+    historyLoading = Boolean(peer);
+    hasOlder = olderLoading = false;
+    readWatermark = 0;
+  }
+
+  function backToContacts() {
+    const previous = selected;
+    if (!previous) return;
+    selectPeer(null);
+    renderContacts();
+    renderThread();
+    [...content.querySelectorAll('[data-chat-peer]')].find(button => button.dataset.chatPeer === previous)?.focus();
+  }
+
   content.addEventListener('click', event => {
     if (!isActive()) return;
+    if (event.target.closest('[data-chat-back]')) { backToContacts(); return; }
     const photo = event.target.closest('[data-chat-open-photo]');
     if (photo) { void openPhoto(photo); return; }
     const attachment = event.target.closest('[data-chat-download]');
@@ -367,20 +392,17 @@
     if (event.target.closest('[data-chat-pick-photo]')) { content.querySelector('[data-chat-photo-input]')?.click(); return; }
     if (selected && event.target.closest('[data-chat-clear-photo]')) {
       attachmentDrafts.delete(selected);
+      setText('[data-chat-error]', '');
       renderAttachmentDraft();
       content.querySelector('[data-chat-pick-photo]')?.focus();
       return;
     }
     const peer = event.target.closest('[data-chat-peer]')?.dataset.chatPeer;
     if (peer && peer !== selected) {
-      selected = peer;
-      selection++;
-      messages.clear();
-      historyLoading = true;
-      hasOlder = olderLoading = false;
-      readWatermark = 0;
+      selectPeer(peer);
       renderContacts();
       renderThread();
+      if (narrowChat.matches) content.querySelector('[data-chat-back]')?.focus({preventScroll:true});
       void loadHistory('initial');
     } else if (event.target.closest('[data-chat-older]')) void loadHistory('older');
   });
@@ -403,7 +425,7 @@
     event.target.value = '';
     if (!file) return;
     if (!cloud.chatFileType(file)) {
-      setText('[data-chat-error]', `Formats acceptés : ${attachmentHelp}`);
+      setText('[data-chat-error]', file.size ? 'Fichier trop volumineux · 10 Mo maximum.' : 'Le fichier est vide.');
       return;
     }
     setText('[data-chat-error]', '');

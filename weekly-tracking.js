@@ -14,15 +14,16 @@
     ['operator', 'Opérateur', 'Réalise les essais et remonte les constats du terrain.',
       'Réalise les opérations et les essais sur le terrain. Signale les anomalies et transmet les résultats à l’équipe.']
   ];
-  const discussionPointsLabel = 'Points de discussion';
-  const discussionPointStateLabel = 'État du point de discussion';
-  const addDiscussionPointLabel = 'Ajouter un point de discussion';
-  const discussionSectionToggleLabel = collapsed => collapsed ? '▸ Déplier les points de discussion' : '▾ Replier les points de discussion';
+  const problemsSectionLabel = 'Problèmes fréquents';
+  const problemTitleLabel = 'Titre du problème';
+  const discussionPointStateLabel = 'État du problème';
+  const addDiscussionPointLabel = 'Ajouter un problème';
   const meetingFields = [
-    ['issues', discussionPointsLabel], ['description', 'Description'], ['priority', 'Priorité'],
+    ['issues', problemTitleLabel], ['operation', 'Opération'], ['description', 'Description'], ['priority', 'Priorité'],
     ['resolutionDueDate', 'Date de résolution prévue'], ['problemState', discussionPointStateLabel], ['analysis', 'Analyse'], ['solutions', 'Solution'],
-    ['comment', 'Commentaire']
+    ['comment', 'Conclusion']
   ];
+  const problemEditorFields = meetingFields.filter(([key]) => ['issues', 'operation', 'problemState'].includes(key));
   const priorityOptions = ['Normale', 'Élevée', 'Urgente'];
   const defaultProblemState = 'En cours de résolution';
   const problemStates = ['Bloqué', defaultProblemState, 'Terminé'];
@@ -35,8 +36,8 @@
   ]);
   const meetingColumns = [...meetingFields.slice(0, -1), ['actions', 'Actions et acteurs'], meetingFields.at(-1)];
   const problemSummaryFields = meetingFields.filter(([key]) => ['priority', 'resolutionDueDate', 'problemState'].includes(key));
-  const problemColumns = meetingColumns.filter(([key]) => !problemSummaryFields.some(([summaryKey]) => key === summaryKey));
-  const problemKeys = [...meetingFields.map(([key]) => key), 'startedOn', 'progress', 'actions', 'action', 'actor', ...photoFields.values(), 'issuePhotos'];
+  const problemColumns = meetingColumns.filter(([key]) => !['operation', 'actions'].includes(key) && !problemSummaryFields.some(([summaryKey]) => key === summaryKey));
+  const problemKeys = [...meetingFields.map(([key]) => key), 'operationId', 'commentDate', 'conclusionUpdatedAt', 'startedOn', 'progress', 'actions', 'action', 'actor', ...photoFields.values(), 'issuePhotos'];
   const actionsFor = problem => Array.isArray(problem?.actions) ? problem.actions
     : (problem?.action || problem?.actor) ? [{text: problem.action || '', actor: problem.actor || ''}] : [];
   function uniqueActorNames(values) {
@@ -49,14 +50,13 @@
     return [...names.values()];
   }
   const actionActors = action => uniqueActorNames(Array.isArray(action.actors) ? action.actors : [action.actor]);
-  const hasProblemContent = problem => problemKeys.some(key => key !== 'startedOn' &&
+  const hasProblemContent = problem => problemKeys.some(key => !['operationId', 'startedOn', 'commentDate', 'conclusionUpdatedAt'].includes(key) &&
     (key === 'problemState' ? problemStateLabel(problem[key]) !== defaultProblemState || legacyActiveProblemStates.has(problem[key])
       : Array.isArray(problem[key]) ? problem[key].length > 0 : Boolean(problem[key])));
   const pendingPhotoUploads = new Set();
   window.ToolManagerUpdate?.addGuard(() => pendingPhotoUploads.size > 0);
   const pendingProjectReportDeletes = new Set();
   const photoTypes = ['image/jpeg', 'image/png', 'image/webp'];
-  const weeklyDocumentExtensions = ['pdf', 'doc', 'docx', 'xls', 'xlsx', 'ppt', 'pptx', 'txt', 'csv', 'zip', 'dwg'];
   const projectReportExtensions = ['pdf', 'doc', 'docx', 'xls', 'xlsx', 'ppt', 'pptx', 'txt', 'csv', 'jpg', 'jpeg', 'png', 'webp', 'tif', 'tiff'];
   const projectReportMaxSize = 10 * 1024 * 1024;
   const canManageProjectReports = () => canEdit() && Boolean(window.MoldCloud?.canManageAttachments?.());
@@ -67,10 +67,13 @@
   let selectedId = null;
   let selectedMeetingId = null;
   let selectedWeek = '';
+  let meetingActionFilters = {week:'', status:''};
   const collapsedProblems = new Map();
   const problemToggleLabel = collapsed => collapsed ? '▸ Afficher les détails' : '▾ Masquer les détails';
-  const collapsedProblemSections = new Set();
+  const expandedWeeklySections = new Set();
+  const weeklySectionKey = (scopeId, key) => `${key}:${scopeId}`;
   const sharedRequirements = new Map();
+  const referenceOrdersByProject = new Map();
   const actualProductionByProject = new Map();
   const pendingProductionDeletes = new Set();
   let requirementsProjectId = null;
@@ -99,19 +102,17 @@
     .weekly-role-summary {padding:12px;border:1px solid #d9e5de;border-radius:10px;background:#f7faf8}
     .weekly-role-summary dl {margin:8px 0 0}
     .weekly-role-summary dd .sub {display:block;margin-top:4px}
-    .weekly-project-requirements .card-head {margin:0 0 8px;flex-wrap:wrap;gap:8px}
-    .weekly-project-requirements h4 {margin:0}
-    .weekly-actual-production h5 {margin:0;font-size:13px;color:#123e2f}
+    .weekly-production-subhead {margin:0 0 8px;flex-wrap:wrap;gap:8px}
+    .weekly-production-subhead h5 {margin:0;font-size:13px;color:#123e2f}
     .weekly-requirements-assignee {display:block;margin-top:3px;color:#42574d;font-size:11px}
-    .weekly-project-targets {list-style:none;padding:0;margin:0;display:grid;grid-template-columns:repeat(auto-fit,minmax(min(210px,100%),1fr));gap:10px;font-size:12px}
-    .weekly-project-targets li {display:grid;gap:4px;padding:9px 10px;border:1px solid #e0ebe4;border-radius:8px;background:#fff}
-    .weekly-project-targets strong {color:#123e2f;font-size:15px}
-    :is([data-weekly-requirement-field],[data-weekly-production-field]) {cursor:text}
-    :is([data-weekly-requirement-field],[data-weekly-production-field]):is(:hover,:focus-visible) {background:#eef6f1}
-    .weekly-actual-production {margin-top:10px;padding-top:10px;border-top:1px solid #d9e5de}
-    .weekly-production-history {margin-top:10px}
-    .weekly-production-history table {min-width:0}
-    .weekly-production-history :is(th,td) {padding:8px 10px}
+    [data-weekly-production-field] {cursor:text}
+    [data-weekly-production-field]:is(:hover,:focus-visible) {background:#eef6f1}
+    :is(.weekly-reference-orders,.weekly-actual-production) {margin-top:10px;padding-top:10px;border-top:1px solid #d9e5de}
+    .weekly-reference-orders td {vertical-align:top}
+    .weekly-order-requirements {white-space:pre-wrap;overflow-wrap:anywhere;min-width:9em}
+    .weekly-production-table-wrap {min-width:0;max-width:100%;margin-top:10px;overflow-x:auto}
+    .weekly-production-table-wrap table {min-width:0}
+    .weekly-production-table-wrap :is(th,td) {padding:8px 10px}
     .weekly-reading-actions {display:flex;align-items:flex-start;flex-wrap:wrap;gap:8px 12px}
     .weekly-reading-edit summary {cursor:pointer;color:#155740;font-weight:700}
     .weekly-reading-edit-menu {display:grid;justify-items:start;gap:6px;padding:8px 0}
@@ -119,9 +120,6 @@
     .weekly-production-inline input {width:100%;min-width:0;padding:5px 7px;border:1px solid #acc6b7;border-radius:6px;font:inherit}
     .weekly-production-inline-actions {display:flex;gap:6px;flex-wrap:wrap}
     .weekly-production-inline-error {color:#8f2924}
-    .weekly-meeting-roles .weekly-role-summary {padding:12px 16px}
-    .weekly-meeting-roles .card-head {margin:0 0 8px;flex-wrap:wrap;gap:8px}
-    .weekly-meeting-roles h4 {margin:0}
     .weekly-meeting-roles .weekly-fields {grid-template-columns:repeat(auto-fit,minmax(min(195px,100%),1fr));gap:10px}
     .weekly-meeting-roles .weekly-fields > div {min-width:0;padding:9px 10px;border:1px solid #e0ebe4;border-radius:8px;background:#fff}
     .weekly-relations {margin:0}
@@ -139,28 +137,57 @@
     .weekly-action-timeline th[scope=col]:last-child:not(:first-child)::after {content:' →'}
     .weekly-action-timeline th:first-child {position:sticky;left:0;z-index:1;min-width:110px;max-width:155px;background:#eef5f1;color:#11452f;overflow-wrap:anywhere}
     .weekly-action-timeline td {text-align:center;border-bottom:1px solid #d9e5de}
+    .weekly-action-timeline th[scope=col][data-weekly-current-week]:not(:first-child) {background:#155740;color:#fff}
+    .weekly-action-timeline td[data-weekly-current-week] {background:#edf6f1;box-shadow:inset 2px 0 #91c6aa,inset -2px 0 #91c6aa}
+    .weekly-current-week-label {display:inline-flex;margin-inline-start:5px;padding:2px 6px;border-radius:8px;background:#dcefe4;color:#11452f;font-size:10px;font-weight:800;white-space:nowrap}
     .weekly-timeline-marker,.weekly-timeline-unplanned {overflow-wrap:anywhere}
     .weekly-timeline-marker summary {display:list-item;padding:6px 9px;border-radius:6px;background:#d9eee2;color:#11452f;cursor:pointer;font-weight:700}
     .weekly-timeline-marker[data-pending] summary {background:#fbe2e0;color:#8f2924}
+    .weekly-timeline-marker[data-failed] > summary {background:#a91f1f;color:#fff;font-weight:800}
     .weekly-timeline-marker .weekly-timeline-tasks {text-align:left}
     .weekly-timeline-unplanned {margin-top:12px;padding:8px 12px;border:1px solid #d9e5de;border-radius:8px;background:#fff}
     .weekly-timeline-unplanned summary {cursor:pointer;color:#11452f;font-weight:700}
     .weekly-timeline-tasks {margin:8px 0 0;padding-left:20px}
     .weekly-timeline-tasks li {white-space:pre-wrap;overflow-wrap:anywhere}
     .weekly-actor-role {display:block;margin-top:4px}
-    .weekly-problem-actions {display:grid;justify-items:start;gap:6px}
-    .weekly-problem-actions .weekly-remove-problem {color:#9b352e}
+    .weekly-action-filters {display:flex;flex-wrap:wrap;gap:8px 12px;align-items:end;margin:0 0 8px}
+    .weekly-action-filters .weekly-week-filter {min-width:0;max-width:100%}
+    .weekly-action-filters select {min-height:44px;min-width:0;max-width:100%}
+    .weekly-action-filters select[data-weekly-current-selection] {border-color:#155740;background:#dcefe4;color:#11452f;font-weight:800}
+    [data-weekly-action-filter-result] {margin:0 0 6px}
     .weekly-action-list {display:grid;gap:8px;margin:0 0 8px;padding-left:18px;min-width:150px}
     .weekly-action-list li::marker {font-weight:700;color:#155740}
     .weekly-action-list .weekly-actor-role {white-space:normal}
+    .weekly-action-list > li {padding:8px 0;border-bottom:1px solid #dce7e0;overflow-wrap:anywhere}
+    .weekly-action-list > li:last-child {border-bottom:0}
+    .weekly-action-period {display:flex;flex-wrap:wrap;gap:6px 12px;margin:6px 0}
+    .weekly-action-period-fields {display:grid;grid-template-columns:repeat(auto-fit,minmax(min(150px,100%),1fr));gap:8px 12px}
+    .weekly-action-line {display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,260px),1fr));gap:8px 18px}
+    .weekly-action-side {display:flex;align-items:flex-start;justify-content:space-between;flex-wrap:wrap;gap:8px 12px;min-width:0}
+    .weekly-action-side .weekly-action-comment {flex:1 1 11rem}
+    .weekly-action-controls {display:flex;flex-wrap:wrap;gap:8px;margin-inline-start:auto}
+    .weekly-action-controls .weekly-problem-delete {color:#9b352e}
+    .weekly-action-comment {min-width:0;white-space:pre-wrap;overflow-wrap:anywhere}
+    .weekly-action-comment-trigger {display:block;max-width:100%;margin-top:3px;text-align:left;white-space:pre-wrap;overflow-wrap:anywhere}
+    .weekly-action-comment-trigger[data-filled] {color:inherit;font-weight:400}
+    .weekly-action-comment-trigger[data-filled]:hover {background:#e2f0e8}
+    .weekly-action-comment-trigger:not([data-filled]) {min-inline-size:3rem;padding:4px 8px;border-bottom:1px dashed #9ab8a7}
+    @media (pointer:coarse) {.weekly-action-comment-trigger {min-block-size:44px}}
+    .weekly-action-comment .weekly-cell-form {white-space:normal;grid-template-columns:minmax(0,1fr)}
+    .weekly-action-comment .weekly-cell-form textarea {min-height:80px;border:1px solid #b5cfc2;border-radius:8px}
+    .weekly-action-comment .weekly-cell-form .sub {margin:0}
+    .weekly-action-comment .weekly-error {margin:0;color:#9b352e}
     .weekly-action-week {display:table;max-width:100%;margin-top:5px;padding:4px 8px;border:1px solid #a9ccba;border-radius:8px;background:#e1f1e8;color:#11452f;font-weight:700;line-height:1.35;white-space:normal}
     .weekly-action-week[data-unset] {border-color:#d6dfda;background:#f1f4f2;color:#43554c}
     .weekly-action-state {display:inline-block;margin:4px 0 0;padding:2px 6px;border-radius:6px;background:#fde7e5;color:#8f2924;font-size:11px;font-weight:700;white-space:nowrap}
     .weekly-action-state[data-completed] {background:#dcefe4;color:#165636}
+    .weekly-action-state[data-action-tone="late"] {background:#b9372d;color:white}
+    .weekly-action-state[data-action-tone="failed"] {background:#a91f1f;color:#fff;font-weight:800}
+    .weekly-action-state[data-action-tone="postponed"] {background:#fff0d9;color:#78420c}
     .weekly-action-editor,.weekly-action-editor fieldset {display:grid;gap:8px}
     .weekly-action-editor fieldset {border:1px solid #d9e5de;border-radius:8px;padding:10px;min-width:0}
+    .weekly-action-editor fieldset[hidden] {display:none}
     .weekly-action-editor label {display:grid;gap:4px}
-    .weekly-action-editor label.weekly-action-completed {display:flex;align-items:center;gap:8px;cursor:pointer}
     .weekly-action-actors {padding:8px;border:1px solid #d9e5de;border-radius:8px}
     .weekly-action-actors summary {cursor:pointer;font-weight:700;color:#123e2f;overflow-wrap:anywhere}
     .weekly-action-actors summary .sub {margin-left:4px;font-weight:400}
@@ -170,16 +197,73 @@
     .weekly-options label {display:flex;align-items:baseline;gap:8px;overflow-wrap:anywhere}
     .weekly-dialog {width:min(760px,calc(100% - 28px));max-height:90dvh;padding:22px;border:1px solid #d9e5de;border-radius:16px;color:inherit}
     .weekly-dialog::backdrop {background:#102e25a8}
+    .weekly-operation-flow-list {display:flex;align-items:stretch;gap:26px;list-style:none;padding:6px 6px 10px;margin:0;overflow-x:auto}
+    .weekly-operation-flow-list li {position:relative;flex:0 0 min(230px,78vw);min-width:0;display:flex;flex-direction:column;gap:6px}
+    .weekly-operation-flow-arrow {position:absolute;inset-inline-start:-22px;top:50%;transform:translateY(-50%);color:#155740;font-weight:800}
+    .weekly-operation-flow-node {display:grid;align-content:center;gap:4px;width:100%;flex:1;min-height:84px;padding:8px 11px;text-align:left;border:1px solid #b9cec2;border-radius:9px;background:#fff;color:#155740;font:inherit;overflow-wrap:anywhere}
+    button.weekly-operation-flow-node {cursor:pointer}
+    button.weekly-operation-flow-node:hover {box-shadow:inset 0 0 0 1px #155740}
+    .weekly-operation-flow-node[data-status="ok"] {background:#e2f2e7;border-color:#a6d0b4}
+    .weekly-operation-flow-node[data-status="issue"] {background:#fae1dc;border-color:#eeaea1;color:#962c25}
+    .weekly-operation-flow-node small {font-size:11px;font-weight:650}
+    .weekly-operation-problems {display:flex;flex-wrap:wrap;gap:4px}
+    .weekly-operation-problems:empty {display:none}
+    .weekly-operation-problems > *,.weekly-problem-number {border:1px solid #b9cec2;border-radius:6px;padding:3px 6px;background:#fff;color:#155740;font-size:.8rem;font-weight:700}
+    button.weekly-operation-problem {cursor:pointer}
+    button.weekly-operation-problem:hover {background:#d5eadf}
+    .weekly-problem-number {display:inline-block;margin-bottom:4px}
+    .weekly-operation-flow-editor {display:grid;gap:10px}
+    .weekly-operation-flow-editor fieldset {min-width:0}
+    .weekly-operation-flow-editor-controls {display:flex;flex-wrap:wrap;gap:5px 12px}
+    .weekly-dialog:has(.weekly-large-editor) {width:min(920px,calc(100% - 24px))}
+    .weekly-form .weekly-large-editor textarea {min-height:min(310px,42dvh);font-size:16px;resize:vertical}
     .weekly-form {display:grid;gap:14px}
     .weekly-form input:not([type=checkbox]),.weekly-form textarea,.weekly-form select {width:100%;font:inherit;padding:8px;border:1px solid #c7d6ce;border-radius:8px}
     .weekly-form textarea {min-height:72px;resize:vertical}
     .weekly-actions {display:flex;flex-wrap:wrap;gap:8px;justify-content:flex-end}
-    .weekly-meeting-table {min-width:1080px}
-    .weekly-meeting-table td {vertical-align:top}
-    .weekly-meeting-card {min-width:0;grid-template-columns:minmax(0,1fr)}
+    .weekly-meeting-table {display:block;width:100%;min-width:0}
+    .weekly-meeting-table thead {position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%)}
+    .weekly-meeting-table tbody {display:grid;gap:12px}
+    .weekly-meeting-table tbody > tr {display:block;border:1px solid #d9e5de;border-radius:10px;overflow:hidden}
+    .weekly-meeting-table tbody > tr > td {display:block;width:auto;min-width:0;white-space:normal;vertical-align:top}
+    .weekly-meeting-table td[data-weekly-problem-detail] {border-top:1px solid #d9e5de}
+    .weekly-meeting-table td[data-field-label][data-weekly-problem-detail]::before {content:attr(data-field-label);display:block;margin-bottom:4px;font-weight:700;color:#155740}
+    .weekly-comment-date {display:block;margin-top:8px;color:#51665a;font-size:12px}
+    .weekly-meeting-card {min-width:0;grid-template-columns:minmax(0,1fr);gap:10px}
     .weekly-meeting-card > * {min-width:0}
-    .weekly-meeting-planning > h4 {margin:0;color:#123e2f;font-size:clamp(18px,1.5vw,22px);line-height:1.2}
-    .weekly-meeting-planning > .sub {margin:6px 0 0}
+    .weekly-meeting-card > .weekly-project-heading {margin-bottom:4px}
+    .weekly-meeting-card > .weekly-project-heading h3 {font-size:20px;overflow-wrap:anywhere}
+    .weekly-work-section {min-width:0;padding:0;background:#fff;border:1px solid #dce7e1;border-radius:12px;container-type:inline-size}
+    .weekly-section-head {position:relative;justify-content:flex-start;margin:0;gap:10px;padding:8px 14px;border-radius:11px;color:#163d31}
+    .weekly-section-head h4 {margin:0;min-width:0;font-size:16px;line-height:1.3}
+    .weekly-section-icon {display:grid;place-items:center;flex:none;width:34px;height:34px;border-radius:10px;background:#e4f3ec;color:#176447}
+    .weekly-section-icon:is([data-icon="reports"],[data-icon="planning"],[data-icon="relations"]) {background:#e8f1fa;color:#34658e}
+    .weekly-section-icon:is([data-icon="roles"],[data-icon="flow"]) {background:#eeedfa;color:#62579a}
+    .weekly-section-icon[data-icon="problems"] {background:#fff0dc;color:#a5540c}
+    .weekly-section-count {padding:2px 7px;border-radius:20px;background:#edf3f0;color:#476456;font:600 12px/1.4 system-ui;font-variant-numeric:tabular-nums}
+    .weekly-section-head [data-weekly-expanded-only] {position:relative;z-index:1;margin-left:auto}
+    .weekly-section-head [data-weekly-expanded-only]:not([hidden]) + button {margin-left:4px}
+    [data-weekly-toggle-meeting-section] {display:flex;align-items:center;gap:10px;flex:none;margin-left:auto;min-height:40px;padding:0 6px;border:0;background:transparent;color:#45675a;font:inherit;font-weight:600;font-size:13px;cursor:pointer}
+    [data-weekly-toggle-meeting-section]::before {content:"";position:absolute;inset:0;border-radius:11px}
+    [data-weekly-toggle-meeting-section]::after {content:"";width:7px;height:7px;border:solid currentColor;border-width:0 2px 2px 0;transform:translateY(-2px) rotate(45deg)}
+    [data-weekly-toggle-meeting-section][aria-expanded="true"]::after {transform:translateY(2px) rotate(225deg)}
+    .weekly-section-head:has([aria-expanded="true"]) {border-radius:11px 11px 0 0;background:#edf7f1;color:#104c36}
+    .weekly-work-section:has(> .weekly-section-head [aria-expanded="true"]) {border-color:#a9cdbb;box-shadow:0 3px 12px #1647340a}
+    [data-weekly-toggle-meeting-section]:focus-visible {outline:none}
+    [data-weekly-toggle-meeting-section]:focus-visible::before {outline:2px solid #237656;outline-offset:2px}
+    @media (hover:hover) {
+      .weekly-section-head:has([data-weekly-toggle-meeting-section]:hover) {background:#f2f8f5}
+    }
+    .weekly-meeting-section-body {padding:16px;border-top:1px solid #dce7e1}
+    .weekly-meeting-section-body > .sub {margin:0}
+    @container (max-width:560px) {
+      .weekly-section-head {padding:6px 10px;gap:8px;flex-wrap:wrap}
+      .weekly-section-head h4 {font-size:15px;flex:1;overflow-wrap:anywhere}
+      .weekly-section-icon {width:30px;height:30px;border-radius:8px}
+      .weekly-section-head [data-weekly-expanded-only] {order:1;flex-basis:100%;text-align:right;padding-bottom:4px}
+      .weekly-section-head button[data-weekly-toggle-meeting-section] {font-size:0;gap:0;min-height:44px;justify-content:center;width:30px;margin-left:auto}
+      .weekly-meeting-section-body {padding:12px 10px}
+    }
     .weekly-dashboard-planning {margin-bottom:16px}
     .weekly-dashboard-planning .card-head {margin:0;gap:8px;flex-wrap:wrap}
     .weekly-dashboard-planning h4 {margin:0;font-size:18px}
@@ -192,7 +276,6 @@
     .weekly-global-planning h4 {margin:0;font-size:18px}
     .weekly-global-planning > .sub {margin:8px 0 12px}
     .weekly-global-filters {display:flex;flex-wrap:wrap;gap:8px 12px}
-    .weekly-global-view-controls {display:flex;flex-wrap:wrap;gap:0 10px}
     .weekly-global-types {display:inline-flex;gap:3px;margin-top:8px;padding:3px;border:1px solid #d9e5de;border-radius:8px;background:#e8f1ec}
     .weekly-global-types label {position:relative;padding:6px 12px;border-radius:5px;color:#194e3c;font-size:13px;font-weight:700;cursor:pointer}
     .weekly-global-types label:has(input:checked) {background:#155740;color:#fff}
@@ -230,27 +313,25 @@
     .weekly-global-grid-week .weekly-global-item {font-size:11px}
     .weekly-global-grid-week .weekly-global-item > :is(strong,small) {overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
     .weekly-global-week-detail h3 {margin:0 0 5px;font-size:15px}
-    [data-weekly-planning] {border-top:2px solid #9db8aa;padding-top:12px}
-    [data-weekly-planning]:empty {display:none}
-    .weekly-resolution-marker {display:grid;gap:3px;padding:6px 9px;border-radius:6px;background:#fff0d7;color:#76420c;text-align:left;overflow-wrap:anywhere}
     .weekly-production-deadline-marker {display:block;padding:6px 9px;border-radius:6px;background:#e8f1fa;color:#24567c;font-weight:700;text-align:left}
     .weekly-production-deadline-marker span {display:block;font-size:.8em}
     .weekly-production-deadline-marker time {white-space:nowrap}
-    .weekly-resolution-marker + .weekly-resolution-marker {margin-top:5px}
-    .weekly-resolution-marker[data-done] {background:#e2f2e7;color:#165636}
     .weekly-timeline-problem-link {font:inherit;color:inherit;background:none;border:0;padding:0;text-align:left;text-decoration:underline;cursor:pointer;overflow-wrap:anywhere}
     .weekly-meeting-table td:first-child {scroll-margin-top:130px}
     .weekly-resolution-summary {display:grid;gap:4px;margin-top:6px;color:#42574d;font-size:11px;line-height:1.35}
     .weekly-resolution-summary .is-overdue {color:#962f26}
     .weekly-meeting-planning .weekly-action-timeline :is(th,td) {padding:5px 8px}
-    .weekly-problem-section {padding:clamp(10px,1.3vw,16px);border:1px solid #b9cec2;border-radius:12px;background:#fff}
-    .weekly-problem-heading {margin:0;color:#8f2924;font-size:clamp(22px,2.4vw,30px);line-height:1.2}
-    .weekly-problem-section .card-head {margin:0;flex-wrap:wrap;gap:8px}
-    .weekly-problem-section-body {padding-top:10px}
-    .weekly-problem-section-actions {display:flex;align-items:center;gap:12px;flex-wrap:wrap}
-    .weekly-problem-section-body > .sub {margin:4px 0 10px}
-    .weekly-meeting-table td[data-field-label="${discussionPointsLabel}"] {background:#eaf4ee;white-space:normal}
+    .weekly-problem-section .weekly-meeting-section-body > .sub {margin:4px 0 10px}
+    .weekly-meeting-table td[data-field-label="${problemTitleLabel}"] {background:#eaf4ee;white-space:normal;container:weekly-problem / inline-size}
     .weekly-problem-title > [data-weekly-note-text] {font-size:clamp(17px,1.4vw,21px);line-height:1.3;font-weight:750;color:#123e2f;white-space:pre-wrap}
+    .weekly-problem-identity {min-width:0}
+    .weekly-problem-operation {display:inline-flex;align-items:baseline;flex-wrap:wrap;gap:4px 8px;max-width:100%;margin-top:5px;padding:5px 10px;border:1px solid #63917b;border-radius:7px;background:#d5eadf;color:#124c36;font:inherit;font-weight:800;text-align:left;overflow-wrap:anywhere}
+    .weekly-problem-operation > small {font-size:10px;font-weight:800;letter-spacing:.07em;text-transform:uppercase}
+    button.weekly-problem-operation {cursor:pointer}
+    button.weekly-problem-operation:hover,.weekly-problem-operation:focus-visible {background:#bbdecd}
+    .weekly-problem-edit,.weekly-problem-delete {border:1px solid #63917b;border-radius:7px;min-height:40px;padding:6px 10px}
+    .weekly-problem-delete {border-color:#d6a39c;color:#9b352e}
+    .weekly-problem-delete:hover {background:#fde7e5}
     .weekly-problem-meta {display:grid;gap:8px;margin-top:12px;padding-top:10px;border-top:1px solid #d2e3d9;white-space:normal}
     .weekly-problem-meta[data-weekly-problem-detail][inert] {display:none}
     .weekly-problem-meta-label {display:block;margin-bottom:4px;font-size:11px;font-weight:700;color:#42574d}
@@ -265,36 +346,40 @@
     .weekly-week-filter {display:flex;align-items:center;gap:6px;color:#42574d;font-size:12px;font-weight:700}
     .weekly-week-filter select {min-height:36px;padding:4px 8px;border:1px solid #acc6b7;border-radius:8px;background:#fff;color:#155740;font:inherit}
     @media (min-width:761px) {
-      .weekly-meeting-table th:first-child {width:20%;min-width:180px}
-      .weekly-meeting-table tr[data-weekly-problem] > td {padding-block:18px}
-      .weekly-meeting-table th + th,
-      .weekly-meeting-table tr[data-weekly-problem] > td + td {border-left:1px solid #b9cec2}
-      .weekly-meeting-table tr[data-weekly-problem] + tr[data-weekly-problem] > td {border-top:2px solid #9db8aa}
+      .weekly-meeting-table tr[data-weekly-problem] > td {padding:14px 18px}
+      .weekly-meeting-table tr[data-weekly-problem] > td[data-field-label][data-weekly-problem-detail] {position:relative;padding-inline-start:185px}
+      .weekly-meeting-table td[data-field-label][data-weekly-problem-detail]::before {position:absolute;inset-inline-start:18px;inset-block-start:14px;max-width:145px}
+      .weekly-meeting-table .weekly-problem-meta {grid-template-columns:repeat(auto-fit,minmax(160px,1fr))}
     }
     .weekly-meeting-support {display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,360px),1fr));gap:10px;align-items:start}
-    .weekly-meeting-support > section {min-width:0;padding:10px}
-    .weekly-meeting-support .card-head {margin:0 0 6px}
-    .weekly-meeting-support h4 {margin:0 0 4px;font-size:14px}
     .weekly-meeting-support p {margin:4px 0}
     .weekly-meeting-support .weekly-fields {grid-template-columns:repeat(auto-fit,minmax(min(135px,100%),1fr));gap:8px}
     .weekly-problem-toggle {display:inline-flex;align-items:center;justify-content:center;min-height:40px;inline-size:11.5rem;max-inline-size:100%;padding:6px 10px;border:1px solid #155740;border-radius:7px;background:#155740;color:#fff;font:inherit;font-weight:700;text-align:center;white-space:normal;cursor:pointer}
     .weekly-problem-toggle:hover {box-shadow:0 0 0 2px #b6d6c6}
     .weekly-problem-toggle:focus-visible {outline:2px solid #155740;outline-offset:3px}
-    .weekly-problem-row-controls {display:flex;flex-wrap:wrap;align-items:center;gap:8px 12px;max-width:100%;margin-top:8px}
-    .weekly-problem-row-controls .weekly-problem-toggle {margin:0}
-    .weekly-problem-row-state {display:grid;gap:3px;min-width:0}
-    .weekly-meeting-table tr[data-collapsed] .weekly-problem-row-controls {margin-top:0}
-    .weekly-meeting-table td[data-weekly-problem-detail][inert] {display:none}
+    .weekly-problem-row-controls {display:flex;flex-wrap:wrap;align-items:center;gap:8px 12px;min-width:0}
+    .weekly-problem-row-controls .weekly-problem-toggle {margin:0;inline-size:auto}
+    .weekly-problem-row-state {display:grid;gap:3px;min-width:0;flex:0 0 100%}
+    .weekly-meeting-table [data-weekly-problem-detail][inert] {display:none}
     .weekly-meeting-table tr[data-weekly-problem][data-collapsed] > td:first-child {padding-block:9px}
-    .weekly-meeting-table tr[data-collapsed] .weekly-problem-row-head {display:flex;align-items:center;justify-content:space-between;gap:12px}
+    .weekly-meeting-table .weekly-problem-row-head {display:grid;grid-template-columns:minmax(0,1fr);gap:10px 16px}
+    @container weekly-problem (min-width:46rem) {
+      .weekly-meeting-table .weekly-problem-row-head {grid-template-columns:minmax(0,1fr) max-content;align-items:center}
+      .weekly-problem-row-controls {flex-wrap:nowrap}
+      .weekly-problem-row-state {flex:0 0 10rem}
+      .weekly-problem-row-controls .weekly-problem-toggle {inline-size:10.5rem}
+    }
+    @container weekly-problem (max-width:26rem) {
+      .weekly-problem-row-controls .weekly-problem-toggle {flex:0 0 100%}
+    }
     .weekly-meeting-table tr[data-collapsed] .weekly-problem-title {min-width:0;overflow-wrap:anywhere}
     .weekly-meeting-table tr[data-collapsed] .weekly-problem-title > [data-weekly-note-text] {font-size:14px;white-space:normal}
-    .weekly-meeting-table tr[data-collapsed] .weekly-problem-row-head {flex-wrap:wrap}
     .weekly-meeting-table tr[data-collapsed] .weekly-problem-toggle {margin:0;max-width:100%}
     .weekly-meeting-table:has(tr[data-collapsed]):not(:has(tr[data-weekly-problem]:not([data-collapsed]))) {min-width:0}
     .weekly-meeting-table:has(tr[data-collapsed]):not(:has(tr[data-weekly-problem]:not([data-collapsed]))) thead {display:none}
     .weekly-meeting-note {min-width:130px;white-space:pre-wrap;overflow-wrap:anywhere}
     .weekly-meeting-note [data-weekly-note],.weekly-meeting-note[data-weekly-note] {cursor:text}
+    .weekly-meeting-note [data-weekly-note-text] {white-space:pre-wrap;overflow-wrap:anywhere}
     .weekly-meeting-note [data-weekly-note]:is(:hover,:focus-visible),.weekly-meeting-note[data-weekly-note]:is(:hover,:focus-visible) {background:#eef6f1}
     .weekly-priority {display:inline-block;border:1px solid transparent;border-radius:8px;padding:4px 8px;font-weight:750;line-height:1.3}
     .weekly-priority[data-tone="normal"] {background:#e2f2e7;border-color:#a6d0b4;color:#165636}
@@ -313,7 +398,19 @@
     .weekly-photos .weekly-document-link {display:inline-flex;gap:4px;padding:5px 7px;border-radius:6px;background:#e8f2ec;color:#155740}
     .weekly-document-link:not([href]) {opacity:.65}
     .weekly-photos img {display:block;width:88px;height:66px;object-fit:contain;border-radius:6px;background:#eef6f1}
-    .weekly-add-photos {display:block;margin-top:8px;text-align:left;white-space:normal}
+    .weekly-journal-list {display:grid;gap:8px;list-style:none;padding:0;margin:0}
+    .weekly-journal-entry {padding:10px 12px;border:1px solid #dce7e0;border-radius:8px;background:#fff;min-width:0}
+    .weekly-journal-entry-head {display:flex;align-items:baseline;justify-content:space-between;gap:4px 12px;flex-wrap:wrap}
+    .weekly-journal-entry-head time {color:#155740;font-weight:750}
+    .weekly-journal-entry-head .sub {display:inline;margin-left:6px}
+    .weekly-journal-text {margin:8px 0 0;white-space:pre-wrap;overflow-wrap:anywhere}
+    .weekly-project-conclusion {margin:0;white-space:pre-wrap;overflow-wrap:anywhere;line-height:1.6}
+    .weekly-journal-composer {border:1px solid #c7d6ce;border-radius:8px;background:#fff;min-width:0}
+    .weekly-journal-composer:focus-within {outline:2px solid #155740;outline-offset:1px}
+    .weekly-form .weekly-journal-composer textarea {display:block;border:0;outline:0;background:transparent}
+    .weekly-staged-photos:not([hidden]) {display:flex;flex-wrap:wrap;gap:8px;padding:8px;margin:0;border-top:1px solid #dce7e0;list-style:none}
+    .weekly-staged-photos li {display:grid;gap:4px;justify-items:start;max-width:100%;padding:5px;border:1px solid #dce7e0;border-radius:6px;overflow-wrap:anywhere}
+    .weekly-staged-photos img {display:block;width:100px;height:76px;object-fit:contain;background:#eef6f1;border-radius:4px}
     .weekly-project-link {text-align:left}
     .weekly-participants {display:grid;gap:4px;overflow-wrap:anywhere}
     .weekly-subject-date {display:inline-flex;align-items:center;flex-wrap:wrap;gap:6px}
@@ -325,6 +422,7 @@
     .weekly-perimeters button[aria-pressed=true] {background:#155740;border-color:#155740;color:white}
     .weekly-export-button {display:inline-flex;align-items:center;justify-content:center;gap:8px;min-height:42px;padding:8px 13px;font:inherit;font-size:13px;font-weight:700;border:1px solid #acc6b7;border-radius:8px;background:white;color:#155740;cursor:pointer}
     .weekly-export-button:hover {background:#edf6f0}
+    .weekly-form .weekly-mail-editor textarea {min-height:180px}
     .weekly-export-button span {font-size:10px;border-radius:4px;padding:3px 4px;background:#e0efe6;letter-spacing:.05em}
     .weekly-perimeter-label {display:block;margin-top:4px}
     .weekly-overview .weekly-subject-card {padding:0;overflow:hidden;min-width:0}
@@ -432,6 +530,28 @@
     }
     return week;
   }
+  const isActionPending = action => action.completed !== true && action.notCompleted !== true;
+  const parisActionWeek = () => weekLabel(productionDateTime(new Date(), false).date);
+  function actionDueWeek(action) {
+    for (const value of [action.postponedToWeek, action.targetWeek]) {
+      try {
+        const week = parseActionWeek(value);
+        if (week) return week;
+      } catch { /* An invalid legacy week does not define an échéance. */ }
+    }
+    return '';
+  }
+  function completedActionWeek(action, dueWeek) {
+    const {date} = productionDateTime(action.completedAt, false);
+    // Older completed actions do not always have a recorded completion time.
+    return date ? {week:weekLabel(date), inferred:false} : {week:dueWeek, inferred:true};
+  }
+  function isActionLate(action, week = parisActionWeek()) {
+    const due = actionDueWeek(action);
+    return isActionPending(action) && Boolean(due && due < week);
+  }
+  const showsActionDelay = action => isActionLate(action) ||
+    (isActionPending(action) && action.delayed === true && !action.postponedToWeek);
   const today = () => {
     const date = new Date();
     date.setMinutes(date.getMinutes() - date.getTimezoneOffset());
@@ -466,6 +586,7 @@
     };
     return {
       ...copyProblem(source),
+      ...(source.unlinkedActions ? {unlinkedActions:structuredClone(source.unlinkedActions)} : {}),
       additionalProblems: (source.additionalProblems || []).map(problem => ({id: newId(), ...copyProblem(problem)}))
     };
   }
@@ -506,21 +627,28 @@
     });
   }
 
-  function editSubjectMeetingDate(project, meeting, week) {
+  function editSubjectMeetingDate(project, meeting, week = '') {
     const [start, end] = weekBounds(meeting.date);
+    const initialDate = meeting.date;
     showForm(`Modifier la date de réunion · ${escape(project.name)}`, `
-      <label>Date de réunion<input type="date" name="date" required value="${escape(meeting.date)}" min="${start}" max="${end}"></label>
-      <p class="sub">Semaine ${week} : du ${shortDate(start)} au ${shortDate(end)}.</p>`, form => {
+      <label>Date de réunion<input type="date" name="date" required value="${escape(initialDate)}"${week ? ` min="${start}" max="${end}"` : ''}></label>
+      ${week ? `<p class="sub">Semaine ${week} : du ${shortDate(start)} au ${shortDate(end)}.</p>` :
+        '<button type="button" class="link-btn" data-weekly-set-today>Aujourd’hui</button><p class="sub">La semaine du compte rendu suit la date choisie. Son contenu est conservé.</p>'}`, form => {
       const date = form.get('date');
-      if (weekLabel(date) !== week) throw new Error('Choisissez une date dans la semaine sélectionnée.');
+      const targetWeek = weekLabel(date);
+      if (targetWeek === '—') throw new Error('Choisissez une date valide.');
+      if (week && targetWeek !== week) throw new Error('Choisissez une date dans la semaine sélectionnée.');
       const current = findProject(project.id)?.meetings?.find(item => item.id === meeting.id);
-      if (!current || weekLabel(current.date) !== week) throw new Error('Ce compte rendu n’est plus disponible dans cette semaine.');
+      if (!current || current.date !== initialDate) throw new Error('Ce compte rendu a changé. Rouvrez l’éditeur pour réessayer.');
       const previousDate = current.date;
       if (date === previousDate) return;
       current.date = date;
       try { save(); }
       catch (error) { current.date = previousDate; throw error; }
     }, {success: 'Date de réunion mise à jour'});
+    dialog.querySelector('[data-weekly-set-today]')?.addEventListener('click', () => {
+      dialog.querySelector('[name="date"]').value = productionDateTime(new Date(), false).date;
+    });
   }
 
   function editWeek(week) {
@@ -576,7 +704,7 @@
       if (subject === 'new') { next = () => projectForm(null, false, date); return; }
       const project = findProject(subject);
       if (!project || weekSubjects(week).some(item => item.project.id === subject)) throw new Error('Ce sujet ne peut pas être ajouté à la semaine.');
-      next = () => meetingForm(project, null, '', date);
+      next = () => meetingForm(project, null, date);
     }, {submitLabel: 'Continuer', success: '', afterSave: () => next?.()});
   }
 
@@ -591,11 +719,8 @@
     ].join(' ')).includes(query));
     const navigation = `<nav class="weekly-perimeters" aria-label="Filtrer par périmètre">${[['', 'Tous les périmètres'], ...perimeters].map(([key, label]) =>
       `<button type="button" data-weekly-perimeter="${key}" aria-pressed="${key === activePerimeter}">${label}</button>`).join('')}</nav>`;
-    const weeks = [...weekDates().keys()].sort().reverse().map(week =>
-      `<option value="${escape(week)}"${week === selectedWeek ? ' selected' : ''}>${escape(week)}</option>`).join('');
     const toolbar = `<div class="card weekly-overview-toolbar">${navigation}<div class="weekly-project-heading-actions">
-      <label class="weekly-week-filter">Semaine <select data-weekly-filter-week><option value="">Toutes</option>${weeks}</select></label>
-      ${selectedWeek && canEdit() ? `<button type="button" class="relation-link" data-weekly-edit-week="${escape(selectedWeek)}">Modifier la semaine</button>` : ''}
+      ${canPrepareWeeklyMail() ? '<button type="button" class="weekly-export-button" data-weekly-email>Préparer un e-mail</button>' : ''}
       <button type="button" class="weekly-export-button" data-weekly-export aria-label="Exporter le compte rendu hebdomadaire en PDF"><span aria-hidden="true">PDF</span> Exporter le compte rendu</button></div></div>`;
     const matches = listedSubjects().filter(({project}) => matchesProject(project));
     if (!matches.length) {
@@ -637,7 +762,7 @@
     const name = currentMemberName;
     return projects().filter(project => roles.some(([key]) => isSamePerson(project[key], name)) ||
       (project.meetings || []).some(meeting => isSamePerson(meeting.attendees, name) ||
-        [meeting, ...(meeting.additionalProblems || [])].some(problem => actionsFor(problem).some(action => isSamePerson(actionActors(action), name)))));
+        meetingActions(meeting).some(({action}) => isSamePerson(actionActors(action), name))));
   }
 
   function personalWeeklyTopics() {
@@ -662,7 +787,7 @@
   }
 
   function mobilePersonalOverview() {
-    const date = today();
+    const date = productionDateTime(new Date(), false).date;
     const thisWeek = weekLabel(date);
     const later = new Date(date + 'T00:00:00Z');
     later.setUTCDate(later.getUTCDate() + 7);
@@ -673,27 +798,26 @@
     const personalActions = personalProjects.flatMap(project => {
       const latest = sortedMeetings(project)[0];
       if (!latest || !ownActor) return [];
-      return problemsForMeeting(latest).flatMap(problem => actionsFor(problem)
-        .filter(action => actionActors(action).some(name => personKey(name) === ownActor))
-        .map(action => {
-          let week = '';
-          try { week = parseActionWeek(action.targetWeek); } catch { /* Invalid legacy week: unplanned. */ }
-          return {project, problem, action, week};
-        }));
+      return meetingActions(latest)
+        .filter(({action}) => actionActors(action).some(name => personKey(name) === ownActor))
+        .map(({action, problem}) => {
+          return {project, problem, action, week:actionDueWeek(action)};
+        });
     });
     const current = personalActions.filter(entry => entry.week === thisWeek);
-    const done = current.filter(entry => entry.action.completed === true).length;
-    const next = personalActions.filter(entry => entry.week === nextWeek && entry.action.completed !== true).length;
-    const overdue = personalActions.filter(entry => entry.week && entry.week < thisWeek && entry.action.completed !== true)
+    const done = personalActions.filter(({action, week}) => action.completed === true &&
+      completedActionWeek(action, week).week === thisWeek).length;
+    const next = personalActions.filter(entry => entry.week === nextWeek && isActionPending(entry.action)).length;
+    const overdue = personalActions.filter(entry => isActionLate(entry.action, thisWeek))
       .sort((a, b) => a.week.localeCompare(b.week));
     const overdueRows = overdue.map(({project, problem, action, week}) =>
-      `<li><button type="button" class="link-btn" data-weekly-from-dashboard="${escape(project.id)}"><strong>${escape(action.text || 'Action à préciser')}</strong><small>${escape([week, project.name, problem.issues].filter(Boolean).join(' · '))}</small></button></li>`).join('');
+      `<li><button type="button" class="link-btn" data-weekly-from-dashboard="${escape(project.id)}"><strong>${escape(action.text || 'Action à préciser')}</strong><small>${escape([week, project.name, problem?.issues].filter(Boolean).join(' · '))}</small></button></li>`).join('');
     const count = (id, label, value, note = '') => `<div data-personal-count="${id}"><dt>${label}</dt><dd>${value}${note ? `<small>${note}</small>` : ''}</dd></div>`;
     return `<section class="card tm-personal-overview" aria-labelledby="tm-personal-name">
       <h2 id="tm-personal-name">${escape(currentMemberName)}</h2>
       <dl class="tm-personal-counts">
         ${count('projects', 'Projets suivis', personalProjects.length)}
-        ${count('current', 'À terminer cette semaine', current.length - done, thisWeek)}
+        ${count('current', 'À terminer cette semaine', current.filter(entry => isActionPending(entry.action)).length, thisWeek)}
         ${count('done', 'Terminées cette semaine', done, thisWeek)}
         ${count('next', 'À faire la semaine prochaine', next, nextWeek)}
       </dl>
@@ -703,7 +827,7 @@
   }
 
   function dashboardActionTimeline() {
-    const date = today();
+    const date = productionDateTime(new Date(), false).date;
     const thisWeek = weekLabel(date);
     const previousDate = new Date(`${date}T00:00:00Z`);
     previousDate.setUTCDate(previousDate.getUTCDate() - 7);
@@ -712,7 +836,7 @@
     const {items, people} = globalPlanningItems();
     if (ownActor) people.set(ownActor, currentMemberName);
     const current = dashboardActor === '' || people.has(dashboardActor) ? dashboardActor : ownActor;
-    const pending = items.filter(item => item.action && item.action.completed !== true && (!current || item.actors.has(current)));
+    const pending = items.filter(item => item.action && isActionPending(item.action) && (!current || item.actors.has(current)));
     const group = (title, week, status) => {
       const actions = pending.filter(item => item.week === week);
       const label = `${actions.length} action${actions.length === 1 ? '' : 's'} ${status}`;
@@ -737,9 +861,9 @@
     for (const project of projects()) {
       const meeting = sortedMeetings(project)[0];
       if (!meeting) continue;
-      for (const problem of problemsForMeeting(meeting)) {
+      for (const {problem, actions} of meetingActionGroups(meeting)) {
         const actors = new Set();
-        for (const action of actionsFor(problem)) {
+        for (const action of actions) {
           const actionActorKeys = new Set();
           for (const name of actionActors(action)) {
             const actor = personKey(name);
@@ -747,11 +871,9 @@
             actionActorKeys.add(actor);
             actors.add(actor);
           }
-          let week;
-          try { week = parseActionWeek(action.targetWeek); } catch { week = ''; }
-          items.push({type: 'actions', project, problem, action, week, actors: actionActorKeys});
+          items.push({type: 'actions', project, problem, action, week:actionDueWeek(action), actors: actionActorKeys});
         }
-        const date = problem.resolutionDueDate;
+        const date = problem?.resolutionDueDate;
         if (Number.isFinite(utcDay(date))) {
           items.push({type: 'problems', project, problem, week: weekLabel(date), actors});
         }
@@ -791,10 +913,11 @@
         return `<li><button type="button" class="weekly-global-item" data-weekly-from-dashboard="${escape(project.id)}" data-weekly-dashboard-subject><strong>${escape(project.name)}</strong><small>${subjectStates.get('blocked')} · ${escape(duration)}</small></button></li>`;
       }
       const done = action ? action.completed === true : problemStateLabel(problem.problemState) === 'Terminé';
-      const overdue = !action && !done && week && week < currentWeek;
+      const overdue = action ? showsActionDelay(action) : !done && week && week < currentWeek;
       const title = action ? action.text || 'Action à préciser' : problem.issues || 'Problème';
       const note = action
-        ? [project.name, actionActors(action).join(', ') || 'Non attribué', done ? 'Terminée' : 'À faire'].join(' · ')
+        ? [project.name, actionActors(action).join(', ') || 'Non attribué',
+          done ? 'Terminée' : action.notCompleted === true ? 'Non réalisée' : overdue ? 'Action retardée' : 'À faire'].join(' · ')
         : `${project.name} · ${done ? 'Résolu' : overdue ? 'En retard' : 'Résolution prévue'}`;
       const comment = action ? '' : String(problem.comment ?? '').trim();
       return `<li><button type="button" class="weekly-global-item" data-weekly-from-dashboard="${escape(project.id)}"${action ? '' : ' data-resolution'}${done ? ' data-done' : ''}${overdue ? ' data-overdue' : ''}${comment ? ` data-weekly-problem-comment="${escape(comment)}"` : ''}><strong>${escape(title)}</strong><small>${escape(note)}</small></button></li>`;
@@ -931,12 +1054,8 @@
           <label class="weekly-week-filter">Périmètre <select data-weekly-global-filter="perimeter">${scopes.map(([key, label]) => option(key, label, perimeter)).join('')}</select></label>
         </div>
       </div>
-      <div class="weekly-global-view-controls">
-        <div class="weekly-global-types" role="radiogroup" aria-label="Affichage">${[['list', 'Liste'], ['grid', 'Grille']].map(([key, label]) =>
-          `<label><input type="radio" name="weekly-global-layout" value="${key}" data-weekly-global-filter="layout"${key === layout ? ' checked' : ''}>${label}</label>`).join('')}</div>
-        <div class="weekly-global-types" role="radiogroup" aria-label="Type d’élément">${globalPlanningTypes.map(([key, label]) =>
-          `<label><input type="radio" name="weekly-global-type" value="${key}" data-weekly-global-filter="type"${key === type ? ' checked' : ''}>${label}</label>`).join('')}</div>
-      </div>
+      <div class="weekly-global-types" role="radiogroup" aria-label="Affichage">${[['list', 'Liste'], ['grid', 'Grille']].map(([key, label]) =>
+        `<label><input type="radio" name="weekly-global-layout" value="${key}" data-weekly-global-filter="layout"${key === layout ? ' checked' : ''}>${label}</label>`).join('')}</div>
       <p class="sub">Chaque semaine figure dans le mois de son jeudi.</p>
       ${calendarMarkup}
       ${unscheduled.length ? `<details class="weekly-global-unscheduled"><summary>${unscheduledLabel} (${unscheduled.length})</summary>${globalPlanningItemList(unscheduled)}</details>` : ''}
@@ -956,10 +1075,9 @@
   function openDashboardWeeklyItem(link) {
     if (!link || !['dashboard', 'mine'].includes(view)) return false;
     if (dialog.open) dialog.close();
-    selectedId = link.dataset.weeklyFromDashboard || null;
-    const project = findProject(selectedId);
+    const project = findProject(link.dataset.weeklyFromDashboard);
     const latest = project && !link.hasAttribute('data-weekly-dashboard-subject') ? sortedMeetings(project)[0] : null;
-    selectMeeting(latest);
+    openSubject(project, latest);
     selectedWeek = '';
     activePerimeter = '';
     view = 'reports';
@@ -967,36 +1085,192 @@
     return true;
   }
 
-  function reportMeeting(project, meeting) {
-    const problems = problemsForMeeting(meeting).map(problem => ({
-      title: problem.issues,
-      fields: meetingColumns.filter(([key]) => key !== 'issues').map(([key, label]) => ({
-        label, value: key === 'actions' ? actionsFor(problem).map((action, index) => `${index + 1}. ${action.text || '—'} · Acteurs : ${actionActors(action).join(', ') || 'Non attribué'}${action.targetWeek ? ` · Semaine cible : ${action.targetWeek}` : ''}`).join('\n') : [
-          problem[key] || key === 'problemState' ? fieldDisplay(problem, key) : '',
-          ...(problem[photoFields.get(key)] || []).filter(file => file.path && isWeeklyDocument(file)).map(file => `Fichier joint : ${file.name || 'Document'}`)
-        ].filter(Boolean).join('\n'),
-        photos: (problem[photoFields.get(key)] || []).filter(photo => photo.path && !isWeeklyDocument(photo))
-      }))
-    })).filter(problem => problem.title || problem.fields.some(field => field.value || field.photos.length));
-    return {subject: project.name, date: meetingLabel(meeting), attendees: meeting.attendees || [], problems};
+  const weeklyReportMeeting = (project, end) => sortedMeetings(project)
+    .find(item => Number.isFinite(utcDay(item.date)) && item.date <= end);
+
+  async function exportReport(perimeter, date, {includeAllSubjects = false, subjects = projects()} = {}) {
+    const week = weekLabel(date);
+    const [start, end] = weekBounds(date);
+    const nextMonday = new Date(`${start}T00:00:00Z`);
+    nextMonday.setUTCDate(nextMonday.getUTCDate() + 7);
+    const nextDate = nextMonday.toISOString().slice(0, 10);
+    const nextWeek = weekLabel(nextDate);
+    const nextPeriod = weekBounds(nextDate).map(shortDate).join(' au ');
+    const groups = exportGroups.filter(([key]) => !perimeter || perimeter === key)
+      .map(([key, label]) => ({key, label, subjects: []}));
+    const cloud = window.MoldCloud;
+    const userId = cloud?.getUserId?.();
+    const source = subjects.filter(project => !perimeter || project.perimeter === perimeter);
+    const selected = await Promise.all(source.map(async project => {
+      const meeting = weeklyReportMeeting(project, end);
+      const problems = meeting ? problemsForMeeting(meeting) : [];
+      const operations = operationFlowEntries(project);
+      const groups = openOperationFlowProblems(operations, meeting);
+      const schema = operations.map(({id, name, index}) => ({
+        label: operationFlowLabel(index), name,
+        openProblems: (groups.get(id) || []).map(({index}) => discussionNumber(index))
+      }));
+      const conclusions = problems.flatMap((problem, index) => {
+        const conclusion = String(problem.comment ?? '').trim();
+        return conclusion ? [{number: discussionNumber(index), title: problem.issues || 'Sans intitulé',
+          resolved: problemStateLabel(problem.problemState) === 'Terminé', conclusion}] : [];
+      });
+      let completedCount = 0;
+      let completedByTargetCount = 0;
+      const pendingActions = (meeting ? meetingActions(meeting) : []).flatMap(({action}) => {
+        const targetWeek = actionDueWeek(action);
+        if (action.completed === true) {
+          const completion = completedActionWeek(action, targetWeek);
+          if (completion.week === week) {
+            completedCount++;
+            if (completion.inferred) completedByTargetCount++;
+          }
+          return [];
+        }
+        const text = action.text || 'Action à préciser';
+        return [{actor: actionActors(action).join(', ') || 'Non attribué', subject: project.name,
+          action:action.notCompleted === true ? `${text} (Non réalisée)` : text, targetWeek, notCompleted:action.notCompleted === true}];
+      });
+      const history = cloud?.enabled && userId
+        ? await cloud.listWeeklyProductionReadings(project.id).catch(() => { throw new Error(`Impossible de charger les relevés de production du sujet « ${project.name} ». Réessayez.`); })
+        : actualProductionByProject.get(project.id) || [];
+      const readings = history.map(reading => {
+        const {date, time} = productionDateTime(reading.recordedAt);
+        return [reading.reference || '—', `${Number(reading.quantity).toLocaleString('fr-FR')} pièces`, [date && shortDate(date), time].filter(Boolean).join(' · ') || '—'];
+      });
+      return {perimeter: project.perimeter, name: project.name, date: meeting ? meetingLabel(meeting) : '', schema, conclusions, readings,
+        pendingActions, completedCount, completedByTargetCount};
+    }));
+    if (userId && cloud.getUserId() !== userId) throw new Error('Votre session a changé. Relancez l’export.');
+    for (const subject of selected) {
+      if (!includeAllSubjects && !subject.schema.length && !subject.conclusions.length && !subject.readings.length) continue;
+      (groups.find(group => group.key === subject.perimeter) || groups.at(-1))?.subjects.push(subject);
+    }
+    const pending = selected.flatMap(subject => subject.pendingActions);
+    const compareActors = (a, b) => a.actor.localeCompare(b.actor, 'fr') || a.subject.localeCompare(b.subject, 'fr');
+    const actions = pending.filter(item => item.targetWeek === nextWeek && !item.notCompleted).sort(compareActors)
+      .map(({actor, subject, action}) => ({actor, subject, action}));
+    const remainingThisWeek = pending.filter(item => item.targetWeek === week).sort(compareActors);
+    const completedCount = selected.reduce((total, item) => total + item.completedCount, 0);
+    const completedByTargetCount = selected.reduce((total, item) => total + item.completedByTargetCount, 0);
+    return {week, scope:perimeters.get(perimeter) || 'Tous les périmètres',
+      nextWeek, nextPeriod, actions, remainingThisWeek, completedCount, completedByTargetCount, groups:groups.filter(group => group.subjects.length)};
   }
 
-  function exportReport(week) {
-    const groups = exportGroups.map(([key, label]) => ({key, label, meetings: []}));
-    for (const project of projects()) {
-      const group = groups.find(item => item.key === project.perimeter) || groups.at(-1);
-      for (const meeting of sortedMeetings(project)) {
-        if (weekLabel(meeting.date) === week) group.meetings.push(reportMeeting(project, meeting));
+  function canPrepareWeeklyMail() {
+    const cloud = window.MoldCloud;
+    return cloud?.enabled && cloud.getRole() === 'admin' && !!cloud.getUserId();
+  }
+
+  async function weeklyMailRecipients(subjects, date) {
+    const cloud = window.MoldCloud;
+    const [, end] = weekBounds(date);
+    const participants = subjects.flatMap(project => {
+      const meeting = weeklyReportMeeting(project, end);
+      return [...roles.map(([key]) => project[key]), ...(meeting?.attendees || []),
+        ...(meeting ? meetingActions(meeting).flatMap(({action}) => actionActors(action)) : [])];
+    });
+    const names = new Map(participants.map(name => [personKey(name), String(name ?? '').trim()]).filter(([key]) => key));
+    if (!names.size) return {recipients:[], unavailable:[]};
+    const matchesByName = new Map();
+    for (const member of await cloud.listActiveMembers()) {
+      const key = personKey(member.display_name);
+      if (!names.has(key)) continue;
+      if (!matchesByName.has(key)) matchesByName.set(key, new Set());
+      matchesByName.get(key).add(member.user_id);
+    }
+    const uniqueId = key => matchesByName.get(key)?.size === 1 ? [...matchesByName.get(key)][0] : null;
+    const ids = [...names.keys()].map(uniqueId).filter(Boolean);
+    const addresses = new Map((await cloud.listWeeklyMailAddresses(ids)).map(item => [item.user_id, String(item.email || '').trim()]));
+    const recipients = [];
+    const unavailable = [];
+    const seen = new Set();
+    for (const [key, name] of names) {
+      const email = addresses.get(uniqueId(key)) || '';
+      if (!window.WeeklyReportEmail.validAddress(email)) unavailable.push(name);
+      else if (!seen.has(email.toLowerCase())) {
+        seen.add(email.toLowerCase());
+        recipients.push({name, email});
       }
     }
-    return {week, groups};
+    return {recipients, unavailable};
+  }
+
+  function showWeeklyMail() {
+    if (!canPrepareWeeklyMail() || dialog.open) return;
+    const cloud = window.MoldCloud;
+    const userId = cloud.getUserId();
+    const date = productionDateTime(new Date(), false).date;
+    const scopes = [['', 'Tous les périmètres'], ['creil', 'Creil'], ['viry', 'Viry']];
+    const subjectList = perimeter => projects().filter(project => !perimeter || project.perimeter === perimeter);
+    let draft;
+    showForm('Préparer un e-mail', `<label>Périmètre<select name="perimeter">
+      ${scopes.map(([key,label]) => `<option value="${key}"${activePerimeter === key ? ' selected' : ''}>${label}</option>`).join('')}
+      </select></label><p class="sub" data-weekly-mail-subject-count aria-live="polite"></p>
+      <p class="sub">Un seul compte rendu PDF et un seul brouillon pour le périmètre sélectionné.</p>`, async form => {
+      const perimeter = form.get('perimeter');
+      if (!scopes.some(([key]) => key === perimeter)) throw new Error('Choisissez un périmètre.');
+      const subjects = structuredClone(subjectList(perimeter));
+      if (!subjects.length) throw new Error('Aucun sujet dans ce périmètre.');
+      if (!canPrepareWeeklyMail() || cloud.getUserId() !== userId) throw new Error('Votre session a changé. Relancez la préparation.');
+      const from = String(cloud.getMember()?.email || cloud.getUserEmail()).trim();
+      if (!window.WeeklyReportEmail.validAddress(from)) throw new Error('Aucune adresse d’expéditeur valide pour votre compte.');
+      const contacts = await weeklyMailRecipients(subjects, date);
+      if (!canPrepareWeeklyMail() || cloud.getUserId() !== userId) throw new Error('Votre session a changé. Relancez la préparation.');
+      if (!contacts.recipients.length) throw new Error('Aucun intervenant de ce périmètre n’a d’adresse e-mail disponible.');
+      const report = await exportReport(perimeter, date, {includeAllSubjects:true, subjects});
+      if (!canPrepareWeeklyMail() || cloud.getUserId() !== userId) throw new Error('Votre session a changé. Relancez la préparation.');
+      draft = {report, from, ...contacts};
+    }, {readOnly:true, submitLabel:'Continuer', success:'', lockDuringSave:true, afterSave:() => editWeeklyMail(draft, userId)});
+    const chooser = dialog.querySelector('form');
+    const scope = chooser.elements.namedItem('perimeter');
+    const summary = chooser.querySelector('[data-weekly-mail-subject-count]');
+    const updateSubjects = () => {
+      const count = subjectList(scope.value).length;
+      summary.textContent = count > 1 ? `${count} sujets inclus dans le compte rendu.`
+        : count === 1 ? '1 sujet inclus dans le compte rendu.' : 'Aucun sujet dans ce périmètre.';
+    };
+    scope.addEventListener('change', updateSubjects);
+    updateSubjects();
+  }
+
+  function editWeeklyMail({report, from, recipients, unavailable}, userId) {
+    const email = window.WeeklyReportEmail;
+    const name = report.scope;
+    const stem = `Compte-rendu-${report.week}-${email.safeFilename(name).slice(0, 60)}`;
+    const pdfName = `${stem}.pdf`;
+    const body = 'Bonjour,\n\nVeuillez trouver ci-joint le compte rendu de cette semaine ainsi que le planning prévisionnel des actions pour la semaine prochaine.\n\nCordialement,';
+    showForm('Brouillon du compte rendu', `<div class="weekly-mail-editor weekly-stack">
+      <p class="sub">Expéditeur : ${escape(from)}. Aucun e-mail ne sera envoyé depuis ToolManager.</p>
+      <p class="sub">Tous les destinataires cochés recevront le PDF complet : ${escape(name)}.</p>
+      <fieldset><legend>Destinataires</legend><div class="weekly-options">${recipients.map(({name, email}) =>
+        checklistOption('recipient', email, `${name} · ${email}`, true)).join('')}</div>
+        ${unavailable.length ? `<p class="sub">Adresse indisponible : ${escape(unavailable.join(', '))}.</p>` : ''}</fieldset>
+      <label>Objet<input name="subject" required maxlength="250" value="${escape(`Compte rendu ${report.week} - ${name}`.slice(0, 250))}"></label>
+      <label>Message<textarea name="message" required>${escape(body)}</textarea></label>
+      <p class="sub">PDF joint automatiquement : <strong>${escape(pdfName)}</strong></p>
+      <label>Ajouter des pièces jointes<input type="file" name="extraAttachments" multiple></label>
+      <p class="sub">Ouvrez le fichier .eml téléchargé dans Thunderbird pour vérifier et envoyer le message.</p>
+    </div>`, async form => {
+      const sessionMatches = () => canPrepareWeeklyMail() && window.MoldCloud.getUserId() === userId;
+      if (!sessionMatches()) throw new Error('Votre session a changé. Relancez la préparation.');
+      const allowed = new Set(recipients.map(item => item.email));
+      const selected = [...new Set(form.getAll('recipient'))];
+      if (!selected.length || selected.some(value => !allowed.has(value))) throw new Error('Sélectionnez au moins un destinataire de ce périmètre.');
+      const subject = String(form.get('subject') || '').trim();
+      const message = String(form.get('message') || '').trim();
+      if (!subject || !message) throw new Error('Renseignez l’objet et le message.');
+      const pdf = new File([await window.WeeklyReportPdf.build(report)], pdfName, {type:'application/pdf'});
+      const attachments = [pdf, ...form.getAll('extraAttachments').filter(file => file.name)];
+      const blob = await email.build({from, recipients:selected, subject, body:message, attachments});
+      if (!sessionMatches()) throw new Error('Votre session a changé. Relancez la préparation.');
+      email.download(blob, stem);
+    }, {readOnly:true, submitLabel:'Télécharger le brouillon', success:'Brouillon téléchargé', lockDuringSave:true});
   }
 
   function projectReportSection(project) {
     const files = (project.reportDocuments || []).filter(file => file?.path);
-    return `<section class="weekly-role-summary" aria-label="Rapports du projet">
-      <div class="card-head weekly-project-heading"><h4>Rapports du projet</h4>${canManageProjectReports() ? '<button type="button" class="weekly-export-button" data-weekly-add-project-report>＋ Ajouter des documents</button>' : ''}</div>
-      ${files.length ? `<ul class="weekly-report-files">${files.map(file => {
+    const body = files.length ? `<ul class="weekly-report-files">${files.map(file => {
         const name = escape(file.name || 'Document');
         const path = escape(file.path);
         const previewable = ['PDF', 'PPTX', 'DOCX'].includes(window.ToolDocumentViewer?.fileIcon(file));
@@ -1006,8 +1280,9 @@
         const deleting = pendingProjectReportDeletes.has(file.path);
         const remove = canManageProjectReports() ? `<button type="button" class="relation-link weekly-report-delete" data-weekly-delete-report="${path}" aria-label="Supprimer ${name}"${deleting ? ' disabled' : ''}>${deleting ? 'Suppression…' : 'Supprimer'}</button>` : '';
         return `<li>${filename}<div class="weekly-report-file-actions"><a class="weekly-document-link" data-weekly-document="${path}" data-weekly-document-name="${name}" target="_blank" rel="noopener noreferrer" aria-label="Télécharger ${name}">Télécharger</a>${remove}</div></li>`;
-      }).join('')}</ul>` : '<p class="sub">Aucun rapport ajouté à ce projet.</p>'}
-    </section>`;
+      }).join('')}</ul>` : '<p class="sub">Aucun rapport ajouté à ce projet.</p>';
+    const headerAction = canManageProjectReports() ? '<button type="button" class="weekly-export-button" data-weekly-add-project-report>＋ Ajouter des documents</button>' : '';
+    return collapsibleWeeklySection(project.id, 'reports', 'Rapports du projet', body, {headerAction, count:files.length});
   }
 
   async function deleteProjectReport(projectId, path, button) {
@@ -1067,18 +1342,12 @@
   }
 
   function showWeeklyExport() {
-    const datesByWeek = weekDates();
-    const todayDate = today();
-    if (!datesByWeek.has(weekLabel(todayDate))) datesByWeek.set(weekLabel(todayDate), todayDate);
-    const choices = [...datesByWeek.keys()].sort().reverse().map(week => {
-      const [start, end] = weekBounds(datesByWeek.get(week));
-      return `<option value="${week}"${selectedWeek === week ? ' selected' : ''}>${week} · ${shortDate(start)} au ${shortDate(end)}</option>`;
-    }).join('');
-    showForm('Exporter le compte rendu hebdomadaire', `<label>Semaine à exporter<select name="week" required>${choices}</select></label>`, async form => {
-      const week = form.get('week');
-      if (!datesByWeek.has(week)) throw new Error('Sélectionnez une semaine.');
-      await window.WeeklyReportPdf.download(exportReport(week), path => window.MoldCloud?.pannePhotoUrl?.(path));
-    }, {readOnly: true, submitLabel: 'Télécharger le PDF', success: 'PDF téléchargé'});
+    const perimeter = activePerimeter;
+    const date = productionDateTime(new Date(), false).date;
+    showForm('Exporter le compte rendu hebdomadaire',
+      `<p><strong>Périmètre :</strong> ${escape(perimeters.get(perimeter) || 'Tous les périmètres')}</p><p class="sub">Le PDF reprend le dernier compte rendu disponible de chaque sujet et les actions prévues pour la semaine prochaine.</p>`,
+      async () => window.WeeklyReportPdf.download(await exportReport(perimeter, date)),
+      {readOnly:true, submitLabel:'Télécharger le PDF', success:'PDF téléchargé', lockDuringSave:true});
   }
 
   const euroCurrency = new Intl.NumberFormat('fr-FR', {style: 'currency', currency: 'EUR'});
@@ -1088,12 +1357,12 @@
     const expenses = project.expenses || [];
     const total = expenses.reduce((sum, expense) => sum + (expense.amountCents ?? 0), 0);
     const editable = canEdit();
-    return `<section class="weekly-role-summary" aria-label="Dépenses du projet"><div class="card-head"><div><h4>Dépenses du projet</h4>
-      <span class="sub">Total saisi : <strong>${euroMoney(total)}</strong> · Hors montants des achats liés</span></div>
-      ${editable ? '<button type="button" class="link-btn" data-weekly-expense>＋ Ajouter une dépense</button>' : ''}</div>
+    const body = `<p class="sub">Total saisi : <strong>${euroMoney(total)}</strong> · Hors montants des achats liés</p>
       ${expenses.length ? `<ul class="weekly-expense-list">${expenses.map(expense => `<li><div><strong>${escape(expense.label || 'Dépense')} · ${expense.amountCents == null ? 'Montant non renseigné' : euroMoney(expense.amountCents)}</strong>
         ${expense.purchases?.length ? `<div>${linkedRecords(expense.purchases, data.purchases, 'purchase-link', purchaseLabel)}</div>` : ''}</div>
-        ${editable ? `<div class="weekly-expense-actions"><button type="button" class="relation-link" data-weekly-expense="${escape(expense.id)}">Modifier</button><button type="button" class="relation-link weekly-remove-expense" data-weekly-remove-expense="${escape(expense.id)}">Supprimer</button></div>` : ''}</li>`).join('')}</ul>` : '<p class="sub">Aucune dépense enregistrée.</p>'}</section>`;
+        ${editable ? `<div class="weekly-expense-actions"><button type="button" class="relation-link" data-weekly-expense="${escape(expense.id)}">Modifier</button><button type="button" class="relation-link weekly-remove-expense" data-weekly-remove-expense="${escape(expense.id)}">Supprimer</button></div>` : ''}</li>`).join('')}</ul>` : '<p class="sub">Aucune dépense enregistrée.</p>'}`;
+    const headerAction = editable ? '<button type="button" class="link-btn" data-weekly-expense>＋ Ajouter une dépense</button>' : '';
+    return collapsibleWeeklySection(project.id, 'expenses', 'Dépenses du projet', body, {headerAction});
   }
 
   function expenseForm(project, expenseId) {
@@ -1134,24 +1403,187 @@
   }
 
   function detail(project) {
+    const headerAction = canEdit() ? '<button type="button" class="primary-btn" data-weekly-add-meeting>＋ Ajouter un compte rendu</button>' : '';
     return `<div class="weekly-stack">
       <div><button type="button" class="back-btn" data-weekly-back>← Retour aux sujets</button></div>
-      <section class="card weekly-stack"><div class="card-head weekly-project-heading"><h3>${escape(project.name)}</h3>${canEdit() ? '<button type="button" class="relation-link" data-weekly-edit>Modifier le projet</button>' : ''}</div>
+      <section class="card weekly-stack weekly-meeting-card"><div class="card-head weekly-project-heading"><h3>${escape(project.name)}</h3>${canEdit() ? '<button type="button" class="relation-link" data-weekly-edit>Modifier le projet</button>' : ''}</div>
         <p class="sub">${perimeters.get(project.perimeter) || 'Périmètre à renseigner'}</p>
         ${projectReportSection(project)}
+        ${journalMarkup(project)}
         ${roleSummary(project)}
-        ${projectRequirements(project)}
-        ${subjectRelations(project)}
+        ${projectProductionMarkup(project)}
+        ${operationFlowMarkup(project)}
+        ${collapsibleWeeklySection(project.id, 'relations', 'Fiches associées', subjectRelations(project))}
         ${expenseSection(project)}
+        ${collapsibleWeeklySection(project.id, 'meetings', 'Comptes rendus de réunion', meetingTable(project), {headerAction})}
+        ${projectConclusionSection(project)}
       </section>
-      <section class="card weekly-stack"><div class="card-head"><h3>Comptes rendus de réunion</h3>${canEdit() ? '<button type="button" class="primary-btn" data-weekly-add-meeting>＋ Ajouter un compte rendu</button>' : ''}</div>
-        ${meetingTable(project)}
-      </section></div>`;
+      </div>`;
+  }
+
+  function projectConclusionSection(project) {
+    const summary = project.projectConclusion;
+    const body = summary?.text
+      ? `<p class="weekly-project-conclusion">${escape(summary.text)}</p>${conclusionTimestamp(summary.updatedAt)}`
+      : '<p class="sub">Aucune conclusion rédigée pour ce projet.</p>';
+    const headerAction = canEdit() ? `<button type="button" class="link-btn" data-weekly-edit-conclusion>${summary?.text ? 'Modifier' : 'Rédiger'} la conclusion</button>` : '';
+    return collapsibleWeeklySection(project.id, 'conclusion', 'Conclusion', body, {headerAction});
+  }
+
+  function editProjectConclusion(project) {
+    if (!canEdit() || dialog.open) return;
+    const initial = project.projectConclusion;
+    showForm('Conclusion du projet', `<label class="weekly-large-editor">Bilan du projet
+      <textarea name="projectConclusion" autofocus placeholder="Résultats obtenus, difficultés rencontrées et prochaines étapes…">${escape(initial?.text)}</textarea></label>`, fields => {
+      const current = findProject(project.id);
+      if (!current) throw new Error('Ce projet est introuvable.');
+      const previous = current.projectConclusion;
+      if (previous?.updatedAt !== initial?.updatedAt || previous?.text !== initial?.text) {
+        throw new Error('La conclusion a changé. Copiez votre texte et rouvrez la conclusion avant de la modifier.');
+      }
+      const text = fields.get('projectConclusion').trim();
+      if (text === (previous?.text || '')) return;
+      if (text) current.projectConclusion = {text, updatedAt:new Date().toISOString()};
+      else delete current.projectConclusion;
+      try { save(); }
+      catch (error) {
+        if (previous === undefined) delete current.projectConclusion;
+        else current.projectConclusion = previous;
+        throw error;
+      }
+    });
   }
 
   function roleSummary(project) {
-    return `<section class="weekly-role-summary" aria-label="Rôles et responsabilités"><div class="card-head"><h4>Rôles et responsabilités</h4>${canEdit() ? '<button type="button" class="link-btn" data-weekly-edit>Modifier les rôles</button>' : ''}</div>
-      <dl class="weekly-fields">${roles.map(([key, label, defaultWork]) => `<div><dt>${label}</dt><dd>${escape(project[key] || 'Non attribué')}<span class="sub">${escape(project.roleResponsibilities?.[key] || defaultWork)}</span></dd></div>`).join('')}</dl></section>`;
+    const body = `<dl class="weekly-fields">${roles.map(([key, label, defaultWork]) => `<div><dt>${label}</dt><dd>${escape(project[key] || 'Non attribué')}<span class="sub">${escape(project.roleResponsibilities?.[key] || defaultWork)}</span></dd></div>`).join('')}</dl>`;
+    const headerAction = canEdit() ? '<button type="button" class="link-btn" data-weekly-edit>Modifier les rôles</button>' : '';
+    return collapsibleWeeklySection(project.id, 'roles', 'Rôles et responsabilités', body, {headerAction});
+  }
+
+  const projectJournal = project => Array.isArray(project?.journalEntries) ? project.journalEntries : [];
+
+  function journalMarkup(project) {
+    const entries = [...projectJournal(project)].sort((a, b) => b.date.localeCompare(a.date) ||
+      String(b.createdAt || '').localeCompare(String(a.createdAt || '')));
+    const editable = canEdit();
+    const body = entries.length ? `<ul class="weekly-journal-list">${entries.map(entry => {
+        const photos = (entry.photos || []).filter(file => file?.path);
+        return `<li class="weekly-journal-entry" data-weekly-journal-entry>
+          <div class="weekly-journal-entry-head"><div><time datetime="${escape(entry.date)}">${escape(shortDate(entry.date))}</time>
+          ${entry.author ? `<span class="sub">${escape(entry.author)}</span>` : ''}</div>
+          ${editable ? `<button type="button" class="link-btn" data-weekly-edit-journal="${escape(entry.id)}">Modifier l’entrée</button>` : ''}</div>
+          ${entry.text ? `<p class="weekly-journal-text">${escape(entry.text)}</p>` : ''}
+          ${photos.length ? `<div class="weekly-photos">${photos.map(file => {
+            const name = escape(file.name || 'Photo');
+            return `<div class="weekly-photo-item"><a data-weekly-photo="${escape(file.path)}" target="_blank" rel="noopener noreferrer" aria-label="Ouvrir ${name}"><span>${name}</span></a></div>`;
+          }).join('')}</div>` : ''}</li>`;
+      }).join('')}</ul>` : '<p class="sub">Aucune entrée dans le journal.</p>';
+    const headerAction = editable ? '<button type="button" class="link-btn" data-weekly-add-journal>＋ Ajouter une entrée</button>' : '';
+    return collapsibleWeeklySection(project.id, 'journal', 'Journal du projet', body, {headerAction, count:entries.length});
+  }
+
+  function editJournalEntry(project, entryId) {
+    if (!canEdit() || dialog.open || project.id !== selectedId) return;
+    const inline = content.querySelector('.weekly-cell-form [data-weekly-field-input]');
+    if (inline) { inline.focus(); return; }
+    const cloud = window.MoldCloud;
+    const userId = cloud?.getUserId?.();
+    const canAttach = !!cloud?.canManageAttachments?.();
+    const entry = projectJournal(project).find(item => item.id === entryId);
+    if (entryId && !entry) return;
+    const entrySnapshot = JSON.stringify(entry);
+    const entryKey = entry?.id || newId();
+    const staged = [];
+    showForm(entry ? 'Modifier l’entrée du journal' : 'Ajouter une entrée au journal', `
+      <label>Date<input type="date" name="journalDate" required value="${escape(entry?.date || productionDateTime(new Date(), false).date)}"></label>
+      <label for="weekly-journal-text">Que s’est-il passé ?</label>
+      <div class="weekly-large-editor weekly-journal-composer">
+        <textarea id="weekly-journal-text" name="journalText" maxlength="8000"${canAttach ? ' aria-describedby="weekly-journal-paste-help" placeholder="Écrivez ici ou collez une image…"' : ''}>${escape(entry?.text)}</textarea>
+        ${canAttach ? '<ul class="weekly-staged-photos" aria-live="polite" hidden></ul>' : ''}
+      </div>
+      ${canAttach ? `<p class="sub" id="weekly-journal-paste-help">Collez une image directement ici (Ctrl+V / ⌘+V). JPG, PNG ou WebP, 3 Mo par photo, 8 photos par entrée.</p>
+        <p class="weekly-error" data-weekly-journal-error role="status" hidden></p>` : ''}`, async form => {
+      const date = String(form.get('journalDate') || '');
+      const text = String(form.get('journalText') || '').trim();
+      if (!Number.isFinite(utcDay(date))) throw new Error('Choisissez une date valide.');
+      if (text.length > 8000) throw new Error('Le texte ne peut pas dépasser 8 000 caractères.');
+      if (!text && !staged.length && !entry?.photos?.length) throw new Error('Écrivez une note ou ajoutez une photo.');
+      const uploadKey = `journal:${entryKey}`;
+      const currentProject = () => {
+        const current = findProject(project.id);
+        if (!canEdit() || cloud?.getUserId?.() !== userId || !current) throw new Error('Ce projet ne peut plus être modifié.');
+        if (entry && JSON.stringify(projectJournal(current).find(item => item.id === entry.id)) !== entrySnapshot) {
+          throw new Error('Cette entrée a changé. Rouvrez l’éditeur pour réessayer.');
+        }
+        return current;
+      };
+      currentProject();
+      if (staged.length && !cloud?.canManageAttachments?.()) throw new Error('Vous ne pouvez plus joindre de photos.');
+      const uploaded = [];
+      pendingPhotoUploads.add(uploadKey);
+      try {
+        for (const file of staged) uploaded.push(await cloud.uploadPannePhoto(`journal-${project.id}-${entryKey}-${newId()}`, file));
+        const current = currentProject();
+        const previous = current.journalEntries;
+        const now = new Date().toISOString();
+        const updated = {id:entryKey, date, text, author:entry?.author || window.MoldCloud?.getMember?.()?.display_name || '',
+          createdAt:entry?.createdAt || now, updatedAt:now, photos:[...(entry?.photos || []), ...uploaded]};
+        current.journalEntries = entry ? projectJournal(current).map(item => item.id === entry.id ? updated : item)
+          : [...projectJournal(current), updated];
+        try { save(); }
+        catch (error) {
+          if (previous === undefined) delete current.journalEntries;
+          else current.journalEntries = previous;
+          throw error;
+        }
+      } catch (error) {
+        if (cloud?.getUserId?.() === userId) await Promise.allSettled(uploaded.map(file => cloud.removePannePhoto(file.path)));
+        throw error;
+      } finally {
+        pendingPhotoUploads.delete(uploadKey);
+      }
+    }, {lockDuringSave:true, success: 'Entrée du journal enregistrée'});
+    const editor = dialog.querySelector('[name="journalText"]');
+    if (canAttach) bindPhotoPaste(editor, staged, () => entry?.photos?.length || 0);
+    editor.focus();
+  }
+
+  function bindPhotoPaste(editor, staged, savedCount) {
+    const form = editor.form;
+    const list = form.querySelector('.weekly-staged-photos');
+    const error = form.querySelector('.weekly-error[role=status]');
+    const busy = () => form.querySelector('[type=submit]').disabled;
+    editor.addEventListener('paste', event => {
+      const files = weeklyClipboardImages(event);
+      if (!files.length) return;
+      event.preventDefault();
+      if (busy()) return;
+      const invalid = files.some(file => !file.size || !photoTypes.includes(file.type) || file.size > 3 * 1024 * 1024);
+      const tooMany = savedCount() + staged.length + files.length > 8;
+      error.hidden = !invalid && !tooMany;
+      error.textContent = invalid ? 'Choisissez des images JPG, PNG ou WebP de 3 Mo maximum.' : tooMany ? '8 photos au maximum.' : '';
+      if (invalid || tooMany) return;
+      for (const file of files) {
+        staged.push(file);
+        const name = escape(file.name || 'Image collée');
+        const item = document.createElement('li');
+        item.innerHTML = `<img alt="Aperçu : ${name}"><span>${name}</span><button type="button" class="link-btn" aria-label="Retirer ${name}">Retirer</button>`;
+        const image = item.querySelector('img');
+        const url = URL.createObjectURL(file);
+        image.onload = image.onerror = () => URL.revokeObjectURL(url);
+        image.src = url;
+        item.querySelector('button').onclick = () => {
+          if (busy()) return;
+          staged.splice([...list.children].indexOf(item), 1);
+          item.remove();
+          list.hidden = !staged.length;
+          error.hidden = true;
+          editor.focus();
+        };
+        list.append(item);
+      }
+      list.hidden = false;
+    });
   }
 
   function canEditRequirements(project) {
@@ -1226,34 +1658,153 @@
     const readings = actualProductionByProject.get(project.id) || [];
     const editable = canEditActualProduction(project);
     const pilot = project.pilot?.trim();
-    return `<div class="weekly-actual-production">
-      <div class="card-head"><div><h5>Suivi de production</h5><span class="weekly-requirements-assignee">À renseigner par : ${pilot ? escape(pilot) + ' (pilote production)' : 'Pilote production'}</span></div>
+    return `<section class="weekly-actual-production" aria-labelledby="weekly-actual-production-heading">
+      <div class="card-head weekly-production-subhead"><div><h5 id="weekly-actual-production-heading">Relevés de production</h5><span class="weekly-requirements-assignee">À renseigner par : ${pilot ? escape(pilot) + ' (pilote production)' : 'Pilote production'}</span></div>
       ${editable ? '<button type="button" class="link-btn" data-weekly-edit-production>＋ Ajouter un relevé</button>' : ''}</div>
-      <div class="weekly-production-history">${productionHistoryMarkup(readings, editable)}</div>
-    </div>`;
+      <div class="weekly-production-table-wrap" data-weekly-production-history>${productionHistoryMarkup(readings, editable)}</div>
+    </section>`;
   }
 
-  function requirementValues({deadline, quantity, projectAmountCents}) {
-    return [
-      deadline ? `<time datetime="${escape(deadline)}">${escape(shortDate(deadline))}</time>` : '—',
-      quantity == null ? '—' : Number(quantity).toLocaleString('fr-FR') + ' pièces',
-      projectAmountCents == null ? '—' : euroMoney(projectAmountCents)
-    ];
-  }
-
-  function projectRequirements(project) {
-    const [deadline, quantity, amount] = requirementValues(sharedRequirements.get(project.id) || project.productionTargets || {});
+  function projectProductionMarkup(project) {
     const editable = canEditRequirements(project);
     const lead = project.projectLead?.trim();
-    const edit = field => editable ? ` data-weekly-requirement-field="${field}" tabindex="0" title="Double-cliquez ou appuyez sur Entrée pour modifier"` : '';
-    return `<section class="weekly-role-summary weekly-project-requirements" aria-labelledby="weekly-project-requirements-heading">
-    <div class="card-head"><div><h4 id="weekly-project-requirements-heading">Exigences du projet</h4><span class="weekly-requirements-assignee">À renseigner par : ${lead ? escape(lead) + ' (chef de projet)' : 'Chef de projet'}</span></div>
+    const body = `<div class="card-head weekly-production-subhead"><div><h5>Objectifs du projet</h5><span class="weekly-requirements-assignee">À renseigner par : ${lead ? escape(lead) + ' (chef de projet)' : 'Chef de projet'}</span></div>
       ${editable ? '<button type="button" class="link-btn" data-weekly-edit-requirements>Modifier les exigences</button>' : ''}</div>
-    <ul class="weekly-project-targets">
-      <li${edit('productionDeadline')}><span>Date limite de production</span><strong>${deadline}</strong></li>
-      <li${edit('productionQuantity')}><span>Quantité à produire</span><strong>${quantity}</strong></li>
-      <li${edit('projectAmount')}><span>Montant prévisionnel de l’outillage</span><strong>${amount}</strong></li>
-    </ul>${actualProductionMarkup(project)}</section>`;
+    <section class="weekly-reference-orders" aria-labelledby="weekly-reference-orders-heading">${referenceOrdersMarkup(project)}</section>${actualProductionMarkup(project)}`;
+    return collapsibleWeeklySection(project.id, 'production', 'Production', body);
+  }
+
+  function referenceOrdersMarkup(project) {
+    const state = referenceOrdersByProject.get(project.id);
+    const editable = Boolean(state?.rows && canEditRequirements(project));
+    const title = `<div class="card-head weekly-production-subhead"><h5 id="weekly-reference-orders-heading">Commandes par référence</h5>
+      ${editable ? '<button type="button" class="link-btn" data-weekly-add-reference-order>＋ Ajouter une référence</button>' : ''}</div>`;
+    if (!window.MoldCloud?.enabled) return `${title}<p class="sub">La connexion au serveur est nécessaire pour consulter les commandes.</p>`;
+    if (!state?.rows) return `${title}<p class="sub" role="status">${state?.error ? escape(state.error) : 'Chargement des commandes…'}</p>`;
+    if (!state.rows.length) return `${title}<p class="sub">Aucune commande par référence enregistrée.</p>`;
+    const produced = latestProductionQuantities(actualProductionByProject.get(project.id) || []);
+    return `${title}<div class="weekly-production-table-wrap"><table aria-label="Commandes par référence">
+      <thead><tr><th scope="col">Référence</th><th scope="col">Quantité commandée</th><th scope="col">Date de livraison</th><th scope="col" title="Quantité du dernier relevé de cette référence">Déjà fabriqué</th><th scope="col">Commentaire</th>${editable ? '<th scope="col">Actions</th>' : ''}</tr></thead>
+      <tbody>${state.rows.map(order => `<tr><th scope="row">${escape(order.reference)}</th><td>${Number(order.quantity).toLocaleString('fr-FR')} pièces</td>
+        <td>${order.delivery_date ? `<time datetime="${escape(order.delivery_date)}">${escape(shortDate(order.delivery_date))}</time>` : '—'}</td>
+        <td data-weekly-produced-for="${escape(productionReferenceKey(order.reference))}">${producedQuantityLabel(produced.get(productionReferenceKey(order.reference)))}</td>
+        <td class="weekly-order-requirements">${escape(order.requirements || '—')}</td>
+        ${editable ? `<td><div class="weekly-reading-actions"><button type="button" class="relation-link" data-weekly-edit-reference-order="${escape(order.id)}" aria-label="Modifier la commande ${escape(order.reference)}">Modifier</button>
+          <button type="button" class="relation-link weekly-problem-delete" data-weekly-delete-reference-order="${escape(order.id)}" aria-label="Supprimer la commande ${escape(order.reference)}">Supprimer</button></div></td>` : ''}</tr>`).join('')}</tbody></table></div>`;
+  }
+
+  const productionReferenceKey = value => String(value ?? '').trim().normalize('NFC').toLowerCase();
+  const producedQuantityLabel = reading => reading ? `${reading.quantity.toLocaleString('fr-FR')} pièces` : '—';
+
+  function latestProductionQuantities(readings) {
+    const latest = new Map();
+    for (const reading of readings) {
+      const key = productionReferenceKey(reading.reference);
+      const time = Date.parse(reading.recordedAt);
+      const quantity = Number(reading.quantity);
+      if (!key || !Number.isFinite(time) || reading.quantity == null || !Number.isSafeInteger(quantity) || quantity < 0) continue;
+      const id = Number(reading.id ?? Infinity);
+      const previous = latest.get(key);
+      // Relevés are cumulative snapshots: use the latest quantity, never add them.
+      if (!previous || time > previous.time || (time === previous.time && id > previous.id)) {
+        latest.set(key, {time, id, quantity});
+      }
+    }
+    return latest;
+  }
+
+  function updateProducedQuantities(projectId, readings) {
+    if (view !== 'reports' || selectedId !== projectId) return;
+    const cells = content.querySelectorAll('.weekly-reference-orders [data-weekly-produced-for]');
+    if (!cells.length) return;
+    const produced = latestProductionQuantities(readings);
+    for (const cell of cells) cell.textContent = producedQuantityLabel(produced.get(cell.dataset.weeklyProducedFor));
+  }
+
+  async function refreshReferenceOrders(projectId) {
+    const cloud = window.MoldCloud;
+    const userId = cloud?.getUserId?.();
+    if (!cloud?.enabled || !userId || !projectId) return;
+    const previous = referenceOrdersByProject.get(projectId);
+    let next;
+    try { next = {rows:await cloud.listWeeklyReferenceOrders(projectId)}; }
+    catch (error) {
+      if (previous?.rows) return;
+      next = {error:['PGRST205', '42P01'].includes(error.code)
+        ? 'Les commandes par référence nécessitent la migration Supabase.'
+        : 'Impossible de charger les commandes. Réessayez en rouvrant ce sujet.'};
+    }
+    if (cloud.getUserId() !== userId || referenceOrdersByProject.get(projectId) !== previous || JSON.stringify(previous) === JSON.stringify(next)) return;
+    referenceOrdersByProject.set(projectId, next);
+    const project = findProject(projectId);
+    if (project && view === 'reports' && selectedId === projectId) {
+      const section = content.querySelector('.weekly-reference-orders');
+      if (section) section.innerHTML = referenceOrdersMarkup(project);
+    }
+  }
+
+  function cacheReferenceOrder(projectId, order, remove = false) {
+    const rows = (referenceOrdersByProject.get(projectId)?.rows || []).filter(row => row.id !== order.id);
+    if (!remove) rows.push(order);
+    rows.sort((a, b) => a.reference.localeCompare(b.reference, 'fr'));
+    referenceOrdersByProject.set(projectId, {rows});
+  }
+
+  function editReferenceOrder(project, orderId) {
+    const cloud = window.MoldCloud;
+    const userId = cloud?.getUserId?.();
+    const allowed = () => userId && cloud.getUserId() === userId && canEditRequirements(findProject(project.id));
+    const rows = referenceOrdersByProject.get(project.id)?.rows;
+    const order = rows?.find(row => row.id === orderId);
+    if (!allowed() || !rows || (orderId && !order) || dialog.open) return;
+    const activeReading = content.querySelector('.weekly-production-inline input');
+    if (activeReading) { activeReading.focus(); return; }
+    showForm(order ? 'Modifier la commande par référence' : 'Ajouter une commande par référence', `
+      <label>Référence<input name="orderReference" required maxlength="120" value="${escape(order?.reference)}"></label>
+      <label>Quantité commandée (pièces)<input name="orderQuantity" type="number" required min="1" max="9007199254740991" step="1" value="${escape(order?.quantity)}"></label>
+      <label>Date de livraison (facultative)<input name="orderDeliveryDate" type="date" value="${escape(order?.delivery_date)}"></label>
+      <label>Commentaire (facultatif)<textarea name="orderRequirements" maxlength="2000">${escape(order?.requirements)}</textarea></label>`, async fields => {
+      if (!allowed()) throw new Error('Vous ne pouvez pas modifier les commandes de ce projet.');
+      const reference = String(fields.get('orderReference') || '').trim();
+      const quantity = Number(fields.get('orderQuantity'));
+      if (!reference || reference.length > 120 || !Number.isSafeInteger(quantity) || quantity <= 0) {
+        throw new Error('Renseignez une référence et une quantité entière supérieure à zéro.');
+      }
+      const next = {id:order?.id, updated_at:order?.updated_at, reference, quantity,
+        delivery_date:fields.get('orderDeliveryDate') || null, requirements:String(fields.get('orderRequirements') || '').trim()};
+      try {
+        const saved = await cloud.writeWeeklyReferenceOrder(project.id, next);
+        if (cloud.getUserId() === userId) cacheReferenceOrder(project.id, saved);
+      } catch (error) {
+        if (error.code === '23505') throw new Error('Une commande existe déjà pour cette référence. Modifiez la ligne existante.');
+        if (error.code === 'P0002') void refreshReferenceOrders(project.id);
+        throw error;
+      }
+    }, {canSubmit:allowed, lockDuringSave:true});
+  }
+
+  async function deleteReferenceOrder(project, orderId, button) {
+    const cloud = window.MoldCloud;
+    const userId = cloud?.getUserId?.();
+    const order = referenceOrdersByProject.get(project.id)?.rows?.find(row => row.id === orderId);
+    if (!userId || !canEditRequirements(project) || !order || button.disabled) return;
+    const activeReading = content.querySelector('.weekly-production-inline input');
+    if (activeReading) { activeReading.focus(); return; }
+    if (!confirm(`Supprimer la commande « ${order.reference} » ? Les relevés de production seront conservés.`)) return;
+    button.disabled = true;
+    try {
+      await cloud.writeWeeklyReferenceOrder(project.id, order, true);
+      if (cloud.getUserId() !== userId) return;
+      cacheReferenceOrder(project.id, order, true);
+      const current = findProject(project.id);
+      const section = content.querySelector('.weekly-reference-orders');
+      if (current && section && view === 'reports' && selectedId === project.id) section.innerHTML = referenceOrdersMarkup(current);
+      toast('Commande supprimée.');
+    } catch (error) {
+      if (cloud.getUserId() !== userId) return;
+      if (error.code === 'P0002') void refreshReferenceOrders(project.id);
+      toast(error.message || 'Impossible de supprimer cette commande.');
+    } finally { button.disabled = false; }
   }
 
   async function refreshRequirements(projectId) {
@@ -1266,12 +1817,8 @@
     const project = findProject(projectId);
     const previousDeadline = (previous || project?.productionTargets)?.deadline;
     if (targets) sharedRequirements.set(projectId, targets);
-    if (targets && view === 'reports' && selectedId === projectId) {
-      const values = requirementValues(targets);
-      content.querySelectorAll('.weekly-project-requirements > .weekly-project-targets li > strong').forEach((value, index) => {
-        if (value.innerHTML !== values[index]) value.innerHTML = values[index];
-      });
-      if (targets.deadline !== previousDeadline) refreshMeetingPlanning(project);
+    if (targets && targets.deadline !== previousDeadline && view === 'reports' && selectedId === projectId) {
+      refreshMeetingPlanning(project);
     }
   }
 
@@ -1283,12 +1830,16 @@
     const readings = await cloud.listWeeklyProductionReadings(projectId);
     if (cloud.getUserId() !== userId || actualProductionByProject.get(projectId) !== previous) return;
     actualProductionByProject.set(projectId, readings);
-    if (view === 'reports' && selectedId === projectId) {
-      const history = content.querySelector('.weekly-production-history');
-      if (history && !history.querySelector('.weekly-production-inline')) {
-        history.innerHTML = productionHistoryMarkup(readings, canEditActualProduction(findProject(projectId)));
-      }
+    updateProductionHistory(projectId, readings);
+  }
+
+  function updateProductionHistory(projectId, readings) {
+    if (view !== 'reports' || selectedId !== projectId) return;
+    const history = content.querySelector('[data-weekly-production-history]');
+    if (history && !history.querySelector('.weekly-production-inline')) {
+      history.innerHTML = productionHistoryMarkup(readings, canEditActualProduction(findProject(projectId)));
     }
+    updateProducedQuantities(projectId, readings);
   }
 
   function meetingTable(project) {
@@ -1301,21 +1852,16 @@
     </table></div>`;
   }
 
-  function actionTimeline(problems, {title = 'Planning des actions', controls = '', productionDeadline, linkProblems = false} = {}) {
+  function meetingActionTimeline(project, meeting) {
+    const productionDeadline = (sharedRequirements.get(project.id) || project.productionTargets)?.deadline;
+    const currentWeek = parisActionWeek();
+    const currentColumn = week => week === currentWeek ? ' data-weekly-current-week' : '';
+    const problems = problemsForMeeting(meeting);
     const problemIndexes = new Map(problems.map((problem, index) => [problem, index]));
     const weeks = new Map();
-    const resolutions = new Map();
-    for (const problem of problems) {
-      const dueDate = problem.resolutionDueDate;
-      if (/^\d{4}-\d{2}-\d{2}$/.test(dueDate || '')) {
-        const week = weekLabel(dueDate);
-        if (week !== '—') {
-          if (!resolutions.has(week)) resolutions.set(week, []);
-          resolutions.get(week).push(problem);
-        }
-      }
-      for (const action of actionsFor(problem)) {
-        const week = action.targetWeek || '';
+    for (const {problem, actions} of meetingActionGroups(meeting)) {
+      for (const action of actions) {
+        const week = actionDueWeek(action);
         const names = actionActors(action);
         if (!weeks.has(week)) weeks.set(week, new Map());
         const people = weeks.get(week);
@@ -1327,80 +1873,274 @@
     }
     const deadlineWeek = /^\d{4}-\d{2}-\d{2}$/.test(productionDeadline || '') ? weekLabel(productionDeadline) : '—';
     const hasDeadline = deadlineWeek !== '—';
-    if (!weeks.size && !resolutions.size && !controls && !hasDeadline) return '';
-    const orderedWeeks = [...new Set([...weeks.keys(), ...resolutions.keys(), ...(hasDeadline ? [deadlineWeek] : [])])].filter(Boolean).sort();
+    const orderedWeeks = [...new Set([...weeks.keys(), ...(hasDeadline ? [deadlineWeek] : [])])].filter(Boolean).sort();
     const actors = [...new Set(orderedWeeks.flatMap(week => [...(weeks.get(week)?.keys() || [])]))];
     const unplanned = weeks.get('');
     const isDone = problem => problemStateLabel(problem.problemState) === 'Terminé';
     const doneBadge = problem => isDone(problem) ? ' <span class="weekly-problem-state" data-tone="done">✓ Terminé</span>' : '';
     const problemLink = problem => {
       const title = escape(problem.issues || 'Problème');
-      return linkProblems ? `<button type="button" class="weekly-timeline-problem-link" data-weekly-jump-problem="${problemIndexes.get(problem)}">${title}</button>` : title;
+      return `<button type="button" class="weekly-timeline-problem-link" data-weekly-jump-problem="${problemIndexes.get(problem)}">${title}</button>`;
     };
     const taskList = tasks => `<ul class="weekly-timeline-tasks">${tasks.map(([action, problem]) =>
-      `<li>${escape(action.text || 'Action à préciser')}${problem.issues ? ` <span class="sub">· ${problemLink(problem)}${doneBadge(problem)}</span>` : ''} ${actionState(action)}</li>`).join('')}</ul>`;
-    const resolutionRow = resolutions.size ? `<tr><th scope="row">Résolutions prévues</th>${orderedWeeks.map(week => `<td>${(resolutions.get(week) || []).slice().sort((a,b) => a.resolutionDueDate.localeCompare(b.resolutionDueDate)).map(problem => `<div class="weekly-resolution-marker"${isDone(problem) ? ' data-done' : ''}><strong><time datetime="${escape(problem.resolutionDueDate)}">${escape(fieldDisplay(problem, 'resolutionDueDate'))}</time></strong><span>${problemLink(problem)}${doneBadge(problem)}</span></div>`).join('')}</td>`).join('')}</tr>` : '';
+      `<li>${escape(action.text || 'Action à préciser')}${problem?.issues ? ` <span class="sub">· ${problemLink(problem)}${doneBadge(problem)}</span>` : ''}${action.startWeek ? ` <span class="sub">Début prévu : ${escape(action.startWeek)}</span>` : ''} ${actionState(action)}</li>`).join('')}</ul>`;
     const deadlineRow = hasDeadline ? `<tr><th scope="row">Date limite de production</th>${orderedWeeks.map(week =>
-      `<td>${week === deadlineWeek ? `<div class="weekly-production-deadline-marker"><span>Date limite de production</span><time datetime="${escape(productionDeadline)}">${escape(shortDate(productionDeadline))}</time></div>` : ''}</td>`).join('')}</tr>` : '';
-    const timeline = orderedWeeks.length ? `<p class="sub">Semaines planifiées, de gauche à droite.${actors.length ? ' Cliquez sur un repère pour afficher les actions.' : ''}${resolutions.size ? ' Les dates de résolution sont indiquées en orange.' : ''}</p>
+      `<td${currentColumn(week)}>${week === deadlineWeek ? `<div class="weekly-production-deadline-marker"><span>Date limite de production</span><time datetime="${escape(productionDeadline)}">${escape(shortDate(productionDeadline))}</time></div>` : ''}</td>`).join('')}</tr>` : '';
+    const timeline = orderedWeeks.length ? `<p class="sub">Semaines planifiées, de gauche à droite.${actors.length ? ' Cliquez sur un repère pour afficher les actions.' : ''}</p>
       <div class="weekly-timeline-scroll" tabindex="0" role="region" aria-label="Frise des semaines planifiées"><table class="weekly-action-timeline" aria-label="Planning des actions et des échéances par semaine">
-      <thead><tr><th scope="col">Acteur</th>${orderedWeeks.map(week => `<th scope="col">${escape(week)}</th>`).join('')}</tr></thead>
-      <tbody>${deadlineRow}${resolutionRow}${actors.map(actor => `<tr><th scope="row">${escape(actor)}</th>${orderedWeeks.map(week => {
+      <thead><tr><th scope="col">Acteur</th>${orderedWeeks.map(week => `<th scope="col"${currentColumn(week)}${week === currentWeek ? ' aria-current="date"' : ''}>${escape(week)}${week === currentWeek ? ' <span class="weekly-current-week-label">Cette semaine</span>' : ''}</th>`).join('')}</tr></thead>
+      <tbody>${deadlineRow}${actors.map(actor => `<tr><th scope="row">${escape(actor)}</th>${orderedWeeks.map(week => {
         const tasks = weeks.get(week)?.get(actor);
-        if (!tasks?.length) return '<td></td>';
-        const pending = tasks.filter(([action]) => action.completed !== true).length;
-        const status = pending ? `${pending} à faire` : '✓ Terminées';
-        return `<td><details class="weekly-timeline-marker"${pending ? ' data-pending' : ''}><summary aria-label="${escape(`${actor} · ${week} · ${tasks.length} action(s) · ${status}`)}">${tasks.length} action${tasks.length > 1 ? 's' : ''} · ${status}</summary>${taskList(tasks)}</details></td>`;
+        if (!tasks?.length) return `<td${currentColumn(week)}></td>`;
+        const pending = tasks.filter(([action]) => isActionPending(action)).length;
+        const failed = tasks.filter(([action]) => action.notCompleted === true && action.completed !== true).length;
+        const status = [failed ? `${failed} non réalisée${failed === 1 ? '' : 's'}` : '', pending ? `${pending} à faire` : ''].filter(Boolean).join(' · ') || '✓ Terminées';
+        return `<td${currentColumn(week)}><details class="weekly-timeline-marker"${pending ? ' data-pending' : ''}${failed ? ' data-failed' : ''}><summary aria-label="${escape(`${actor} · ${week} · ${tasks.length} action(s) · ${status}`)}">${tasks.length} action${tasks.length > 1 ? 's' : ''} · ${status}</summary>${taskList(tasks)}</details></td>`;
       }).join('')}</tr>`).join('')}</tbody></table></div>` : '';
-    const heading = controls ? `<div class="card-head"><h4>${title}</h4>${controls}</div>` : `<h4>${title}</h4>`;
-    return `<section class="weekly-role-summary weekly-meeting-planning${controls ? ' weekly-dashboard-planning' : ''}" aria-label="${title}">${heading}${timeline}
-      ${!weeks.size && !resolutions.size && !hasDeadline ? '<p class="sub">Aucune action attribuée.</p>' : ''}
-      ${unplanned ? `<details class="weekly-timeline-unplanned"><summary>Actions non planifiées</summary>${[...unplanned].map(([actor, tasks]) => `<div><strong>${escape(actor)}</strong>${taskList(tasks)}</div>`).join('')}</details>` : ''}</section>`;
+    return `${timeline}${!weeks.size ? '<p class="sub">Aucune action enregistrée.</p>' : ''}
+      ${unplanned ? `<details class="weekly-timeline-unplanned"><summary>Actions non planifiées</summary>${[...unplanned].map(([actor, tasks]) => `<div><strong>${escape(actor)}</strong>${taskList(tasks)}</div>`).join('')}</details>` : ''}`;
   }
 
   const problemsForMeeting = meeting => hasProblemContent(meeting)
     ? [meeting, ...(meeting.additionalProblems || [])]
     : meeting.additionalProblems || [];
 
+  function meetingActionGroups(meeting) {
+    return [...problemsForMeeting(meeting).map(problem => ({
+      key:problem === meeting ? 'primary' : `point:${problem.id}`, problem, owner:problem, actions:actionsFor(problem)
+    })), {key:'unlinked', problem:null, owner:meeting, actions:meeting.unlinkedActions || []}];
+  }
+
+  const meetingActions = meeting => meetingActionGroups(meeting).flatMap(group =>
+    group.actions.map((action, index) => ({...group, index, action})));
+
+  function setActionGroup(group, actions) {
+    const values = group.problem ? {actions, action:actions[0]?.text || '', actor:actionActors(actions[0] || {})[0] || ''}
+      : {unlinkedActions:actions};
+    const previous = Object.entries(values).map(([field]) => [field, Object.hasOwn(group.owner, field), group.owner[field]]);
+    Object.assign(group.owner, values);
+    return () => {
+      for (const [field, exists, value] of previous) {
+        if (exists) group.owner[field] = value;
+        else delete group.owner[field];
+      }
+    };
+  }
+
   function selectMeeting(meeting) {
     selectedMeetingId = meeting?.id || null;
+    meetingActionFilters = {week:'', status:''};
     if (!selectedMeetingId) return;
-    collapsedProblemSections.delete(selectedMeetingId);
+    expandedWeeklySections.delete(weeklySectionKey(selectedMeetingId, 'problems'));
     collapsedProblems.set(selectedMeetingId, new Set(problemsForMeeting(meeting)
       .map(problem => problem === meeting ? '' : problem.id)));
   }
 
-  function meetingActionTimeline(project, problems) {
-    const productionDeadline = (sharedRequirements.get(project.id) || project.productionTargets)?.deadline;
-    return actionTimeline(problems, {productionDeadline, linkProblems:true});
+  function openSubject(project, meeting) {
+    expandedWeeklySections.clear();
+    selectedId = project?.id || null;
+    selectMeeting(meeting);
+  }
+
+  const sectionIcons = {
+    reports:'M6 3h8l5 5v13H5V3h1 M14 3v6h5 M9 13h6 M9 17h4',
+    journal:'M5 3h14v18H5z M3 7h4 M3 12h4 M3 17h4 M10 8h5 M10 12h4',
+    roles:'M15 21v-2a6 5 0 0 0-12 0v2 M13 7a4 4 0 1 1-8 0 4 4 0 1 1 8 0 M16 4a3.5 3.5 0 0 1 0 7 M17 14q4 1 4 5v2',
+    production:'M3 21V10l6-4v5l6-4v4h2l1-8h2l1 18z M7 16h1 M12 16h1 M17 16h1',
+    flow:'M8 3h8v6H8z M12 9v4 M5 16v-3h14v3 M2 16h6v5H2z M16 16h6v5h-6z',
+    problems:'M10.3 4a2 2 0 0 1 3.4 0l8 14a2 2 0 0 1-1.7 3H4a2 2 0 0 1-1.7-3z M12 9v5 M12 17v.2',
+    actions:'M3 6l2 2 4-5 M12 6h9 M3 13l2 2 4-5 M12 13h9 M4 20h4 M12 20h9',
+    conclusion:'M5 21V4q4-2 8 0t7 0v10q-3 2-7 0t-8 0 M9 9l2 2 4-4',
+    planning:'M5 5h14q2 0 2 2v12q0 2-2 2H5q-2 0-2-2V7q0-2 2-2z M7 3v4 M17 3v4 M3 10h18 M7 14h4 M13 17h4',
+    relations:'M10 14a5 5 0 0 1 0-7l3-3a5 5 0 0 1 7 7l-2 2 M14 10a5 5 0 0 1 0 7l-3 3a5 5 0 0 1-7-7l2-2',
+    expenses:'M5 3h14v18l-3.5-2-3.5 2-3.5-2-3.5 2z M9 8h6 M9 12h6 M9 16h3',
+    meetings:'M3 4h18v13H9l-6 4z M7 9h10 M7 13h6'
+  };
+  const meetingSectionToggleLabel = collapsed => collapsed ? 'Déplier' : 'Replier';
+
+  function collapsibleWeeklySection(scopeId, key, title, body, {className = '', headerAction = '', count = 0} = {}) {
+    const collapsed = !expandedWeeklySections.has(weeklySectionKey(scopeId, key));
+    const id = `weekly-meeting-${key}`;
+    return `<section class="weekly-role-summary weekly-work-section ${className}" data-weekly-meeting-section="${escape(scopeId)}" aria-labelledby="${id}-heading">
+      <div class="card-head weekly-section-head">
+        <span class="weekly-section-icon" data-icon="${key}" aria-hidden="true"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="${sectionIcons[key]}"/></svg></span>
+        <h4 id="${id}-heading">${title}</h4>
+        ${count ? `<span class="weekly-section-count">${count}</span>` : ''}
+        ${headerAction ? `<span data-weekly-expanded-only${collapsed ? ' hidden' : ''}>${headerAction}</span>` : ''}
+        <button type="button" id="${id}-toggle" data-weekly-toggle-meeting-section="${key}" aria-labelledby="${id}-toggle ${id}-heading" aria-controls="${id}-body" aria-expanded="${!collapsed}">${meetingSectionToggleLabel(collapsed)}</button>
+      </div><div class="weekly-meeting-section-body" id="${id}-body"${collapsed ? ' hidden' : ''}>${body}</div></section>`;
   }
 
   function refreshMeetingPlanning(project) {
-    const planning = content.querySelector('[data-weekly-planning]');
+    const planning = content.querySelector('#weekly-meeting-planning-body');
     const meeting = project?.meetings?.find(item => item.id === selectedMeetingId);
-    if (planning && meeting) planning.innerHTML = meetingActionTimeline(project, problemsForMeeting(meeting));
+    if (planning && meeting) planning.innerHTML = meetingActionTimeline(project, meeting);
+  }
+
+  const operationFlowLabel = index => `Opération ${(index + 1) * 10}`;
+  const operationFlowEntries = project => (Array.isArray(project.operationFlow) ? project.operationFlow : [])
+    .map((item, index) => ({...item, id:item.id || `legacy:${index}:${item.name}`, index}));
+
+  function linkedDiscussionOperation(problem, entries) {
+    if (problem.operationId) return entries.find(item => item.id === problem.operationId);
+    if (!problem.operation) return undefined;
+    const normalize = value => searchText(value).replace(/[^\p{L}\p{N}]+/gu, ' ').trim();
+    const name = normalize(problem.operation);
+    if (!name) return undefined;
+    const exact = entries.filter(item => normalize(item.name) === name);
+    if (exact.length) return exact.length === 1 ? exact[0] : undefined;
+    const stripCode = value => value.replace(/^(?:op(?:eration)?\s*)\d+\s+/, '');
+    const matches = entries.filter(item => stripCode(normalize(item.name)) === stripCode(name));
+    return matches.length === 1 ? matches[0] : undefined;
+  }
+
+  function setDiscussionOperation(problem, selection) {
+    for (const key of ['operation', 'operationId']) {
+      if (selection[key] === undefined) delete problem[key];
+      else problem[key] = selection[key];
+    }
+  }
+
+  function readDiscussionOperation(project, form, problem = {}) {
+    const choice = form.get('operation');
+    if (!choice) return {};
+    if (choice === 'keep') return {operation:problem.operation, operationId:problem.operationId};
+    const item = operationFlowEntries(project).find(entry => `flow:${entry.id}` === choice);
+    if (!item) throw new Error('Cette opération a changé. Rouvrez l’éditeur pour réessayer.');
+    return {operation:item.name, operationId:item.id};
+  }
+  function openOperationFlowProblems(operations, meeting) {
+    const groups = new Map();
+    if (meeting) problemsForMeeting(meeting).forEach((problem, index) => {
+      if (problemStateLabel(problem.problemState) === 'Terminé') return;
+      const operation = linkedDiscussionOperation(problem, operations);
+      if (!operation) return;
+      if (!groups.has(operation.id)) groups.set(operation.id, []);
+      groups.get(operation.id).push({problem, index});
+    });
+    return groups;
+  }
+
+  const operationStatusLabel = isOpen => isOpen ? 'Avec problème' : 'Sans problème';
+  const discussionNumber = index => `N° ${index + 1}`;
+  const operationProblemReferences = (problems, link) => problems.map(({problem, index}) => link
+    ? `<button type="button" class="weekly-operation-problem" data-weekly-jump-problem="${index}" aria-label="Ouvrir le point de discussion ${discussionNumber(index)}" title="${escape(problem.issues)}">${discussionNumber(index)}</button>`
+    : `<span title="${escape(problem.issues)}">${discussionNumber(index)}</span>`).join('');
+
+  function operationFlowMarkup(project, meeting) {
+    const operations = operationFlowEntries(project);
+    const groups = openOperationFlowProblems(operations, meeting || sortedMeetings(project)[0]);
+    const editable = canEdit();
+    const body = operations.length ? `<p class="sub">${meeting ? 'État calculé à partir des problèmes ci-dessous.' : 'État calculé à partir des problèmes du dernier compte rendu.'}</p>
+      <ol class="weekly-operation-flow-list" tabindex="0" aria-label="Ordre des opérations">${operations.map(({name, id}, index) => {
+      const problems = groups.get(id) || [];
+      const isOpen = problems.length > 0;
+      const tag = editable ? 'button' : 'div';
+      return `<li>${index ? '<span aria-hidden="true" class="weekly-operation-flow-arrow">→</span>' : ''}<${tag} class="weekly-operation-flow-node" data-status="${isOpen ? 'issue' : 'ok'}"${editable ? ` type="button" data-weekly-edit-operation-flow="${index}"` : ''}><small>${operationFlowLabel(index)}</small><strong>${escape(name)}</strong><small data-weekly-operation-status>${operationStatusLabel(isOpen)}</small></${tag}><div class="weekly-operation-problems">${operationProblemReferences(problems, Boolean(meeting))}</div></li>`;
+    }).join('')}</ol>` : '<p class="sub">Aucune opération définie.</p>';
+    const headerAction = editable ? '<button type="button" class="link-btn" data-weekly-edit-operation-flow>Modifier les opérations</button>' : '';
+    return collapsibleWeeklySection(project.id, 'flow', 'Schéma cinématique', body, {className:'weekly-operation-flow', headerAction, count:operations.length});
+  }
+
+  function refreshOperationFlowStatus(project, meeting) {
+    if (!project || !meeting) return;
+    const operations = operationFlowEntries(project);
+    const groups = openOperationFlowProblems(operations, meeting);
+    content.querySelectorAll('.weekly-operation-flow-node').forEach((node, index) => {
+      const problems = groups.get(operations[index]?.id) || [];
+      const isOpen = problems.length > 0;
+      node.dataset.status = isOpen ? 'issue' : 'ok';
+      node.querySelector('[data-weekly-operation-status]').textContent = operationStatusLabel(isOpen);
+      node.nextElementSibling.innerHTML = operationProblemReferences(problems, true);
+    });
+  }
+
+  function editOperationFlow(project, focusIndex) {
+    if (dialog.open || !canEdit()) return;
+    const record = findProject(project.id);
+    if (!record) return;
+    const original = record.operationFlow;
+    const operations = operationFlowEntries(record);
+    const row = ({name = '', index} = {}) => `<fieldset data-weekly-flow-row><legend></legend>
+      <input type="hidden" name="operationSource" value="${index ?? ''}">
+      <label>Nom de l’opération<input name="operationName" required maxlength="120" value="${escape(name)}" placeholder="Ex. OP20 · Contrôle"></label>
+      <div class="weekly-operation-flow-editor-controls"><button type="button" class="link-btn" data-weekly-flow-up>↑ Monter</button><button type="button" class="link-btn" data-weekly-flow-down>↓ Descendre</button><button type="button" class="link-btn" data-weekly-flow-remove>Retirer</button></div></fieldset>`;
+    showForm('Schéma cinématique', `<p class="sub">L’état des opérations est calculé automatiquement à partir des points de discussion associés.</p><div class="weekly-operation-flow-editor" data-weekly-flow-rows>${operations.length ? operations.map(item => row(item)).join('') : row()}</div><div><button type="button" class="link-btn" data-weekly-flow-add>＋ Ajouter une opération</button></div>`, form => {
+      const current = findProject(project.id);
+      if (current !== record || current.operationFlow !== original) throw new Error('Le schéma a changé. Rouvrez l’éditeur pour réessayer.');
+      const names = form.getAll('operationName');
+      const sources = form.getAll('operationSource');
+      const values = names.map((value, index) => {
+        const item = sources[index] === '' ? undefined : operations[Number(sources[index])];
+        return {id:item?.id || newId(), name:String(value).trim(), status:item?.status || 'unknown'};
+      });
+      if (values.some(item => !item.name)) throw new Error('Renseignez le nom de chaque opération.');
+      const nextById = new Map(values.map(item => [item.id, item]));
+      const previousLinks = [];
+      for (const meeting of current.meetings || []) {
+        for (const problem of problemsForMeeting(meeting)) {
+          const item = linkedDiscussionOperation(problem, operations);
+          if (!item) continue;
+          const name = nextById.get(item.id)?.name || item.name;
+          if (problem.operationId === item.id && problem.operation === name) continue;
+          previousLinks.push([problem, {operation:problem.operation, operationId:problem.operationId}]);
+          setDiscussionOperation(problem, {operation:name, operationId:item.id});
+        }
+      }
+      current.operationFlow = values;
+      try { save(); }
+      catch (error) {
+        for (const [problem, previous] of previousLinks) setDiscussionOperation(problem, previous);
+        if (original === undefined) delete current.operationFlow;
+        else current.operationFlow = original;
+        throw error;
+      }
+    });
+    const form = dialog.querySelector('form');
+    const rows = form.querySelector('[data-weekly-flow-rows]');
+    const renumber = () => [...rows.children].forEach((item, index) => {
+      item.querySelector('legend').textContent = operationFlowLabel(index);
+      item.querySelector('[data-weekly-flow-up]').disabled = index === 0;
+      item.querySelector('[data-weekly-flow-down]').disabled = index === rows.children.length - 1;
+    });
+    form.addEventListener('click', event => {
+      if (event.target.closest('[data-weekly-flow-add]')) {
+        rows.insertAdjacentHTML('beforeend', row());
+        rows.lastElementChild.querySelector('input').focus();
+      } else {
+        const item = event.target.closest('[data-weekly-flow-row]');
+        if (!item) return;
+        if (event.target.closest('[data-weekly-flow-remove]')) item.remove();
+        else if (event.target.closest('[data-weekly-flow-up]') && item.previousElementSibling) rows.insertBefore(item, item.previousElementSibling);
+        else if (event.target.closest('[data-weekly-flow-down]') && item.nextElementSibling) rows.insertBefore(item.nextElementSibling, item);
+      }
+      renumber();
+    });
+    renumber();
+    if (focusIndex !== '') rows.children[Number(focusIndex)]?.querySelector('[name="operationName"]')?.focus();
   }
 
   function meetingDetail(project, meeting) {
     const editable = canEdit();
     const problems = problemsForMeeting(meeting);
-    const sectionCollapsed = collapsedProblemSections.has(meeting.id);
+    const operations = operationFlowEntries(project);
+    const addProblem = editable ? `<button type="button" class="primary-btn" data-weekly-add-problem>＋ ${addDiscussionPointLabel}</button>` : '';
     const relations = subjectRelations(project, true);
     return `<div class="weekly-stack"><div><button type="button" class="back-btn" data-weekly-back-meetings>← Retour aux sujets</button></div>
       <section class="card weekly-stack weekly-meeting-card"><div class="card-head weekly-project-heading"><div><h3>${escape(project.name)} · ${weekLabel(meeting.date)}</h3><button type="button" class="link-btn" data-weekly-history>Fiche et historique du sujet →</button></div></div>
       ${projectReportSection(project)}
+      ${journalMarkup(project)}
       <div class="weekly-meeting-roles">${roleSummary(project)}</div>
-      ${projectRequirements(project)}
-      <section class="weekly-problem-section" aria-labelledby="weekly-problem-heading">
-      <div class="card-head"><h4 class="weekly-problem-heading" id="weekly-problem-heading">${discussionPointsLabel}</h4><div class="weekly-problem-section-actions">
-        <button type="button" class="relation-link" data-weekly-toggle-problem-section aria-controls="weekly-problem-section-body" aria-expanded="${!sectionCollapsed}">${discussionSectionToggleLabel(sectionCollapsed)}</button>
-        ${editable ? `<button type="button" class="primary-btn" data-weekly-add-problem>＋ ${addDiscussionPointLabel}</button>` : ''}
-      </div></div>
-      <div class="weekly-problem-section-body" id="weekly-problem-section-body"${sectionCollapsed ? ' hidden' : ''}>
-      ${editable ? '<p class="sub">Double-cliquez sur une cellule ou appuyez sur Entrée pour la modifier.</p>' : ''}
-      <div class="table-wrap"><table class="weekly-meeting-table" role="table" aria-label="Comptes rendus de réunion">
-        <thead><tr>${problemColumns.map(([, label]) => `<th scope="col">${label}</th>`).join('')}${editable ? '<th scope="col">Édition</th>' : ''}</tr></thead>
-        <tbody role="rowgroup">${problems.map(problem => {
+      ${projectProductionMarkup(project)}
+      ${operationFlowMarkup(project, meeting)}
+      ${collapsibleWeeklySection(meeting.id, 'problems', problemsSectionLabel, `
+      ${editable ? '<p class="sub">Cliquez sur un texte pour ouvrir son éditeur. Pour les autres champs, double-cliquez ou appuyez sur Entrée.</p>' : ''}
+      <div class="table-wrap"><table class="weekly-meeting-table" role="table" aria-labelledby="weekly-meeting-problems-heading">
+        <thead><tr>${problemColumns.map(([, label]) => `<th scope="col">${label}</th>`).join('')}</tr></thead>
+        <tbody role="rowgroup">${problems.map((problem, index) => {
+          const operation = linkedDiscussionOperation(problem, operations);
+          const operationLabel = operation ? operationFlowLabel(operation.index) : 'Opération';
+          const operationName = operation?.name || problem.operation;
           const problemId = problem === meeting ? '' : escape(problem.id);
           const collapsed = collapsedProblems.get(meeting.id)?.has(problem === meeting ? '' : problem.id) || false;
           const detail = ` data-weekly-problem-detail${collapsed ? ' inert' : ''}`;
@@ -1408,26 +2148,34 @@
             ${problemColumns.map(([key, label]) => {
               const editAttrs = (fieldKey, fieldLabel) => editable ? ` tabindex="0" title="Modifier · ${fieldLabel}" data-weekly-note="${fieldKey}" data-meeting-id="${escape(meeting.id)}"` : '';
               const note = fieldKey => `<div data-weekly-note-text>${meetingFieldMarkup(problem, fieldKey, meeting.date)}</div>`;
-              if (key === 'issues') return `<td role="cell" data-field-label="${label}" class="weekly-meeting-note" colspan="${collapsed ? problemColumns.length + Number(editable) : 1}">
+              if (key === 'issues') return `<td role="cell" data-field-label="${label}" class="weekly-meeting-note" colspan="${collapsed ? problemColumns.length : 1}">
                 <div class="weekly-problem-row-head">
-                  <div class="weekly-problem-title"${editAttrs(key, label)}>${note(key)}</div>
+                  <div class="weekly-problem-identity">
+                    <span class="weekly-problem-number">${discussionNumber(index)}</span>
+                    <div class="weekly-problem-title"${editAttrs(key, label)}>${note(key)}</div>
+                    ${editable ? `<button type="button" class="weekly-problem-operation" data-weekly-meeting="${escape(meeting.id)}" data-weekly-focus-operation aria-label="Modifier l’opération"><small>${operationLabel}</small><span>${escape(operationName || '—')}</span></button>` :
+                      operationName ? `<span class="weekly-problem-operation"><small>${operationLabel}</small><span>${escape(operationName)}</span></span>` : ''}
+                  </div>
                   <div class="weekly-problem-row-controls">
                     <div class="weekly-problem-row-state"${editAttrs('problemState', discussionPointStateLabel)}><span class="weekly-problem-meta-label">${discussionPointStateLabel}</span>${note('problemState')}</div>
                     <button type="button" class="weekly-problem-toggle" data-weekly-toggle-problem aria-expanded="${!collapsed}">${problemToggleLabel(collapsed)}</button>
+                    ${editable ? `<button type="button" class="relation-link weekly-problem-edit" data-weekly-meeting="${escape(meeting.id)}">Modifier</button>` : ''}
+                    ${editable ? `<button type="button" class="relation-link weekly-problem-delete" data-weekly-remove-problem title="Supprimer le problème ${discussionNumber(index)}">Supprimer</button>` : ''}
                   </div>
                 </div>
                 <div class="weekly-problem-meta"${detail}>${problemSummaryFields.filter(([fieldKey]) => fieldKey !== 'problemState').map(([fieldKey, fieldLabel]) => `<div${editAttrs(fieldKey, fieldLabel)}><span class="weekly-problem-meta-label">${fieldLabel}</span>${note(fieldKey)}</div>`).join('')}</div>
               </td>`;
-              if (key === 'actions') return `<td role="cell" data-field-label="${label}"${detail}><div>${actionCell(problem, project, editable)}</div></td>`;
               return `<td role="cell" data-field-label="${label}" class="weekly-meeting-note"${detail}${editAttrs(key, label)}>${note(key)}${photoFields.has(key) ? meetingPhotos(meeting, problem, key) : ''}</td>`;
-            }).join('')}
-            ${editable ? `<td role="cell"${detail}><div class="weekly-problem-actions"><button type="button" class="relation-link" data-weekly-meeting="${escape(meeting.id)}">Modifier</button>${problemId || hasProblemContent(problem) ? '<button type="button" class="relation-link weekly-remove-problem" data-weekly-remove-problem>Supprimer</button>' : ''}</div></td>` : ''}</tr>`;
-        }).join('') || `<tr><td colspan="${problemColumns.length + Number(editable)}">Aucun point de discussion renseigné.${editable ? ` <button type="button" class="link-btn" data-weekly-meeting="${escape(meeting.id)}">Modifier la réunion</button>` : ''}</td></tr>`}</tbody>
-      </table></div></div></section>
-      <div data-weekly-planning>${meetingActionTimeline(project, problems)}</div>
+            }).join('')}</tr>`;
+        }).join('') || `<tr><td colspan="${problemColumns.length}">Aucun problème renseigné.${editable ? ` <button type="button" class="link-btn" data-weekly-meeting="${escape(meeting.id)}">Modifier la réunion</button>` : ''}</td></tr>`}</tbody>
+      </table></div>`, {className:'weekly-problem-section', headerAction:addProblem, count:problems.length})}
+      ${meetingActionsMarkup(project, meeting)}
+      <div data-weekly-planning>${collapsibleWeeklySection(meeting.id, 'planning', 'Planning des actions', meetingActionTimeline(project, meeting), {className:'weekly-meeting-planning'})}</div>
       <div class="weekly-meeting-support">
-      ${relations ? `<section class="weekly-role-summary" aria-label="Fiches associées"><h4>Fiches associées</h4>${relations}</section>` : ''}
-      ${expenseSection(project)}</div></section></div>`;
+      ${relations ? collapsibleWeeklySection(project.id, 'relations', 'Fiches associées', relations) : ''}
+      ${expenseSection(project)}</div>
+      ${projectConclusionSection(project)}
+      </section></div>`;
   }
 
   const problemIn = (meeting, problemId) => problemId ? meeting?.additionalProblems?.find(problem => problem.id === problemId) : meeting;
@@ -1442,10 +2190,12 @@
     const original = meetings[index];
     const problem = problemIn(original, problemId);
     if (!problem) return;
-    if (!confirm(`Supprimer le point de discussion « ${problem.issues || 'Sans intitulé'} » de ce compte rendu ?`)) return;
+    const detachedActions = actionsFor(problem);
+    if (!confirm(`Supprimer le problème « ${problem.issues || 'Sans intitulé'} » de ce compte rendu ?${detachedActions.length ? '\nLes actions associées seront conservées sans lien.' : ''}`)) return;
 
     const additional = original.additionalProblems || [];
     const updated = {...original, additionalProblems: additional.filter(item => item.id !== problemId)};
+    if (detachedActions.length) updated.unlinkedActions = [...(original.unlinkedActions || []), ...detachedActions];
     if (!problemId) {
       const [first, ...remaining] = additional;
       for (const key of problemKeys) {
@@ -1458,36 +2208,40 @@
     try { save(); }
     catch (error) { meetings[index] = original; toast(error.message); return; }
     render();
-    toast('Point de discussion supprimé');
+    toast('Problème supprimé');
   }
 
   function addProblem(project, meeting) {
-    showForm(addDiscussionPointLabel, `<label>Point de discussion<input name="issues" required></label><label>Priorité ${meetingFieldInput('priority', 'Priorité')}</label><label>Date de résolution prévue ${meetingFieldInput('resolutionDueDate', 'Date de résolution prévue')}</label><label>${discussionPointStateLabel} ${meetingFieldInput('problemState', discussionPointStateLabel)}</label>`, form => {
+    showForm(addDiscussionPointLabel, `<label>${problemTitleLabel}<input name="issues" required></label>${discussionOperationFields(project)}<label>Priorité ${meetingFieldInput('priority', 'Priorité')}</label><label>Date de résolution prévue ${meetingFieldInput('resolutionDueDate', 'Date de résolution prévue')}</label><label>${discussionPointStateLabel} ${meetingFieldInput('problemState', discussionPointStateLabel)}</label>`, form => {
       const issues = form.get('issues').trim();
       const priority = form.get('priority') || '';
       const resolutionDueDate = form.get('resolutionDueDate') || '';
       const problemState = problemStateLabel(form.get('problemState'));
-      if (!issues) throw new Error('Renseignez le point de discussion.');
-      const current = findProject(project.id)?.meetings?.find(item => item.id === meeting.id);
+      if (!issues) throw new Error('Renseignez le titre du problème.');
+      const currentProject = findProject(project.id);
+      const current = currentProject?.meetings?.find(item => item.id === meeting.id);
       if (!current) throw new Error('Ce compte rendu est introuvable.');
+      const operation = readDiscussionOperation(currentProject, form);
       if (!hasProblemContent(current) && !current.additionalProblems?.length) {
         const previousStart = current.startedOn;
         const previousState = current.problemState;
         current.issues = issues;
+        const previousOperation = {operation:current.operation, operationId:current.operationId};
+        setDiscussionOperation(current, operation);
         current.startedOn = current.date;
         current.problemState = problemState;
         if (priority) current.priority = priority;
         if (resolutionDueDate) current.resolutionDueDate = resolutionDueDate;
         try { save(); }
-        catch (error) { delete current.issues; delete current.priority; delete current.resolutionDueDate; if (previousStart === undefined) delete current.startedOn; else current.startedOn = previousStart; if (previousState === undefined) delete current.problemState; else current.problemState = previousState; throw error; }
-        collapsedProblemSections.delete(meeting.id);
+        catch (error) { delete current.issues; setDiscussionOperation(current, previousOperation); delete current.priority; delete current.resolutionDueDate; if (previousStart === undefined) delete current.startedOn; else current.startedOn = previousStart; if (previousState === undefined) delete current.problemState; else current.problemState = previousState; throw error; }
+        expandedWeeklySections.add(weeklySectionKey(meeting.id, 'problems'));
         return;
       }
       const previous = current.additionalProblems;
-      current.additionalProblems = [...(previous || []), {id: newId(), issues, priority, resolutionDueDate, problemState, startedOn: current.date}];
+      current.additionalProblems = [...(previous || []), {id: newId(), issues, ...operation, priority, resolutionDueDate, problemState, startedOn: current.date}];
       try { save(); }
       catch (error) { current.additionalProblems = previous; throw error; }
-      collapsedProblemSections.delete(meeting.id);
+      expandedWeeklySections.add(weeklySectionKey(meeting.id, 'problems'));
     });
   }
 
@@ -1521,8 +2275,30 @@
     return rows.length ? `<span class="weekly-resolution-summary">${rows.join('')}</span>` : '';
   }
 
+  function setMeetingText(problem, key, value, {conclusion = false} = {}) {
+    if (key === 'comment' && value !== String(problem.comment || '').trim()) {
+      const now = new Date();
+      if (conclusion) problem.conclusionUpdatedAt = now.toISOString();
+      if (value) problem.commentDate = productionDateTime(now, false).date;
+      else delete problem.commentDate;
+    }
+    problem[key] = value;
+  }
+
+  function conclusionTimestamp(updatedAt) {
+    const {date, time} = productionDateTime(updatedAt, false);
+    return date ? `<time class="weekly-comment-date" datetime="${escape(updatedAt)}" title="Heure de Paris">Dernière modification : ${shortDate(date)} à ${time}</time>` : '';
+  }
+
   function meetingFieldMarkup(problem, key, meetingDate) {
     const value = fieldDisplay(problem, key);
+    if (key === 'comment' && meetingDate && problem?.conclusionUpdatedAt) {
+      const timestamp = conclusionTimestamp(problem.conclusionUpdatedAt);
+      if (timestamp) return escape(value) + timestamp;
+    }
+    if (key === 'comment' && problem?.comment?.trim() && /^\d{4}-\d{2}-\d{2}$/.test(problem.commentDate || '')) {
+      return `${escape(value)}<time class="weekly-comment-date" datetime="${escape(problem.commentDate)}">${meetingDate ? 'Dernière modification :' : 'Commentaire du'} ${shortDate(problem.commentDate)}</time>`;
+    }
     if (key === 'resolutionDueDate') return escape(value) + resolutionSummary(problem?.resolutionDueDate, problem?.startedOn || meetingDate);
     if (key === 'problemState') return `<span class="weekly-problem-state" data-tone="${problemStateTones[value]}">${escape(value)}</span>`;
     if (key !== 'priority') return escape(value);
@@ -1530,7 +2306,7 @@
     return typeof tone === 'string' ? `<span class="weekly-priority" data-tone="${tone}">${escape(value)}</span>` : escape(value);
   }
 
-  function actionWeekSelect(date, selected = '') {
+  function actionWeekSelect(date, selected = '', name = 'actionWeek') {
     const currentYear = Number(weekLabel(today()).slice(0, 4));
     const meetingYear = Number(weekLabel(date).slice(0, 4)) || currentYear;
     const years = new Set([currentYear - 1, currentYear, currentYear + 1, currentYear + 2, meetingYear, meetingYear + 1]);
@@ -1543,108 +2319,308 @@
       }).join('');
       return `<optgroup label="${year}">${options}</optgroup>`;
     }).join('');
-    return `<select name="actionWeek"><option value="">Non définie</option>${groups}</select>`;
+    return `<select name="${name}"><option value="">Non définie</option>${groups}</select>`;
   }
 
   function actionState(action) {
-    return action.completed === true ? '<span class="weekly-action-state" data-completed>✓ Terminée</span>' : '<span class="weekly-action-state">À faire</span>';
+    if (action.completed === true) return '<span class="weekly-action-state" data-completed>✓ Terminée</span>';
+    if (action.notCompleted === true) return '<span class="weekly-action-state" data-action-tone="failed">Non réalisée</span>';
+    if (showsActionDelay(action)) return '<span class="weekly-action-state" data-action-tone="late">Action retardée</span>';
+    if (action.postponedToWeek) return '<span class="weekly-action-state" data-action-tone="postponed">Décalée</span>';
+    return '<span class="weekly-action-state">À faire</span>';
   }
 
-  function actionCell(problem, project, editable) {
-    const actions = actionsFor(problem);
-    const items = actions.map(action => {
+  const actionFilterStatuses = [['pending','À faire'], ['delayed','Retardée'], ['failed','Non réalisée'], ['done','Terminée']];
+  const actionFilterStatus = action => action.completed === true ? 'done' : action.notCompleted === true ? 'failed'
+    : showsActionDelay(action) || action.postponedToWeek ? 'delayed' : 'pending';
+  const matchesActionFilters = (week, status) => (!meetingActionFilters.week || meetingActionFilters.week === (week || 'unscheduled')) &&
+    (!meetingActionFilters.status || meetingActionFilters.status === status);
+  const actionFilterResult = (visible, total) => visible === 0 ? 'Aucune action ne correspond aux filtres.'
+    : `${visible} action${visible === 1 ? '' : 's'} affichée${visible === 1 ? '' : 's'} sur ${total}.`;
+
+  const actionCommentPhotos = action => (action.commentPhotos || []).filter(file => file?.path);
+
+  function commentPhotoLinks(photos, removable = false) {
+    if (!photos.length) return '';
+    return `<div class="weekly-photos">${photos.map(file => {
+      const name = escape(file.name || 'Photo');
+      return `<div class="weekly-photo-item"><a data-weekly-photo="${escape(file.path)}" target="_blank" rel="noopener noreferrer" aria-label="Ouvrir ${name}">${name}</a>
+        ${removable ? `<button type="button" class="link-btn weekly-photo-remove" data-remove-comment-photo aria-label="Retirer ${name}">Retirer</button>` : ''}</div>`;
+    }).join('')}</div>`;
+  }
+
+  function actionCommentMarkup(action, index, editable) {
+    const photos = actionCommentPhotos(action);
+    const comment = action.comment?.trim() || (photos.length ? `${photos.length} photo${photos.length > 1 ? 's' : ''}` : '');
+    const label = comment ? meetingFieldMarkup({...action, comment}, 'comment') : '';
+    const trigger = editable ? `<button type="button" class="relation-link weekly-action-comment-trigger" data-weekly-action-comment="${index}"${comment ? ' data-filled' : ''} title="Modifier le commentaire" aria-label="Action ${index + 1} · Modifier le commentaire">${label || '—'}</button>` : label;
+    return trigger + commentPhotoLinks(photos);
+  }
+
+  function meetingActionsMarkup(project, meeting) {
+    const editable = canEdit();
+    const problems = problemsForMeeting(meeting);
+    const actions = meetingActions(meeting);
+    const currentWeek = parisActionWeek();
+    const weeks = new Set(actions.map(({action}) => actionDueWeek(action) || 'unscheduled'));
+    if (meetingActionFilters.week) weeks.add(meetingActionFilters.week);
+    let visible = 0;
+    const items = actions.map(({action, problem}, index) => {
+      const week = actionDueWeek(action);
+      const status = actionFilterStatus(action);
+      const matches = matchesActionFilters(week, status);
+      if (matches) visible++;
       const assigned = actionActors(action).map(name => {
         const labels = roles.filter(([key]) => personKey(project[key]) === personKey(name)).map(([, label]) => label);
         return labels.length ? `${name} (${labels.join(' · ')})` : name;
       });
-      return `<li>${escape(action.text || '—')}<span class="sub weekly-actor-role">${escape(assigned.join(', ') || 'Non attribué')}</span><span class="weekly-action-week"${action.targetWeek ? '' : ' data-unset'}>Semaine cible : ${escape(action.targetWeek || 'Non définie')}</span>${actionState(action)}</li>`;
+      const comment = action.comment?.trim() || actionCommentPhotos(action).length;
+      return `<li value="${index + 1}" data-weekly-action-week="${escape(week)}" data-weekly-action-status="${status}"${matches ? '' : ' hidden'}><div class="weekly-action-line"><div><strong>${escape(action.text || 'Action à préciser')}</strong><span class="sub weekly-actor-role">Acteurs : ${escape(assigned.join(', ') || 'Non attribué')}</span>
+        <span class="sub">Point de discussion : ${problem ? `<button type="button" class="weekly-timeline-problem-link" data-weekly-jump-problem="${problems.indexOf(problem)}">${escape(problem.issues || 'Sans intitulé')}</button>` : 'Non associé'}</span>
+        <div class="weekly-action-period"><span class="weekly-action-week"${action.startWeek ? '' : ' data-unset'}>Début prévu : ${escape(action.startWeek || 'Non défini')}</span><span class="weekly-action-week"${action.targetWeek ? '' : ' data-unset'}>Fin prévue : ${escape(action.targetWeek || 'Non définie')}</span>
+          ${action.postponedToWeek ? `<span class="weekly-action-week">Décalée à : ${escape(action.postponedToWeek)}</span>` : ''}</div>${actionState(action)}
+        ${action.delayReason ? `<p class="sub">Motif : ${escape(action.delayReason)}</p>` : ''}</div>
+        ${comment || editable ? `<div class="weekly-action-side"><div class="weekly-action-comment">${actionCommentMarkup(action, index, editable)}</div>
+          ${editable ? `<div class="weekly-action-controls"><button type="button" class="relation-link weekly-problem-edit" data-weekly-edit-action="${index}">Modifier</button><button type="button" class="relation-link weekly-problem-delete" data-weekly-delete-action="${index}">Supprimer</button></div>` : ''}</div>` : ''}</div></li>`;
     }).join('');
-    return `${items ? `<ol class="weekly-action-list">${items}</ol>` : ''}${editable ? `<button type="button" class="relation-link" data-weekly-edit-actions>${items ? 'Modifier les actions' : '＋ Ajouter une action'}</button>` : items ? '' : '—'}`;
+    const option = (value, label, active) => `<option value="${escape(value)}"${value === active ? ' selected' : ''}>${escape(label)}</option>`;
+    const weekOptions = [...weeks].sort().map(week => {
+      const label = week === 'unscheduled' ? 'Non planifiée' : week === currentWeek ? `${week} · Cette semaine` : week;
+      return option(week, label, meetingActionFilters.week);
+    }).join('');
+    const body = items ? `<div class="weekly-action-filters">
+      <label class="weekly-week-filter">Semaine <select data-weekly-action-filter="week"${meetingActionFilters.week === currentWeek ? ' data-weekly-current-selection' : ''}>${option('', 'Toutes les semaines', meetingActionFilters.week)}${weekOptions}</select></label>
+      <label class="weekly-week-filter">État <select data-weekly-action-filter="status">${option('', 'Tous les états', meetingActionFilters.status)}${actionFilterStatuses.map(([value, label]) => option(value, label, meetingActionFilters.status)).join('')}</select></label>
+      </div><p class="sub" role="status" data-weekly-action-filter-result>${actionFilterResult(visible, actions.length)}</p><ol class="weekly-action-list"${visible ? '' : ' hidden'}>${items}</ol>`
+      : '<p class="sub">Aucune action enregistrée.</p>';
+    const headerAction = editable ? '<button type="button" class="link-btn" data-weekly-add-individual-action>＋ Ajouter une action</button>' : '';
+    return collapsibleWeeklySection(meeting.id, 'actions', 'Actions et acteurs', body, {headerAction, count:actions.length});
   }
 
-  function editActions(project, meeting, problemId) {
-    const problem = problemIn(meeting, problemId);
-    if (!problem) return;
-    const previous = actionsFor(problem);
-    const choices = uniqueActorNames([...previous.flatMap(actionActors), ...actorChoices(project, meeting)]);
+  function editActionComment(project, meeting, index, container) {
+    if (dialog.open || !canEdit() || !Number.isInteger(index) || index < 0) return;
+    const selected = meetingActions(meeting)[index];
+    if (!selected || !container) return;
+    const {action} = selected;
+    const originalActions = JSON.stringify(selected.actions);
+    const cloud = window.MoldCloud;
+    const userId = cloud?.getUserId?.();
+    const canAttach = !!cloud?.canManageAttachments?.();
+    const kept = actionCommentPhotos(action);
+    const staged = [];
+    container.innerHTML = `<form class="weekly-cell-form"><textarea name="comment" data-weekly-field-input aria-label="Commentaire de l’action ${index + 1}">${escape(action.comment)}</textarea>
+      ${commentPhotoLinks(kept, canAttach)}
+      ${canAttach ? '<ul class="weekly-staged-photos" aria-live="polite" hidden></ul><p class="sub">Collez une image ici (Ctrl+V / ⌘+V).</p>' : ''}
+      <p class="weekly-error" role="status" hidden></p>
+      <div class="weekly-actions"><button type="button" class="back-btn">Annuler</button><button type="submit" class="primary-btn">Enregistrer</button></div></form>`;
+    const form = container.querySelector('form');
+    const editor = form.elements.namedItem('comment');
+    const submit = form.querySelector('[type=submit]');
+    const error = form.querySelector('[role=status]');
+    if (canAttach) bindPhotoPaste(editor, staged, () => kept.length);
+    loadWeeklyAttachments(form);
+    for (const button of form.querySelectorAll('[data-remove-comment-photo]')) {
+      button.onclick = () => {
+        const item = button.closest('.weekly-photo-item');
+        kept.splice([...item.parentElement.children].indexOf(item), 1);
+        item.remove();
+        error.hidden = true;
+        editor.focus();
+      };
+    }
+    const finish = record => {
+      container.innerHTML = actionCommentMarkup(record, index, canEdit());
+      loadWeeklyAttachments(container);
+      container.querySelector('button')?.focus({preventScroll:true});
+    };
+    form.querySelector('.back-btn').onclick = () => finish(action);
+    form.onkeydown = event => {
+      if (event.key === 'Escape' && !submit.disabled) { event.preventDefault(); finish(action); }
+    };
+    const currentGroup = () => {
+      if (!form.isConnected || !canEdit() || cloud?.getUserId?.() !== userId) throw new Error('Cette action ne peut plus être modifiée.');
+      const current = findProject(project.id)?.meetings?.find(item => item.id === meeting.id);
+      const group = current && meetingActionGroups(current).find(item => item.key === selected.key);
+      if (!group || JSON.stringify(group.actions) !== originalActions) {
+        throw new Error('Cette action a changé. Rouvrez l’éditeur pour réessayer.');
+      }
+      return group;
+    };
+    form.onsubmit = async event => {
+      event.preventDefault();
+      if (submit.disabled || pendingPhotoUploads.has(meeting.id)) return;
+      const value = editor.value.trim();
+      const photosChanged = staged.length > 0 || kept.length !== actionCommentPhotos(action).length;
+      if (!photosChanged && value === String(action.comment || '').trim()) { finish(action); return; }
+      const uploaded = [];
+      const next = {...action, comment:value};
+      error.hidden = true;
+      pendingPhotoUploads.add(meeting.id);
+      for (const control of form.elements) control.disabled = true;
+      if (staged.length) submit.textContent = 'Envoi…';
+      try {
+        let group = currentGroup();
+        if (photosChanged && !cloud?.canManageAttachments?.()) throw new Error('Vous ne pouvez plus modifier les photos.');
+        for (const file of staged) {
+          uploaded.push(await cloud.uploadPannePhoto(`action-${meeting.id}-${newId()}`, file));
+          group = currentGroup();
+        }
+        if (photosChanged) {
+          if (kept.length || uploaded.length) next.commentPhotos = [...kept, ...uploaded];
+          else delete next.commentPhotos;
+        }
+        if (value || next.commentPhotos?.length) next.commentDate = productionDateTime(new Date(), false).date;
+        else delete next.commentDate;
+        const rollback = setActionGroup(group, group.actions.map((item, position) => position === selected.index ? next : item));
+        try { save(); }
+        catch (cause) { rollback(); throw cause; }
+      } catch (cause) {
+        if (cloud?.getUserId?.() === userId) await Promise.allSettled(uploaded.map(file => cloud.removePannePhoto(file.path)));
+        error.textContent = cause.message || 'Impossible d’enregistrer le commentaire.';
+        error.hidden = false;
+        return;
+      } finally {
+        pendingPhotoUploads.delete(meeting.id);
+        for (const control of form.elements) control.disabled = false;
+        submit.textContent = 'Enregistrer';
+      }
+      finish(next);
+      toast('Commentaire enregistré');
+    };
+    editor.focus({preventScroll:true});
+  }
+
+  function removeMeetingAction(meeting, displayIndex) {
+    if (!canEdit() || dialog.open || pendingPhotoUploads.has(meeting.id)) return;
+    const selected = meetingActions(meeting)[displayIndex];
+    if (!selected || !confirm(`Supprimer l’action « ${selected.action.text || 'Sans intitulé'} » de ce compte rendu ?`)) return;
+    const rollback = setActionGroup(selected, selected.actions.filter((_, index) => index !== selected.index));
+    try { save(); }
+    catch (error) { rollback(); toast(error.message); return; }
+    render();
+    toast('Action supprimée');
+  }
+
+  function editMeetingAction(project, meeting, displayIndex) {
+    if (dialog.open || !canEdit()) return;
+    const groups = meetingActionGroups(meeting);
+    const selected = displayIndex === undefined ? undefined : meetingActions(meeting)[displayIndex];
+    if (displayIndex !== undefined && !selected) return;
+    const initial = selected?.action || {};
+    const initialKey = selected?.key || 'unlinked';
+    const originalActions = JSON.stringify(selected?.actions);
+    const choices = uniqueActorNames([...actionActors(initial), ...actorChoices(project, meeting)]);
     const available = new Map(choices.map(name => [personKey(name), name]));
+    const assigned = new Set(actionActors(initial).map(personKey));
     const checkbox = (name, checked = false) => checklistOption('actor', name, name, checked);
-    const selectedNames = row => [...row.querySelectorAll('[name="actor"]:checked')].map(input => input.value);
-    const updateSummary = row => {
-      row.querySelector('[data-weekly-actor-summary]').textContent = selectedNames(row).join(', ') || 'Aucun acteur sélectionné';
-    };
-    const rowHtml = (action = {}) => {
-      const currentActors = new Set(actionActors(action).map(personKey));
-      return `<fieldset data-weekly-action-row><legend></legend><label>Action<textarea name="actionText">${escape(action.text)}</textarea></label>
-        <details class="weekly-action-actors"><summary>Acteurs <span class="sub" data-weekly-actor-summary></span></summary>
-          <div class="weekly-options" data-weekly-actor-options>${[...available].map(([key, name]) => checkbox(name, currentActors.has(key))).join('')}</div>
-          <div class="weekly-action-actor-entry"><input type="text" data-weekly-actor-name aria-label="Nom d’un autre acteur" placeholder="Saisir un autre nom"><button type="button" class="link-btn" data-weekly-add-actor>Ajouter</button></div>
-        </details><label>Semaine cible${actionWeekSelect(meeting.date, action.targetWeek)}</label>
-        <label class="weekly-action-completed"><input type="checkbox" name="actionCompleted"${action.completed === true ? ' checked' : ''}> Action terminée</label>
-        <button type="button" class="link-btn" data-weekly-remove-action>Retirer cette action</button></fieldset>`;
-    };
-    showForm('Actions et acteurs', `<div class="weekly-action-editor">${(previous.length ? previous : [{}]).map(rowHtml).join('')}</div><div><button type="button" class="link-btn" data-weekly-add-action>＋ Ajouter une action</button></div>`, () => {
-      const actions = [...editor.querySelectorAll('[data-weekly-action-row]')].map(row => {
-        const actors = uniqueActorNames([...selectedNames(row), row.querySelector('[data-weekly-actor-name]').value]);
-        return {text: row.querySelector('[name="actionText"]').value.trim(), actors, actor: actors[0] || '',
-          targetWeek: parseActionWeek(row.querySelector('[name="actionWeek"]').value), completed: row.querySelector('[name="actionCompleted"]').checked};
-      });
-      const isFilled = action => action.text || action.actors.length;
-      if (actions.some(action => action.targetWeek && !isFilled(action))) throw new Error('Ajoutez un intitulé ou un acteur à chaque action ayant une semaine cible.');
-      if (actions.some(action => action.completed && !isFilled(action))) throw new Error('Renseignez l’action avant de la marquer comme terminée.');
-      const filledActions = actions.filter(isFilled);
-      const current = problemIn(findProject(project.id)?.meetings?.find(item => item.id === meeting.id), problemId);
-      if (!current) throw new Error('Ce point de discussion est introuvable.');
+    const title = selected ? 'Modifier l’action' : 'Ajouter une action';
+    const status = initial.completed === true ? 'done' : initial.notCompleted === true ? 'failed'
+      : initial.delayed === true || isActionLate(initial) ? 'delayed' : 'pending';
+    const showDelayFields = status === 'delayed';
+
+    showForm(title, `<div class="weekly-action-editor">
+      <label>Action<textarea name="actionText">${escape(initial.text)}</textarea></label>
+      <label>Point de discussion associé<select name="actionDiscussion"><option value="unlinked">Sans point associé</option>
+        ${groups.filter(group => group.problem).map((group, index) => `<option value="${escape(group.key)}"${group.key === initialKey ? ' selected' : ''}>${discussionNumber(index)} · ${escape(group.problem.issues || 'Sans intitulé')}</option>`).join('')}</select></label>
+      <details class="weekly-action-actors"><summary>Acteurs <span class="sub" data-weekly-actor-summary></span></summary>
+        <div class="weekly-options" data-weekly-actor-options>${[...available].map(([key, name]) => checkbox(name, assigned.has(key))).join('')}</div>
+        <div class="weekly-action-actor-entry"><input type="text" name="manualActor" aria-label="Nom d’un autre acteur" placeholder="Saisir un autre nom"><button type="button" class="link-btn" data-weekly-add-actor>Ajouter</button></div>
+      </details><div class="weekly-action-period-fields"><label>Semaine de début prévue${actionWeekSelect(meeting.date, initial.startWeek, 'actionStartWeek')}</label>
+      <label>Semaine de fin prévue${actionWeekSelect(meeting.date, initial.targetWeek)}</label></div>
+      <label>État de l’action<select name="actionProgress" aria-controls="weekly-action-delay-fields">
+        ${[['pending','À faire'],['delayed','Action retardée'],['done','Terminée'],['failed','Non réalisée']].map(([value,label]) => `<option value="${value}"${status === value ? ' selected' : ''}>${label}</option>`).join('')}
+      </select></label>
+      <fieldset id="weekly-action-delay-fields"${showDelayFields ? '' : ' hidden disabled'}><legend>Report de l’action</legend>
+        <label>Décaler à la semaine${actionWeekSelect(meeting.date, initial.postponedToWeek, 'actionPostponement')}</label>
+        <label>Motif du report ou de la non-réalisation (facultatif)<textarea name="actionDelayReason" maxlength="1000">${escape(initial.delayReason)}</textarea></label>
+      </fieldset>
+    </div>`, form => {
+      const current = findProject(project.id)?.meetings?.find(item => item.id === meeting.id);
+      if (!current) throw new Error('Ce compte rendu est introuvable.');
       if (pendingPhotoUploads.has(meeting.id)) throw new Error('Réessayez après l’importation des images.');
-      const snapshot = [current.actions, current.action, current.actor];
-      current.actions = filledActions;
-      current.action = filledActions[0]?.text || '';
-      current.actor = filledActions[0]?.actor || '';
+      const currentGroups = meetingActionGroups(current);
+      const key = form.get('actionDiscussion');
+      const originalDestination = groups.find(group => group.key === key);
+      const destination = currentGroups.find(group => group.key === key);
+      if (!originalDestination || !destination || destination.problem?.issues !== originalDestination.problem?.issues) {
+        throw new Error('Ce point de discussion a changé. Rouvrez l’éditeur pour réessayer.');
+      }
+      const source = selected && currentGroups.find(group => group.key === selected.key);
+      if (selected && (!source || JSON.stringify(source.actions) !== originalActions)) throw new Error('Cette action a changé. Rouvrez l’éditeur pour réessayer.');
+      const actors = uniqueActorNames([...form.getAll('actor'), form.get('manualActor')]);
+      const progress = form.get('actionProgress');
+      const saveDelayFields = progress === 'delayed';
+      const next = {...initial, text:String(form.get('actionText') || '').trim(), actors, actor:actors[0] || '',
+        startWeek:parseActionWeek(form.get('actionStartWeek')), targetWeek:parseActionWeek(form.get('actionWeek')),
+        completed:progress === 'done'};
+      if (!next.text && !actors.length) throw new Error('Renseignez l’intitulé ou un acteur.');
+      if (next.startWeek && next.targetWeek && next.startWeek > next.targetWeek) throw new Error('La semaine de fin ne peut pas précéder la semaine de début.');
+      if (progress === 'failed') next.notCompleted = true;
+      else delete next.notCompleted;
+      if (saveDelayFields) next.delayed = true;
+      else delete next.delayed;
+      if (saveDelayFields) {
+        const postponedToWeek = parseActionWeek(form.get('actionPostponement'));
+        const delayReason = String(form.get('actionDelayReason') || '').trim();
+        if (postponedToWeek) next.postponedToWeek = postponedToWeek;
+        else delete next.postponedToWeek;
+        if (delayReason) next.delayReason = delayReason;
+        else delete next.delayReason;
+      }
+      if (next.postponedToWeek && (!next.targetWeek || next.postponedToWeek <= next.targetWeek)) {
+        throw new Error(saveDelayFields ? 'Le report doit être après la semaine de fin initiale.'
+          : 'La semaine de fin initiale doit précéder la semaine de report enregistrée.');
+      }
+      if (next.completed && initial.completed !== true) next.completedAt = new Date().toISOString();
+      if (!next.completed) delete next.completedAt;
+      const rollbacks = [];
+      if (source && source.key === destination.key) {
+        rollbacks.push(setActionGroup(source, source.actions.map((action, index) => index === selected.index ? next : action)));
+      } else {
+        if (source) rollbacks.push(setActionGroup(source, source.actions.filter((_, index) => index !== selected.index)));
+        rollbacks.push(setActionGroup(destination, [...destination.actions, next]));
+      }
       try { save(); }
-      catch (error) { [current.actions, current.action, current.actor] = snapshot; throw error; }
+      catch (error) { for (const rollback of rollbacks.reverse()) rollback(); throw error; }
     });
     const editor = dialog.querySelector('.weekly-action-editor');
-    const rows = () => [...editor.querySelectorAll('[data-weekly-action-row]')];
-    const renumber = () => rows().forEach((row, index) => { row.querySelector('legend').textContent = `Action ${index + 1}`; });
+    const progress = editor.querySelector('[name="actionProgress"]');
+    const delayFields = editor.querySelector('#weekly-action-delay-fields');
+    progress.addEventListener('change', () => {
+      const show = progress.value === 'delayed';
+      delayFields.hidden = delayFields.disabled = !show;
+    });
+    const manual = editor.querySelector('[name="manualActor"]');
+    const updateSummary = () => {
+      editor.querySelector('[data-weekly-actor-summary]').textContent = [...editor.querySelectorAll('[name="actor"]:checked')]
+        .map(input => input.value).join(', ') || 'Aucun acteur sélectionné';
+    };
     const addChoice = value => {
       const name = String(value ?? '').trim();
       const key = personKey(name);
       if (!key || available.has(key)) return;
       available.set(key, name);
-      for (const row of rows()) row.querySelector('[data-weekly-actor-options]').insertAdjacentHTML('beforeend', checkbox(name));
+      editor.querySelector('[data-weekly-actor-options]').insertAdjacentHTML('beforeend', checkbox(name));
     };
-    const addManualActor = row => {
-      const input = row.querySelector('[data-weekly-actor-name]');
-      const key = personKey(input.value);
-      if (!key) { input.focus(); return; }
-      addChoice(input.value);
-      const option = [...row.querySelectorAll('[name="actor"]')].find(element => personKey(element.value) === key);
-      option.checked = true;
-      input.value = '';
-      updateSummary(row);
-      input.focus();
+    const addManualActor = () => {
+      const key = personKey(manual.value);
+      if (!key) { manual.focus(); return; }
+      addChoice(manual.value);
+      const option = [...editor.querySelectorAll('[name="actor"]')].find(input => personKey(input.value) === key);
+      if (option) option.checked = true;
+      manual.value = '';
+      updateSummary();
+      manual.focus();
     };
-    renumber();
-    rows().forEach(updateSummary);
-    dialog.querySelector('[data-weekly-add-action]').onclick = () => {
-      editor.insertAdjacentHTML('beforeend', rowHtml());
-      renumber();
-      updateSummary(editor.lastElementChild);
-      editor.lastElementChild.querySelector('textarea').focus();
-    };
-    editor.addEventListener('change', event => {
-      if (event.target.matches('[name="actor"]')) updateSummary(event.target.closest('[data-weekly-action-row]'));
-    });
-    editor.addEventListener('keydown', event => {
-      if (event.key !== 'Enter' || event.isComposing || !event.target.matches('[data-weekly-actor-name]')) return;
+    updateSummary();
+    editor.addEventListener('change', event => { if (event.target.matches('[name="actor"]')) updateSummary(); });
+    editor.querySelector('[data-weekly-add-actor]').onclick = addManualActor;
+    manual.addEventListener('keydown', event => {
+      if (event.key !== 'Enter' || event.isComposing) return;
       event.preventDefault();
-      addManualActor(event.target.closest('[data-weekly-action-row]'));
+      addManualActor();
     });
-    editor.addEventListener('click', event => {
-      const remove = event.target.closest('[data-weekly-remove-action]');
-      if (remove) { remove.closest('[data-weekly-action-row]').remove(); renumber(); }
-      if (event.target.closest('[data-weekly-add-actor]')) addManualActor(event.target.closest('[data-weekly-action-row]'));
-    });
+    editor.querySelector('textarea').focus();
     window.MoldCloud?.listActiveMembers?.().then(members => {
       if (editor.isConnected) members.forEach(member => addChoice(member.display_name));
     }).catch(() => {});
@@ -1654,6 +2630,16 @@
     return [...new Set([
       ...roles.map(([key]) => project[key]), ...(meeting.attendees || []), meeting.actor
     ].map(name => (name || '').trim()).filter(Boolean))];
+  }
+
+  function discussionOperationFields(project, problem = {}) {
+    const entries = operationFlowEntries(project);
+    const selected = linkedDiscussionOperation(problem, entries);
+    return `<label>Opération du schéma<select name="operation" data-weekly-operation-choice>
+        <option value="">${entries.length ? 'Aucune opération associée' : 'Aucune opération définie dans le schéma'}</option>
+        ${problem.operation && !selected ? `<option value="keep" selected>${escape(problem.operation)} (hors schéma)</option>` : ''}
+        ${entries.map(item => `<option value="flow:${escape(item.id)}"${item === selected ? ' selected' : ''}>${operationFlowLabel(item.index)} · ${escape(item.name)}</option>`).join('')}
+      </select></label>`;
   }
 
   function meetingFieldInput(key, label, value = '') {
@@ -1671,13 +2657,12 @@
     const busy = pendingPhotoUploads.has(meeting.id);
     const editable = canEdit() && window.MoldCloud?.canManageAttachments?.();
     const attachments = (problem[photoFields.get(key)] || []).filter(photo => photo.path);
-    return `${attachments.length ? `<div class="weekly-photos">${attachments.map(file => {
+    return `<div data-weekly-attachment-area="${key}">${attachments.length ? `<div class="weekly-photos">${attachments.map(file => {
       const name = escape(file.name || (isWeeklyDocument(file) ? 'Document' : 'Photo'));
       return isWeeklyDocument(file)
         ? `<a class="weekly-document-link" data-weekly-document="${escape(file.path)}" data-weekly-document-name="${name}" target="_blank" rel="noopener noreferrer" aria-label="Télécharger ${name}"><span aria-hidden="true">↓</span>${name}</a>`
         : `<div class="weekly-photo-item"><a data-weekly-photo="${escape(file.path)}" target="_blank" rel="noopener noreferrer" aria-label="Ouvrir ${name}"><span>${name}</span></a>${editable ? `<button type="button" class="relation-link weekly-photo-remove" data-weekly-remove-photo="${escape(file.path)}" data-weekly-photo-field="${key}" aria-label="Supprimer ${name}"${busy ? ' disabled' : ''}>Supprimer</button>` : ''}</div>`;
-    }).join('')}</div>` : ''}
-      ${editable ? `<button type="button" class="relation-link weekly-add-photos" data-weekly-add-photos ${busy ? 'disabled' : ''}>${busy ? 'Importation…' : '＋ Ajouter des fichiers'}</button><input type="file" data-weekly-photo-input="${key}" accept="${[...photoTypes, ...weeklyDocumentExtensions.map(ext => '.' + ext)].join(',')}" multiple hidden>` : ''}`;
+    }).join('')}</div>` : ''}</div>`;
   }
 
   function removeMeetingPhoto(key, path, problemId) {
@@ -1696,8 +2681,8 @@
     toast('Photo retirée du compte rendu.');
   }
 
-  function loadWeeklyAttachments() {
-    for (const link of content.querySelectorAll('[data-weekly-document]')) {
+  function loadWeeklyAttachments(root = content) {
+    for (const link of root.querySelectorAll('[data-weekly-document]')) {
       window.MoldCloud?.achatAttachmentUrl?.(link.dataset.weeklyDocument).then(url => {
         if (!link.isConnected || !url) return;
         const download = new URL(url, document.baseURI);
@@ -1705,7 +2690,7 @@
         link.href = download.href;
       }).catch(() => {});
     }
-    for (const link of content.querySelectorAll('[data-weekly-photo]')) {
+    for (const link of root.querySelectorAll('[data-weekly-photo]')) {
       window.MoldCloud?.pannePhotoUrl?.(link.dataset.weeklyPhoto).then(url => {
         if (!link.isConnected || !url) return;
         const image = document.createElement('img');
@@ -1717,50 +2702,80 @@
     }
   }
 
-  async function uploadMeetingPhotos(files, key, problemId) {
-    const photoField = photoFields.get(key);
+  function weeklyClipboardImages(event) {
+    if (!event.clipboardData) return [];
+    const images = [...(event.clipboardData.items || [])].map(item => item.kind === 'file' ? item.getAsFile() : null).filter(Boolean);
+    return (images.length ? images : [...event.clipboardData.files]).filter(file => file.type.startsWith('image/'));
+  }
+
+  const largeMeetingFields = new Set(['issues', 'description', 'analysis', 'solutions', 'comment']);
+  function openLargeMeetingEditor(key, label, problem, findProblem, meetingId) {
     const cloud = window.MoldCloud;
-    const projectId = selectedId;
-    const meetingId = selectedMeetingId;
-    const findProblem = () => problemIn(findProject(projectId)?.meetings?.find(meeting => meeting.id === meetingId), problemId);
-    if (!photoField || !files.length || !canEdit() || !cloud?.canManageAttachments?.() || !findProblem() || pendingPhotoUploads.has(meetingId)) return;
-    if (files.some(file => !file.size || (photoTypes.includes(file.type)
-      ? file.size > 3 * 1024 * 1024
-      : !weeklyDocumentExtensions.some(ext => file.name.toLowerCase().endsWith('.' + ext)) || file.size > 10 * 1024 * 1024))) {
-      toast('Images JPG, PNG ou WebP : 3 Mo max. Documents compatibles : 10 Mo max.');
-      return;
-    }
-    const refresh = () => { if (view === 'reports' && selectedId === projectId && selectedMeetingId === meetingId) render(); };
-    const uploaded = [];
-    pendingPhotoUploads.add(meetingId);
-    refresh();
-    try {
-      for (const file of files) {
-        const owner = `reunion-${meetingId}-${newId()}`;
-        if (photoTypes.includes(file.type)) uploaded.push(await cloud.uploadPannePhoto(owner, file));
-        else {
-          const documentFile = new File([file], file.name, {type:'application/octet-stream', lastModified:file.lastModified});
-          uploaded.push({...await cloud.uploadAchatAttachment(owner, documentFile), bucket:'achat-attachments'});
+    const photoField = photoFields.get(key);
+    const canPaste = photoField && cloud?.canManageAttachments?.();
+    const staged = [];
+    showForm(`Modifier · ${escape(label)}`, `<label class="weekly-large-editor">${escape(label)}${meetingFieldInput(key, label, problem[key])}</label>
+      ${canPaste ? '<p class="sub">Collez une image dans le champ (Ctrl+V / ⌘+V). Elle sera ajoutée à l’enregistrement.</p><ul data-weekly-staged-images hidden></ul><p class="weekly-error" data-weekly-paste-error role="status" hidden></p>' : ''}`,
+      async form => {
+        if (staged.length && !cloud.canManageAttachments?.()) throw new Error('Vous ne pouvez plus joindre d’images.');
+        const uploaded = [];
+        if (staged.length) pendingPhotoUploads.add(meetingId);
+        try {
+          for (const file of staged) uploaded.push(await cloud.uploadPannePhoto(`reunion-${meetingId}-${newId()}`, file));
+          const current = findProblem();
+          if (!canEdit() || !current) throw new Error('Ce compte rendu ne peut plus être modifié.');
+          const oldText = current[key];
+          const oldCommentDate = current.commentDate;
+          const oldConclusionTime = current.conclusionUpdatedAt;
+          const oldPhotos = photoField ? current[photoField] : undefined;
+          setMeetingText(current, key, String(form.get(key) || '').trim(), {conclusion:true});
+          if (uploaded.length) current[photoField] = [...(oldPhotos || []), ...uploaded];
+          try { save(); }
+          catch (error) {
+            current[key] = oldText;
+            if (key === 'comment') {
+              if (oldCommentDate === undefined) delete current.commentDate;
+              else current.commentDate = oldCommentDate;
+              if (oldConclusionTime === undefined) delete current.conclusionUpdatedAt;
+              else current.conclusionUpdatedAt = oldConclusionTime;
+            }
+            if (uploaded.length) current[photoField] = oldPhotos;
+            throw error;
+          }
+        } catch (error) {
+          await Promise.allSettled(uploaded.map(file => cloud.removePannePhoto(file.path)));
+          throw error;
+        } finally {
+          if (staged.length) pendingPhotoUploads.delete(meetingId);
         }
+      }, {lockDuringSave: true});
+    const editor = dialog.querySelector('[data-weekly-field-input]');
+    if (canPaste) editor.addEventListener('paste', event => {
+      const files = weeklyClipboardImages(event);
+      if (!files.length) return;
+      event.preventDefault();
+      if (editor.form.querySelector('[type=submit]').disabled) return;
+      const error = dialog.querySelector('[data-weekly-paste-error]');
+      if (files.some(file => !file.size || !photoTypes.includes(file.type) || file.size > 3 * 1024 * 1024)) {
+        error.textContent = 'Collez une image JPG, PNG ou WebP de 3 Mo maximum.';
+        error.hidden = false;
+        return;
       }
-      const problem = findProblem();
-      if (!problem || !canEdit() || !cloud.canManageAttachments()) throw new Error('Le compte rendu ne peut plus être modifié.');
-      const previous = problem[photoField];
-      problem[photoField] = [...(previous || []), ...uploaded];
-      try { save(); }
-      catch (error) { problem[photoField] = previous; throw error; }
-      toast('Fichiers ajoutés');
-    } catch (error) {
-      await Promise.allSettled(uploaded.map(file => isWeeklyDocument(file) ? cloud.removeAchatAttachment(file.path) : cloud.removePannePhoto(file.path)));
-      toast(error.message);
-    } finally {
-      pendingPhotoUploads.delete(meetingId);
-      refresh();
-    }
+      error.hidden = true;
+      staged.push(...files);
+      const list = dialog.querySelector('[data-weekly-staged-images]');
+      list.hidden = false;
+      for (const file of files) {
+        const item = document.createElement('li');
+        item.textContent = file.name || 'Image collée';
+        list.append(item);
+      }
+    });
+    editor.focus();
   }
 
   function startCellEdit(cell) {
-    if (view !== 'reports' || !canEdit()) return;
+    if (view !== 'reports' || !canEdit() || dialog.open) return;
     if (pendingPhotoUploads.has(selectedMeetingId)) return;
     const active = content.querySelector('.weekly-cell-form [data-weekly-field-input]');
     if (active) { active.focus(); return; }
@@ -1772,6 +2787,10 @@
     const meeting = findMeeting();
     const problem = problemIn(meeting, problemId);
     if (!field || !problem) return;
+    if (largeMeetingFields.has(key)) {
+      openLargeMeetingEditor(key, field[1], problem, () => problemIn(findMeeting(), problemId), meetingId);
+      return;
+    }
 
     const text = cell.querySelector('[data-weekly-note-text]');
     text.innerHTML = `<form class="weekly-cell-form">${meetingFieldInput(key, field[1], problem[key])}
@@ -1796,16 +2815,17 @@
       try { save(); }
       catch (error) { current[key] = previous; toast(error.message); return; }
       finish();
-      if (['resolutionDueDate', 'problemState', 'issues'].includes(key) && selectedMeetingId === meetingId) {
+      if (['problemState', 'issues'].includes(key) && selectedMeetingId === meetingId) {
         refreshMeetingPlanning(findProject(selectedId));
       }
+      if (key === 'problemState') refreshOperationFlowStatus(findProject(projectId), findMeeting());
       toast('Enregistrement effectué');
     };
     input.focus();
   }
 
-  function showForm(title, body, commit, {readOnly = false, canSubmit = canEdit, submitLabel = 'Enregistrer', success = 'Enregistrement effectué', afterSave} = {}) {
-    dialog.innerHTML = `<form class="weekly-form"><h2 id="weekly-dialog-title">${title}</h2>${body}
+  function showForm(title, body, commit, {readOnly = false, canSubmit = canEdit, submitLabel = 'Enregistrer', success = 'Enregistrement effectué', afterSave, lockDuringSave = false} = {}) {
+    dialog.innerHTML = `<form class="weekly-form"${lockDuringSave ? ' data-weekly-lock-while-saving' : ''}><h2 id="weekly-dialog-title">${title}</h2>${body}
       <p class="weekly-error" role="alert" hidden></p><div class="weekly-actions"><button type="button" class="back-btn" data-weekly-cancel>Annuler</button><button type="submit" class="primary-btn">${submitLabel}</button></div></form>`;
     dialog.querySelector('[data-weekly-cancel]').onclick = () => dialog.close();
     dialog.querySelector('form').onsubmit = async event => {
@@ -1815,6 +2835,8 @@
       const submit = form.querySelector('[type=submit]');
       if (submit.disabled) return;
       submit.disabled = true;
+      const cancel = form.querySelector('[data-weekly-cancel]');
+      if (lockDuringSave) cancel.disabled = true;
       try {
         await commit(new FormData(form));
         if (form.isConnected) dialog.close();
@@ -1822,11 +2844,12 @@
         if (success) toast(success);
         afterSave?.();
       } catch (error) {
-        const message = form.querySelector('.weekly-error');
+        const message = form.querySelector('.weekly-error[role="alert"]');
         message.hidden = false;
         message.textContent = error.message;
       } finally {
         submit.disabled = false;
+        if (lockDuringSave) cancel.disabled = false;
       }
     };
     dialog.showModal();
@@ -1844,26 +2867,19 @@
       <div class="weekly-options">${options.map(([id, label]) => checklistOption(key, id, label, selected.includes(id))).join('') || '<span class="sub">Aucune fiche disponible.</span>'}</div></fieldset>`;
   }
 
-  function editRequirements(projectId, focusField = 'productionDeadline') {
+  function editRequirements(projectId) {
     const project = findProject(projectId);
     if (view !== 'reports' || selectedId !== projectId || !canEditRequirements(project) || dialog.open) return;
     const {deadline, quantity, projectAmountCents} = sharedRequirements.get(projectId) || project.productionTargets || {};
     showForm('Modifier les exigences', `
       <label>Date limite de production<input name="productionDeadline" type="date" value="${escape(deadline)}"></label>
-      <label>Quantité à produire (pièces)<input name="productionQuantity" type="number" min="0" step="1" value="${escape(quantity)}"></label>
-      <label>Montant prévisionnel de l’outillage (€)<input name="projectAmount" type="number" min="0" max="999999999.99" step="0.01" value="${projectAmountCents == null ? '' : (projectAmountCents / 100).toFixed(2)}"></label>`, async fields => {
+      <label>Quantité à produire (pièces)<input name="productionQuantity" type="number" min="0" step="1" value="${escape(quantity)}"></label>`, async fields => {
       const current = findProject(projectId);
       if (!canEditRequirements(current)) throw new Error('Vous ne pouvez pas modifier les exigences de ce projet.');
       const quantityText = String(fields.get('productionQuantity') || '').trim();
       const productionQuantity = quantityText ? Number(quantityText) : null;
       if (productionQuantity !== null && (!Number.isSafeInteger(productionQuantity) || productionQuantity < 0)) throw new Error('Saisissez une quantité entière positive ou nulle.');
-      const amount = String(fields.get('projectAmount') || '').trim().replace(',', '.');
-      if (amount && !/^\d{1,9}(?:\.\d{1,2})?$/.test(amount)) throw new Error('Saisissez un montant supérieur ou égal à zéro, avec deux décimales au maximum.');
-      const entered = {
-        deadline: fields.get('productionDeadline') || null,
-        quantity: productionQuantity,
-        projectAmountCents: amount ? Math.round(Number(amount) * 100) : null
-      };
+      const entered = {deadline: fields.get('productionDeadline') || null, quantity: productionQuantity};
       const initial = {deadline: deadline || null, quantity: quantity ?? null, projectAmountCents: projectAmountCents ?? null};
       const changes = Object.fromEntries(Object.entries(entered).filter(([key, value]) => value !== initial[key]));
       if (!Object.keys(changes).length) return;
@@ -1890,7 +2906,7 @@
       try { save(); }
       catch (error) { current.productionTargets = previous; throw error; }
     }, {canSubmit: () => canEditRequirements(findProject(projectId))});
-    dialog.querySelector('form').elements.namedItem(focusField)?.focus();
+    dialog.querySelector('form').elements.namedItem('productionDeadline')?.focus();
   }
 
   async function deleteActualProductionReading(project, readingId, button) {
@@ -1908,12 +2924,7 @@
       const current = actualProductionByProject.get(project.id) || [];
       const readings = current.filter(row => row.id !== reading.id);
       actualProductionByProject.set(project.id, readings);
-      if (view === 'reports' && selectedId === project.id) {
-        const history = content.querySelector('.weekly-production-history');
-        if (history && !history.querySelector('.weekly-production-inline')) {
-          history.innerHTML = productionHistoryMarkup(readings, canEditActualProduction(findProject(project.id)));
-        }
-      }
+      updateProductionHistory(project.id, readings);
       toast('Relevé supprimé.');
     } catch (error) {
       if (cloud.getUserId() === userId) toast(['PGRST202', '42883'].includes(error.code)
@@ -1970,8 +2981,10 @@
           : settings.type === 'time' ? productionTimestamp(date, value) : value;
         const updated = await window.MoldCloud.updateWeeklyProductionReading(project.id, reading.id, settings.field, normalized);
         const current = actualProductionByProject.get(project.id) || [];
-        actualProductionByProject.set(project.id, current.map(row => row.id === reading.id ? updated : row)
-          .sort((a, b) => Date.parse(b.recordedAt) - Date.parse(a.recordedAt) || b.id - a.id));
+        const readings = current.map(row => row.id === reading.id ? updated : row)
+          .sort((a, b) => Date.parse(b.recordedAt) - Date.parse(a.recordedAt) || b.id - a.id);
+        actualProductionByProject.set(project.id, readings);
+        updateProducedQuantities(project.id, readings);
         if (card.isConnected) {
           card.closest('.weekly-actual-production').outerHTML = actualProductionMarkup(findProject(project.id) || project);
           [...content.querySelectorAll(`[data-weekly-production-field="${card.dataset.weeklyProductionField}"]`)]
@@ -1997,8 +3010,10 @@
     const project = findProject(projectId);
     if (view !== 'reports' || selectedId !== projectId || !canEditActualProduction(project) || dialog.open) return;
     const allowed = () => canEditActualProduction(findProject(projectId));
+    const references = (referenceOrdersByProject.get(projectId)?.rows || []).map(order => `<option value="${escape(order.reference)}"></option>`).join('');
     showForm('Ajouter un relevé de production', `
-      <label>Référence<input name="actualReference" maxlength="120"></label>
+      <label>Référence<input name="actualReference" maxlength="120"${references ? ' list="weekly-production-references"' : ''}></label>
+      ${references ? `<datalist id="weekly-production-references">${references}</datalist>` : ''}
       <label>Quantité produite (pièces)<input name="actualQuantity" type="number" min="0" max="9007199254740991" step="1" required></label>
       <label>Date du relevé<input name="actualRecordedAt" type="date" value="${productionDateTime(new Date(), false).date}" required></label>
       <label>Heure du relevé (Paris, facultative)<input name="actualTime" type="time"></label>`, async fields => {
@@ -2090,8 +3105,24 @@
     }).catch(() => {});
   }
 
-  function meetingForm(project, meeting, problemId, weekDate) {
+  function editProblemForm(project, meeting, problemId) {
     const problem = problemIn(meeting, problemId);
+    if (!problem) return;
+    showForm('Modifier le problème', problemEditorFields.map(([key, label]) => key === 'operation'
+      ? discussionOperationFields(project, problem)
+      : `<label>${label}${meetingFieldInput(key, label, problem[key])}</label>`).join(''), form => {
+      const current = findProject(project.id);
+      const record = current?.meetings?.find(item => item.id === meeting.id);
+      const currentProblem = problemIn(record, problemId);
+      if (!currentProblem) throw new Error('Ce problème est introuvable.');
+      const operation = readDiscussionOperation(current, form, currentProblem);
+      for (const [key] of problemEditorFields) if (key !== 'operation') setMeetingText(currentProblem, key, form.get(key).trim());
+      setDiscussionOperation(currentProblem, operation);
+      save();
+    });
+  }
+
+  function meetingForm(project, meeting, weekDate) {
     const initialDate = meeting?.date || weekDate || defaultMeetingDate(project);
     const dateRange = weekDate ? weekBounds(weekDate) : [];
     const dateLimits = dateRange.length ? ` min="${dateRange[0]}" max="${dateRange[1]}"` : '';
@@ -2101,8 +3132,7 @@
     showForm(meeting ? 'Modifier le compte rendu' : 'Nouveau compte rendu', `
       <label>Date de réunion<input type="date" name="date" required value="${escape(initialDate)}"${dateLimits}></label>
       ${meeting ? '' : '<p class="sub" data-weekly-copy-source aria-live="polite"></p>'}
-      <div class="weekly-attendees">${checklist('attendees', 'Participants à la réunion', [...names].map(id => ({id})), attendees)}</div>
-      ${problem ? meetingFields.map(([key, label]) => `<label>${label}${meetingFieldInput(key, label, problem[key])}</label>`).join('') : ''}`, form => {
+      <div class="weekly-attendees">${checklist('attendees', 'Participants à la réunion', [...names].map(id => ({id})), attendees)}</div>`, form => {
       const current = findProject(project.id);
       if (!current) throw new Error('Ce projet est introuvable.');
       const meetings = current.meetings ||= [];
@@ -2121,10 +3151,8 @@
         return;
       }
       const record = meetings.find(item => item.id === meeting.id);
-      const currentProblem = problemIn(record, problemId);
-      if (!record || !currentProblem) throw new Error('Ce compte rendu est introuvable.');
+      if (!record) throw new Error('Ce compte rendu est introuvable.');
       Object.assign(record, {date, attendees: form.getAll('attendees')});
-      for (const [key] of meetingFields) currentProblem[key] = form.get(key).trim();
       save();
     });
     if (!meeting) {
@@ -2171,15 +3199,25 @@
     if (meeting) return meetingDetail(project, meeting);
     return project ? detail(project) : overview();
   };
+  const dashboardMobileAppCard = () => `<section class="card dashboard-mobile-app" aria-labelledby="dashboard-mobile-app-title">
+    <div><h3 id="dashboard-mobile-app-title">Application mobile ToolManager</h3>
+      <p>Ouvrez le lien sur votre téléphone. Sur Android (Chrome), choisissez « Installer l’application ». Sur iPhone (Safari), choisissez « Partager », puis « Sur l’écran d’accueil ».</p>
+    </div>
+    <a class="dashboard-mobile-app-link" href="${escape(location.origin)}/" target="_blank" rel="noopener noreferrer">
+      <strong>Ouvrir le lien d’installation</strong><small>${escape(location.host)}</small>
+    </a>
+  </section>`;
   const renderBase = render;
+  let renderedActionWeek = '';
   render = () => {
+    renderedActionWeek = parisActionWeek();
     hideProblemComment();
     renderBase();
     updateButton();
     if (view === 'dashboard') {
       if (document.querySelector('link[href^="pwa-mobile.css"]')) content.insertAdjacentHTML('afterbegin', mobilePersonalOverview());
       const personalCard = content.querySelector(':scope > .my-related-hero');
-      const weeklyCards = personalWeeklyTopics() + dashboardActionTimeline() + dashboardGlobalPlanning() + dashboardTeamRoles();
+      const weeklyCards = dashboardMobileAppCard() + personalWeeklyTopics() + dashboardActionTimeline() + dashboardGlobalPlanning() + dashboardTeamRoles();
       if (personalCard) personalCard.insertAdjacentHTML('afterend', weeklyCards);
       else content.insertAdjacentHTML('beforeend', weeklyCards);
     }
@@ -2190,6 +3228,7 @@
       requirementsProjectId = projectId;
       refreshRequirements(projectId).catch(() => {});
       refreshActualProduction(projectId).catch(() => {});
+      void refreshReferenceOrders(projectId);
     }
   };
   window.addEventListener('toolmanager-role-ready', () => {
@@ -2199,7 +3238,9 @@
   window.addEventListener('toolmanager-logged-out', () => {
     hideProblemComment();
     sharedRequirements.clear();
+    referenceOrdersByProject.clear();
     actualProductionByProject.clear();
+    expandedWeeklySections.clear();
     dashboardActor = null;
     dashboardPlanningFilters = {};
     expandedDashboardWeeks.clear();
@@ -2209,9 +3250,12 @@
     if (view === 'reports') render();
   });
   window.addEventListener('focus', () => {
+    if (['reports', 'dashboard', 'mine'].includes(view) && !dialog.open && !content.querySelector('.weekly-cell-form') &&
+        renderedActionWeek !== parisActionWeek()) render();
     if (view === 'reports' && !dialog.open) {
       refreshRequirements(selectedId).catch(() => {});
       refreshActualProduction(selectedId).catch(() => {});
+      void refreshReferenceOrders(selectedId);
     }
   });
 
@@ -2260,29 +3304,34 @@
       window.ToolDocumentViewer.open(weeklyPhoto.href, {name, type:'image/jpeg'}).catch(error => toast(error.message));
       return;
     }
+    if (event.target.closest('[data-weekly-email]')) { showWeeklyMail(); return; }
     if (event.target.closest('[data-weekly-export]')) { showWeeklyExport(); return; }
+    const toggleMeetingSection = event.target.closest('[data-weekly-toggle-meeting-section]');
+    if (toggleMeetingSection) {
+      const section = toggleMeetingSection.closest('[data-weekly-meeting-section]');
+      const body = section.querySelector('.weekly-meeting-section-body');
+      const editing = body.querySelector('.weekly-cell-form [data-weekly-field-input], .weekly-production-inline input');
+      if (!body.hidden && editing) { editing.focus(); return; }
+      body.hidden = !body.hidden;
+      const stateKey = weeklySectionKey(section.dataset.weeklyMeetingSection, toggleMeetingSection.dataset.weeklyToggleMeetingSection);
+      if (body.hidden) expandedWeeklySections.delete(stateKey);
+      else expandedWeeklySections.add(stateKey);
+      const headerAction = section.querySelector('[data-weekly-expanded-only]');
+      if (headerAction) headerAction.hidden = body.hidden;
+      toggleMeetingSection.setAttribute('aria-expanded', String(!body.hidden));
+      toggleMeetingSection.textContent = meetingSectionToggleLabel(body.hidden);
+      return;
+    }
     const jumpProblem = event.target.closest('[data-weekly-jump-problem]');
     if (jumpProblem && selectedMeetingId) {
-      const body = content.querySelector('#weekly-problem-section-body');
+      const body = content.querySelector('#weekly-meeting-problems-body');
       const row = body?.querySelectorAll('tr[data-weekly-problem]')[Number(jumpProblem.dataset.weeklyJumpProblem)];
       if (!row) return;
-      if (body.hidden) content.querySelector('[data-weekly-toggle-problem-section]')?.click();
+      if (body.hidden) content.querySelector('[data-weekly-toggle-meeting-section="problems"]')?.click();
       const toggle = row.querySelector('[data-weekly-toggle-problem]');
       if (row.hasAttribute('data-collapsed')) toggle?.click();
       toggle?.focus({preventScroll:true});
       row.cells[0]?.scrollIntoView({block:'start', inline:'nearest'});
-      return;
-    }
-    const toggleProblemSection = event.target.closest('[data-weekly-toggle-problem-section]');
-    if (toggleProblemSection && selectedMeetingId) {
-      const body = content.querySelector('#weekly-problem-section-body');
-      const editing = body.querySelector('.weekly-cell-form [data-weekly-field-input]');
-      if (editing) { editing.focus(); return; }
-      body.hidden = !body.hidden;
-      if (body.hidden) collapsedProblemSections.add(selectedMeetingId);
-      else collapsedProblemSections.delete(selectedMeetingId);
-      toggleProblemSection.setAttribute('aria-expanded', String(!body.hidden));
-      toggleProblemSection.textContent = discussionSectionToggleLabel(body.hidden);
       return;
     }
     const toggleProblem = event.target.closest('[data-weekly-toggle-problem]');
@@ -2304,7 +3353,6 @@
     }
     const weekEdit = event.target.closest('[data-weekly-edit-week]');
     if (weekEdit) { if (canEdit()) editWeek(weekEdit.dataset.weeklyEditWeek); return; }
-    const addPhotos = event.target.closest('[data-weekly-add-photos]');
     const removePhoto = event.target.closest('[data-weekly-remove-photo]');
     if (removePhoto) {
       const row = removePhoto.closest('[data-weekly-problem]');
@@ -2313,13 +3361,22 @@
       if (row) removeMeetingPhoto(removePhoto.dataset.weeklyPhotoField, removePhoto.dataset.weeklyRemovePhoto, row.dataset.weeklyProblem);
       return;
     }
-    if (addPhotos) {
-      const editor = content.querySelector('.weekly-cell-form [data-weekly-field-input]');
-      if (editor) { editor.focus(); return; }
-      addPhotos.closest('td')?.querySelector('[data-weekly-photo-input]')?.click();
+    const project = findProject(selectedId);
+    if (event.target.closest('[data-weekly-edit-conclusion]')) {
+      if (project) editProjectConclusion(project);
       return;
     }
-    const project = findProject(selectedId);
+    const journalButton = event.target.closest('[data-weekly-add-journal], [data-weekly-edit-journal]');
+    if (journalButton) {
+      if (project) editJournalEntry(project, journalButton.dataset.weeklyEditJournal);
+      return;
+    }
+    const orderButton = event.target.closest('[data-weekly-add-reference-order], [data-weekly-edit-reference-order], [data-weekly-delete-reference-order]');
+    if (orderButton && project) {
+      if (orderButton.hasAttribute('data-weekly-delete-reference-order')) void deleteReferenceOrder(project, orderButton.dataset.weeklyDeleteReferenceOrder, orderButton);
+      else editReferenceOrder(project, orderButton.dataset.weeklyEditReferenceOrder);
+      return;
+    }
     const productionField = event.target.closest('[data-weekly-production-field]');
     const editReading = event.target.closest('[data-weekly-edit-reading-field]');
     if (editReading) {
@@ -2401,7 +3458,7 @@
     const editDate = event.target.closest('[data-weekly-edit-date]');
     if (editDate) {
       const subject = listedSubjects().find(({project}) => project.id === editDate.dataset.weeklyEditDate);
-      if (subject?.meeting && canEdit()) editSubjectMeetingDate(subject.project, subject.meeting, weekLabel(subject.meeting.date));
+      if (subject?.meeting && canEdit()) editSubjectMeetingDate(subject.project, subject.meeting, selectedWeek);
       return;
     }
     const editRow = event.target.closest('[data-weekly-edit-row]');
@@ -2412,7 +3469,7 @@
     }
     if (open) {
       const subject = listedSubjects().find(({project}) => project.id === open.dataset.weeklyOpen);
-      if (subject) { selectedId = subject.project.id; selectMeeting(subject.meeting); render(); }
+      if (subject) { openSubject(subject.project, subject.meeting); render(); }
     }
     else if (event.target.closest('[data-weekly-back]')) { selectedId = null; render(); }
     else if (project && canEdit()) {
@@ -2430,18 +3487,35 @@
         expenseForm(project, expense.dataset.weeklyExpense);
         return;
       }
-      const actions = event.target.closest('[data-weekly-edit-actions]');
-      if (actions) {
+      const actionComment = event.target.closest('[data-weekly-action-comment]');
+      if (actionComment) {
         const editor = content.querySelector('.weekly-cell-form [data-weekly-field-input]');
         if (editor) { editor.focus(); return; }
         const meeting = project.meetings?.find(item => item.id === selectedMeetingId);
-        if (meeting && !pendingPhotoUploads.has(meeting.id)) editActions(project, meeting, actions.closest('[data-weekly-problem]')?.dataset.weeklyProblem);
+        if (meeting && !pendingPhotoUploads.has(meeting.id)) editActionComment(project, meeting, Number(actionComment.dataset.weeklyActionComment), actionComment.closest('.weekly-action-comment'));
+        return;
+      }
+      const actionButton = event.target.closest('[data-weekly-add-individual-action], [data-weekly-edit-action], [data-weekly-delete-action]');
+      if (actionButton) {
+        const editor = content.querySelector('.weekly-cell-form [data-weekly-field-input]');
+        if (editor) { editor.focus(); return; }
+        const meeting = project.meetings?.find(item => item.id === selectedMeetingId);
+        if (!meeting || pendingPhotoUploads.has(meeting.id)) return;
+        if (actionButton.hasAttribute('data-weekly-delete-action')) removeMeetingAction(meeting, Number(actionButton.dataset.weeklyDeleteAction));
+        else editMeetingAction(project, meeting, actionButton.hasAttribute('data-weekly-edit-action') ? Number(actionButton.dataset.weeklyEditAction) : undefined);
         return;
       }
       const remove = event.target.closest('[data-weekly-remove-problem]');
       if (remove) {
         const row = remove.closest('[data-weekly-problem]');
         if (row) removeProblem(project, selectedMeetingId, row.dataset.weeklyProblem);
+        return;
+      }
+      const editOperation = event.target.closest('[data-weekly-edit-operation-flow]');
+      if (editOperation) {
+        const editor = content.querySelector('.weekly-cell-form [data-weekly-field-input]');
+        if (editor) { editor.focus(); return; }
+        editOperationFlow(project, editOperation.dataset.weeklyEditOperationFlow);
         return;
       }
       if (event.target.closest('[data-weekly-add-problem]')) {
@@ -2458,7 +3532,14 @@
       if (event.target.closest('[data-weekly-edit]')) projectForm(project);
       const button = event.target.closest('[data-weekly-meeting]');
       const meeting = project.meetings?.find(item => item.id === button?.dataset.weeklyMeeting);
-      if (meeting) meetingForm(project, meeting, button.closest('[data-weekly-problem]')?.dataset.weeklyProblem);
+      if (meeting && !dialog.open) {
+        const editor = content.querySelector('.weekly-cell-form [data-weekly-field-input]');
+        if (editor) { editor.focus(); return; }
+        const row = button.closest('[data-weekly-problem]');
+        if (row) editProblemForm(project, meeting, row.dataset.weeklyProblem);
+        else meetingForm(project, meeting);
+        if (button.hasAttribute('data-weekly-focus-operation')) dialog.querySelector('[name="operation"]')?.focus();
+      }
     }
   });
   $('#globalSearch').addEventListener('input', () => {
@@ -2480,20 +3561,43 @@
   window.addEventListener('scroll', hideProblemComment, {capture: true, passive: true});
   window.addEventListener('resize', hideProblemComment);
   content.addEventListener('dblclick', event => {
-    const field = event.target.closest('[data-weekly-requirement-field]');
-    if (field && selectedId) {
-      void editRequirements(selectedId, field.dataset.weeklyRequirementField);
-      return;
-    }
     const cell = event.target.closest('[data-weekly-note]');
-    if (cell && !event.target.closest('.weekly-cell-form, .weekly-photos, .weekly-add-photos, [data-weekly-toggle-problem]')) startCellEdit(cell);
+    if (cell && !event.target.closest('.weekly-cell-form, .weekly-photos, [data-weekly-toggle-problem]')) startCellEdit(cell);
+  });
+  content.addEventListener('click', event => {
+    const cell = event.target.closest('[data-weekly-note]');
+    if (!cell?.closest('.weekly-meeting-table') || !largeMeetingFields.has(cell.dataset.weeklyNote) || cell.closest('[inert]') ||
+      event.target.closest('.weekly-photos, button, a')) return;
+    startCellEdit(cell);
   });
   content.addEventListener('change', event => {
+    if (view === 'reports' && event.target.matches('[data-weekly-action-filter]')) {
+      const field = event.target.dataset.weeklyActionFilter;
+      const section = event.target.closest('.weekly-meeting-section-body');
+      const editing = section.querySelector('.weekly-cell-form [data-weekly-field-input]');
+      if (editing) {
+        event.target.value = meetingActionFilters[field];
+        editing.focus();
+        toast('Enregistrez ou annulez le commentaire avant de filtrer.');
+        return;
+      }
+      meetingActionFilters[field] = event.target.value;
+      if (field === 'week') event.target.toggleAttribute('data-weekly-current-selection', event.target.value === parisActionWeek());
+      const list = section.querySelector('.weekly-action-list');
+      let visible = 0;
+      for (const row of list.children) {
+        row.hidden = !matchesActionFilters(row.dataset.weeklyActionWeek, row.dataset.weeklyActionStatus);
+        if (!row.hidden) visible++;
+      }
+      list.hidden = !visible;
+      section.querySelector('[data-weekly-action-filter-result]').textContent = actionFilterResult(visible, list.children.length);
+      return;
+    }
     if (view === 'dashboard' && event.target.matches('[data-weekly-global-filter]')) {
       hideProblemComment();
       const {weeklyGlobalFilter: field} = event.target.dataset;
       const planning = event.target.closest('.weekly-global-planning');
-      const openMonths = ['actor', 'perimeter', 'type'].includes(field)
+      const openMonths = ['actor', 'perimeter'].includes(field)
         ? new Set(Array.from(planning.querySelectorAll('.weekly-global-month[open]'), month => month.dataset.month))
         : undefined;
       dashboardPlanningFilters[field] = event.target.value;
@@ -2514,9 +3618,6 @@
       content.querySelector('[data-weekly-filter-week]')?.focus();
       return;
     }
-    if (view === 'reports' && event.target.matches('[data-weekly-photo-input]')) {
-      uploadMeetingPhotos([...event.target.files], event.target.dataset.weeklyPhotoInput, event.target.closest('[data-weekly-problem]')?.dataset.weeklyProblem);
-    }
   });
   content.addEventListener('keydown', event => {
     if (event.key === 'Escape' && problemCommentCard) hideProblemComment();
@@ -2524,11 +3625,6 @@
     if (event.target.matches('[data-weekly-production-field]') && selectedId) {
       event.preventDefault();
       editActualProductionField(event.target);
-      return;
-    }
-    if (event.target.matches('[data-weekly-requirement-field]') && selectedId) {
-      event.preventDefault();
-      void editRequirements(selectedId, event.target.dataset.weeklyRequirementField);
       return;
     }
     if (!event.target.matches('[data-weekly-note]')) return;
@@ -2539,7 +3635,13 @@
     if (event.target.closest('[data-weekly-close-planning]')) dialog.close();
     else openDashboardWeeklyItem(event.target.closest('[data-weekly-from-dashboard]'));
   });
-  dialog.addEventListener('close', hideProblemComment);
+  dialog.addEventListener('close', () => {
+    hideProblemComment();
+    if (!dialog.open && dialog.querySelector('.weekly-large-editor')) dialog.replaceChildren();
+  });
+  dialog.addEventListener('cancel', event => {
+    if (dialog.querySelector('[data-weekly-lock-while-saving] [type=submit]:disabled')) event.preventDefault();
+  });
   dialog.addEventListener('input', event => {
     if (!event.target.matches('[data-weekly-filter]')) return;
     const term = searchText(event.target.value.trim());

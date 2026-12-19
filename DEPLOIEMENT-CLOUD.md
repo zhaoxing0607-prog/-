@@ -36,6 +36,12 @@ L'indicateur **En direct** signale une connexion Realtime. Si Realtime ou le scr
 
 Pour activer l'envoi de photos, exécutez ensuite `toolmanager-chat-photos.sql` avant de publier le client. Le script crée un stockage privé réservé aux photos JPG, PNG ou WebP de 5 Mo maximum. Testez le chargement avec les deux participants et l'impossibilité d'obtenir un lien pour un troisième compte. Les liens signés expirent après cinq minutes.
 
+## Commandes de production par référence
+
+Exécutez `weekly-reference-orders.sql` dans le **SQL Editor** Supabase avant de mettre en service la fonction. Chaque référence peut avoir une quantité commandée, une date de livraison et des exigences propres. Le chef du projet et les administrateurs peuvent les modifier ; les autres membres actifs peuvent les consulter. La migration n’altère ni les objectifs existants, ni les budgets enregistrés, ni les relevés de production.
+
+Le test `node tests/weekly-reference-orders.cjs` utilise `@electric-sql/pglite` (dépendance de test uniquement) pour vérifier la migration et les droits dans une base locale jetable.
+
 ## Fonctionnement des sauvegardes
 
 - Chaque modification est d'abord enregistrée dans le navigateur.

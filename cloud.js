@@ -6,14 +6,26 @@ window.MoldCloud = (() => {
   const sessionKey = 'toolmanagerSession';
   const legacySessionKey = 'moldflowSession';
   const modifiedKey = 'mouldOpsDataFrModifiedAt';
+  const businessStorage = window.ToolManagerBusinessStorage || localStorage;
+  const volatileBusiness = businessStorage.volatile === true;
   let session = JSON.parse(localStorage.getItem(sessionKey) || localStorage.getItem(legacySessionKey) || 'null');
   let member = null;
   let pushTimer = null;
+  let cloudRevision = null, pendingWrite = null, activeWrite = null, syncConflict = false;
+  const writerId = Array.from(crypto.getRandomValues(new Uint8Array(12)), n => n.toString(16).padStart(2, '0')).join('');
   let sessionRefresh = null;
+  let pendingMutations = 0;
 
   const auth = $('#authBackdrop');
   const error = $('#authError');
   const status = $('#syncStatus');
+  const recoveryButton = document.createElement('button');
+  recoveryButton.type = 'button';
+  recoveryButton.className = 'sync-status error';
+  recoveryButton.style.bottom = '92px';
+  recoveryButton.textContent = 'Exporter les modifications locales';
+  recoveryButton.hidden = true;
+  status.after(recoveryButton);
   const signupButton = $('#signupBtn');
   const localButton = $('#localModeBtn');
   const setStatus = (text, state = '') => {
@@ -26,9 +38,20 @@ window.MoldCloud = (() => {
     Authorization: `Bearer ${session?.access_token || config.supabaseKey}`
   });
 
-  async function rawRequest(path, options = {}) {
+  async function trackMutation(task) {
+    pendingMutations++;
+    try { return await task(); } finally { pendingMutations--; }
+  }
+
+  function rawRequest(path, options = {}) {
+    if (/^(GET|HEAD)$/i.test(options.method || 'GET')) return networkRequest(path, options);
+    return trackMutation(() => networkRequest(path, options));
+  }
+
+  async function networkRequest(path, options) {
     const response = await fetch(config.supabaseUrl + path, {
       ...options,
+      ...(volatileBusiness ? { cache: 'no-store' } : {}),
       headers: { ...authHeaders(), ...(options.headers || {}) }
     });
     const text = await response.text();
@@ -102,56 +125,102 @@ window.MoldCloud = (() => {
     return rows?.[0] || null;
   }
 
-  async function pushNow(payload, modifiedAt = new Date().toISOString()) {
-    if (!enabled || !session || member?.role !== 'admin') return false;
-    setStatus('Synchronisation…');
-    await request('/rest/v1/toolmanager_state?on_conflict=workspace_key', {
-      method: 'POST',
-      headers: { Prefer: 'resolution=merge-duplicates' },
-      body: JSON.stringify({
-        workspace_key: workspaceKey,
-        data: payload,
-        updated_at: modifiedAt,
-        updated_by: session.user.id
-      })
+  const draftPrefix = () => `toolmanagerPending:${workspaceKey}:${session?.user?.id || ''}:`;
+  const ownDraftKey = () => draftPrefix() + writerId;
+  const isAdmin = () => enabled && session?.user?.id && member?.role === 'admin';
+
+  function recoveryDrafts() {
+    if (!isAdmin()) return [];
+    const prefix = draftPrefix();
+    const drafts = [];
+    for (let i = 0; i < businessStorage.length; i++) {
+      const key = businessStorage.key(i);
+      if (!key?.startsWith(prefix)) continue;
+      const raw = businessStorage.getItem(key);
+      try {
+        const draft = JSON.parse(raw);
+        if (draft?.payload) drafts.push({key, raw, draft});
+      } catch { /* Leave an unreadable copy untouched. */ }
+    }
+    return drafts;
+  }
+
+  function updateRecoveryButton() { recoveryButton.hidden = !recoveryDrafts().length; }
+  recoveryButton.onclick = () => {
+    const drafts = recoveryDrafts().map(({draft}) => draft);
+    if (!drafts.length) return;
+    const url = URL.createObjectURL(new Blob([JSON.stringify({workspace:workspaceKey, drafts}, null, 2)], {type:'application/json'}));
+    const link = document.createElement('a');
+    link.href = url;
+    link.download = 'ToolManager-sauvegarde-locale.json';
+    link.click();
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
+  };
+
+  async function pushNow(payload, expectedRevision) {
+    if (!isAdmin() || !expectedRevision) return null;
+    const revision = new Date(Math.max(Date.now(), Date.parse(expectedRevision) + 1)).toISOString();
+    const query = new URLSearchParams({workspace_key:`eq.${workspaceKey}`, updated_at:`eq.${expectedRevision}`, select:'updated_at'});
+    const rows = await request('/rest/v1/toolmanager_state?' + query, {
+      method: 'PATCH', headers: {Prefer:'return=representation'},
+      body: JSON.stringify({data:payload, updated_at:revision, updated_by:session.user.id})
     });
-    localStorage.setItem(modifiedKey, modifiedAt);
-    setStatus('Synchronisé · Administrateur', 'online');
-    return true;
+    return rows?.[0]?.updated_at || null;
   }
 
   async function chooseLatest(localData) {
+    cloudRevision = null;
+    syncConflict = false;
     try {
+      const userId = session?.user?.id;
       const remote = await pullRecord();
-      const localModified = localStorage.getItem(modifiedKey);
-      if (!remote) {
-        if (member?.role === 'admin') await pushNow(localData, localModified || new Date().toISOString());
+      if (session?.user?.id !== userId) return localData;
+      if (!remote?.updated_at) {
+        setStatus('Espace cloud indisponible · aucune écriture envoyée', 'error');
+        updateRecoveryButton();
         return localData;
       }
-      const remoteIsEmpty = remote.data == null
-        || (typeof remote.data === 'object' && !Array.isArray(remote.data) && Object.keys(remote.data).length === 0);
-      const localHasData = localData != null
-        && (typeof localData !== 'object' || Array.isArray(localData) || Object.keys(localData).length > 0);
-      // A new workspace is created with an empty JSON object. On the first
-      // administrator login, seed it with the existing local application data.
-      if (member?.role === 'admin' && remoteIsEmpty && localHasData) {
-        await pushNow(localData, localModified || new Date().toISOString());
+      cloudRevision = remote.updated_at;
+      const localModified = businessStorage.getItem(modifiedKey);
+      let drafts = recoveryDrafts();
+      if (isAdmin() && !drafts.length && localData && Date.parse(localModified) > Date.parse(cloudRevision)) {
+        businessStorage.setItem(ownDraftKey() + ':legacy', JSON.stringify({base:null, payload:localData, savedAt:localModified}));
+        drafts = recoveryDrafts();
+      }
+      if (drafts.length === 1 && drafts[0].draft.base === cloudRevision) {
+        const {key, raw, draft} = drafts[0];
+        try {
+          const saved = await pushNow(draft.payload, cloudRevision);
+          if (session?.user?.id !== userId) return localData;
+          if (saved) {
+            cloudRevision = saved;
+            if (businessStorage.getItem(key) === raw) businessStorage.removeItem(key);
+            businessStorage.setItem(modifiedKey, saved);
+            setStatus('Synchronisé · Administrateur', 'online');
+            updateRecoveryButton();
+            return draft.payload;
+          }
+        } catch { /* Keep the editable draft available for recovery, not for blind overwrite. */ }
+        // Never allow new writes based on the snapshot read before a failed retry.
+        cloudRevision = null;
+      }
+      const empty = !remote.data || !Object.keys(remote.data).length;
+      if (isAdmin() && empty && !drafts.length && localData && cloudRevision) {
+        push(localData);
         return localData;
       }
-      if (member?.role === 'admin' && localModified && new Date(localModified) > new Date(remote.updated_at)) {
-        await pushNow(localData, localModified);
-        return localData;
-      }
-      localStorage.setItem(modifiedKey, remote.updated_at);
-      setStatus(member?.role === 'admin' ? 'Synchronisé · Administrateur' : 'Mode lecture seule', member?.role === 'admin' ? 'online' : 'readonly');
+      businessStorage.setItem(modifiedKey, remote.updated_at);
+      setStatus(drafts.length ? 'Modifications locales conservées · sauvegarde disponible' : isAdmin() ? 'Synchronisé · Administrateur' : 'Mode lecture seule',
+        drafts.length ? 'error' : isAdmin() ? 'online' : 'readonly');
+      updateRecoveryButton();
       return remote.data;
     } catch (syncError) {
+      cloudRevision = null;
       if (!session) {
         setStatus('Session expirée · reconnectez-vous', 'error');
         showLogin();
-      } else {
-        setStatus(syncError.message || 'Accès refusé', 'error');
-      }
+      } else setStatus(volatileBusiness ? 'Cloud indisponible · connexion requise' : 'Cloud indisponible · données locales conservées', 'error');
+      updateRecoveryButton();
       return localData;
     }
   }
@@ -165,9 +234,11 @@ window.MoldCloud = (() => {
       });
       storeSession(nextSession);
       await loadMember();
-      auth.classList.remove('open');
-      const localData = JSON.parse(localStorage.getItem('mouldOpsDataFr') || 'null');
+      if (!volatileBusiness) auth.classList.remove('open');
+      const localData = JSON.parse(businessStorage.getItem('mouldOpsDataFr') || 'null');
       const latest = await chooseLatest(localData);
+      if (volatileBusiness && !latest) throw new Error('Données indisponibles. Vérifiez la connexion puis réessayez.');
+      auth.classList.remove('open');
       window.dispatchEvent(new CustomEvent('moldflow-cloud-ready', { detail: latest }));
     } catch (loginError) {
       error.textContent = loginError.message;
@@ -190,30 +261,79 @@ window.MoldCloud = (() => {
     }
     clearTimeout(pushTimer);
     pushTimer = null;
+    cloudRevision = null;
+    pendingWrite = null;
     session = null;
     member = null;
+    if (volatileBusiness) businessStorage.clear();
     localStorage.removeItem(sessionKey);
     localStorage.removeItem(legacySessionKey);
     const authForm = $('#authForm');
     if (authForm) authForm.reset();
     error.textContent = '';
     setStatus('Déconnecté · connexion requise', 'error');
+    updateRecoveryButton();
     showLogin();
     window.dispatchEvent(new CustomEvent('toolmanager-logged-out'));
+    if (volatileBusiness && enabled) location.reload();
   }
 
   function push(payload) {
-    if (!enabled || !session || member?.role !== 'admin') return;
+    if (!isAdmin()) return;
+    const draft = {base:cloudRevision, payload:structuredClone(payload), savedAt:new Date().toISOString()};
+    businessStorage.setItem(ownDraftKey(), JSON.stringify(draft));
+    pendingWrite = draft;
+    updateRecoveryButton();
+    if (syncConflict || !cloudRevision) {
+      setStatus(volatileBusiness ? 'Non synchronisé · exportez vos modifications avant de fermer' : 'Non synchronisé · sauvegarde locale · rechargez avant de modifier', 'error');
+      return;
+    }
+    setStatus(volatileBusiness ? 'Synchronisation en attente · gardez cette page ouverte' : 'Enregistré sur cet appareil · synchronisation en attente');
     clearTimeout(pushTimer);
-    pushTimer = setTimeout(async () => {
-      try {
-        const modifiedAt = localStorage.getItem(modifiedKey) || new Date().toISOString();
-        await pushNow(payload, modifiedAt);
-      } catch {
-        setStatus('Hors connexion · sauvegarde locale', 'error');
-      }
-    }, 500);
+    pushTimer = setTimeout(flushPending, 500);
   }
+
+  async function flushPending() {
+    pushTimer = null;
+    if (!isAdmin() || !pendingWrite || activeWrite || syncConflict || !cloudRevision) return;
+    const draft = pendingWrite, key = ownDraftKey(), userId = session.user.id;
+    activeWrite = draft;
+    setStatus('Synchronisation…');
+    try {
+      const saved = await pushNow(draft.payload, draft.base);
+      if (session?.user?.id !== userId || !pendingWrite) return;
+      if (!saved) {
+        syncConflict = true;
+        setStatus(volatileBusiness ? 'Conflit de synchronisation · exportez avant de fermer' : 'Conflit · la version cloud a changé · sauvegarde locale disponible', 'error');
+        return;
+      }
+      cloudRevision = saved;
+      if (pendingWrite === draft) {
+        businessStorage.removeItem(key);
+        pendingWrite = null;
+        businessStorage.setItem(modifiedKey, saved);
+        setStatus('Synchronisé · Administrateur', 'online');
+      } else {
+        const next = {...pendingWrite, base:saved};
+        businessStorage.setItem(key, JSON.stringify(next));
+        pendingWrite = next;
+      }
+    } catch {
+      if (session?.user?.id === userId) setStatus(volatileBusiness ? 'Non synchronisé · gardez la page ouverte ou exportez' : 'Non synchronisé · sauvegarde locale disponible', 'error');
+    } finally {
+      activeWrite = null;
+      updateRecoveryButton();
+    }
+    if (pendingWrite && pendingWrite !== draft && !syncConflict && !pushTimer) {
+      pushTimer = setTimeout(flushPending, 0);
+    }
+  }
+  window.addEventListener('online', flushPending);
+  if (volatileBusiness) window.addEventListener('beforeunload', event => {
+    if (!pendingWrite) return;
+    event.preventDefault();
+    event.returnValue = '';
+  });
 
   function showLogin() { auth.classList.add('open'); }
 
@@ -427,6 +547,14 @@ window.MoldCloud = (() => {
     return request('/rest/v1/toolmanager_members?active=eq.true&select=user_id,display_name&order=display_name.asc');
   }
 
+  async function listWeeklyMailAddresses(userIds) {
+    if (!enabled || !session || member?.role !== 'admin') throw new Error('Accès administrateur requis.');
+    const ids = [...new Set(userIds)].filter(id => /^[\da-f]{8}(?:-[\da-f]{4}){3}-[\da-f]{12}$/i.test(id));
+    if (!ids.length) return [];
+    const filter = encodeURIComponent(`in.(${ids.join(',')})`);
+    return request(`/rest/v1/toolmanager_members?active=eq.true&user_id=${filter}&select=user_id,email`);
+  }
+
   async function getWeeklyRequirements(projectId) {
     const filter = encodeURIComponent('eq.' + projectId);
     const rows = await request(`/rest/v1/toolmanager_weekly_requirements?project_id=${filter}&select=deadline,quantity,project_amount_cents&limit=1`);
@@ -441,8 +569,22 @@ window.MoldCloud = (() => {
         p_project_id: projectId,
         p_deadline: targets.deadline || null,
         p_quantity: targets.quantity,
-        p_project_amount_cents: targets.projectAmountCents
+        p_project_amount_cents: targets.projectAmountCents ?? null
       })
+    });
+  }
+
+  async function listWeeklyReferenceOrders(projectId) {
+    const filter = encodeURIComponent('eq.' + projectId);
+    return request(`/rest/v1/toolmanager_weekly_reference_orders?project_id=${filter}&select=id,reference,quantity,delivery_date,requirements,updated_at&order=reference.asc`, {cache:'no-store'});
+  }
+
+  async function writeWeeklyReferenceOrder(projectId, order, remove = false) {
+    return request('/rest/v1/rpc/toolmanager_write_weekly_reference_order', {
+      method:'POST', body:JSON.stringify({p_project_id:projectId, p_id:order.id || null,
+        p_expected_updated_at:order.updated_at || null, p_reference:order.reference ?? null,
+        p_quantity:order.quantity ?? null, p_delivery_date:order.delivery_date || null,
+        p_requirements:order.requirements ?? '', p_remove:remove})
     });
   }
 
@@ -556,7 +698,7 @@ window.MoldCloud = (() => {
     pptx:'application/vnd.openxmlformats-officedocument.presentationml.presentation', txt:'text/plain', csv:'text/csv',
     tif:'image/tiff', tiff:'image/tiff'
   });
-  const chatFilePath = /^[0-9a-f-]{36}\/[0-9a-f-]{36}\/[0-9a-f]{32}\.(pdf|docx|xlsx|pptx|txt|csv|tiff?)$/;
+  const chatFilePath = /^[0-9a-f-]{36}\/[0-9a-f-]{36}\/[0-9a-f]{32}\.(pdf|docx|xlsx|pptx|txt|csv|tiff?|bin)$/;
   const chatFileSize = 10 * 1024 * 1024;
   const encodeObjectPath = path => path.split('/').map(encodeURIComponent).join('/');
 
@@ -566,24 +708,38 @@ window.MoldCloud = (() => {
   }
 
   function chatFileType(file) {
-    if (Object.hasOwn(chatPhotoExtensions, file?.type) && file.size > 0 && file.size <= chatPhotoSize) return 'photo';
-    const extension = file?.name.match(/\.([a-z0-9]+)$/i)?.[1].toLowerCase();
-    if (Object.hasOwn(chatFileTypes, extension) && file.size > 0 && file.size <= chatFileSize) return 'document';
-    return '';
+    if (!file?.size || file.size > chatFileSize) return '';
+    return file.size <= chatPhotoSize && Object.hasOwn(chatPhotoExtensions, file.type) ? 'photo' : 'document';
+  }
+
+  function chatFilename(value) {
+    const clean = String(value || '').replace(/[\\/\u0000-\u001f\u007f-\u009f\u202a-\u202e\u2066-\u2069]/g, '_').trim();
+    if (!clean || /^\.+$/.test(clean)) return 'Fichier';
+    const chars = Array.from(clean);
+    return chars.length <= 240 ? clean : chars.slice(0, 207).join('') + '…' + chars.slice(-32).join('');
   }
 
   async function uploadChatFile(recipientId, file) {
     const sender = requireChatMember();
-    if (chatFileType(file) !== 'document') throw new Error('Choisissez un document compatible de 10 Mo maximum.');
-    const extension = file.name.split('.').at(-1).toLowerCase();
-    const suffix = `.${extension}`;
-    const name = file.name.slice(0, -suffix.length).replace(/[\\/\u0000-\u001f\u007f]/g, '_').trim().slice(0, 230) + suffix;
+    if (!chatFileType(file)) throw new Error('Choisissez un fichier non vide de 10 Mo maximum.');
+    const name = chatFilename(file.name);
+    // Keep known formats compatible with existing clients. Other files are download-only.
+    const suffix = name.match(/\.([a-z0-9]+)$/i)?.[1].toLowerCase();
+    const extension = Object.hasOwn(chatFileTypes, suffix) ? suffix : 'bin';
+    const contentType = chatFileTypes[extension] || 'application/octet-stream';
     const id = Array.from(crypto.getRandomValues(new Uint8Array(16)), byte => byte.toString(16).padStart(2, '0')).join('');
-    const path = `${sender}/${recipientId}/${id}${suffix}`;
+    const path = `${sender}/${recipientId}/${id}.${extension}`;
     if (!chatFilePath.test(path) || sender === recipientId) throw new Error('Destinataire invalide.');
-    await request(`/storage/v1/object/${chatFileBucket}/${encodeObjectPath(path)}`, {
-      method:'POST', headers:{'Content-Type':chatFileTypes[extension], 'x-upsert':'false'}, body:file
-    });
+    try {
+      await request(`/storage/v1/object/${chatFileBucket}/${encodeObjectPath(path)}`, {
+        method:'POST', headers:{'Content-Type':contentType, 'x-upsert':'false'}, body:file
+      });
+    } catch (error) {
+      if (error.status === 415 || /mime type|InvalidMimeType/i.test(error.message)) {
+        throw new Error('Ce format de fichier n’est pas encore autorisé par le serveur.');
+      }
+      throw error;
+    }
     return {path, name};
   }
 
@@ -601,7 +757,7 @@ window.MoldCloud = (() => {
     });
     if (!signed?.signedURL) return '';
     const url = new URL(`${config.supabaseUrl}/storage/v1${signed.signedURL}`);
-    url.searchParams.set('download', name);
+    url.searchParams.set('download', chatFilename(name));
     return url.href;
   }
 
@@ -645,7 +801,7 @@ window.MoldCloud = (() => {
       throw new Error('Photo de conversation invalide.');
     }
     if (attachment && (photoPath || !attachment.name || !chatFilePath.test(attachment.path) || !attachment.path.startsWith(`${session.user.id}/${recipientId}/`))) {
-      throw new Error('Pièce jointe de conversation invalide.');
+      throw new Error('Pièce jointe invalide.');
     }
     const rows = await request('/rest/v1/toolmanager_messages', {
       method: 'POST',
@@ -775,7 +931,7 @@ window.MoldCloud = (() => {
         ? baseUrl.hostname.replace('.supabase.co', '.storage.supabase.co')
         : baseUrl.hostname;
       const endpoint = `${baseUrl.protocol}//${directHost}/storage/v1/upload/resumable`;
-      await new Promise((resolve, reject) => {
+      await trackMutation(() => new Promise((resolve, reject) => {
         const upload = new window.tus.Upload(file, {
           endpoint,
           retryDelays: [0, 3000, 5000, 10000, 20000],
@@ -786,22 +942,24 @@ window.MoldCloud = (() => {
           },
           uploadDataDuringCreation: true,
           removeFingerprintOnSuccess: true,
+          ...(volatileBusiness ? {storeFingerprintForResuming:false} : {}),
           metadata: {
             bucketName: 'achat-attachments',
             objectName: objectPath,
             contentType,
-            cacheControl: '3600'
+            cacheControl: volatileBusiness ? '0' : '3600'
           },
           chunkSize: 6 * 1024 * 1024,
           onError: reject,
           onProgress: (bytesUploaded, bytesTotal) => onProgress?.(bytesUploaded, bytesTotal),
           onSuccess: resolve
         });
+        if (volatileBusiness) { upload.start(); return; }
         upload.findPreviousUploads().then(previousUploads => {
           if (previousUploads.length) upload.resumeFromPreviousUpload(previousUploads[0]);
           upload.start();
         }).catch(reject);
-      });
+      }));
       return { path: objectPath, name: file.name || 'Fichier', size: file.size || 0, type: contentType };
     }
     await request(`/storage/v1/object/achat-attachments/${objectPath.split('/').map(encodeURIComponent).join('/')}`, {
@@ -838,6 +996,10 @@ window.MoldCloud = (() => {
       setStatus('Mode local · cloud non configuré');
       return localData;
     }
+    if (volatileBusiness) {
+      localData = null; // Never bootstrap cloud state from the desktop demo.
+      showLogin();
+    }
     signupButton.hidden = true;
     localButton.hidden = true;
     if (!session) {
@@ -846,7 +1008,10 @@ window.MoldCloud = (() => {
     }
     try {
       await loadMember();
-      return chooseLatest(localData);
+      const latest = await chooseLatest(localData);
+      if (volatileBusiness && latest) auth.classList.remove('open');
+      if (volatileBusiness && !latest) error.textContent = 'Données indisponibles. Vérifiez la connexion puis réessayez.';
+      return latest;
     } catch (accessError) {
       setStatus(accessError.message || 'Accès non autorisé', 'error');
       showLogin();
@@ -885,8 +1050,11 @@ window.MoldCloud = (() => {
     reviewPressProjectTicket,
     deletePressProjectTicket,
     listActiveMembers,
+    listWeeklyMailAddresses,
     getWeeklyRequirements,
     saveWeeklyRequirements,
+    listWeeklyReferenceOrders,
+    writeWeeklyReferenceOrder,
     listWeeklyProductionReadings,
     addWeeklyProductionReading,
     updateWeeklyProductionReading,
@@ -897,12 +1065,12 @@ window.MoldCloud = (() => {
     markChatRead,
     subscribeChat,
     uploadChatPhoto,
-    discardChatPhoto,
-    chatPhotoUrl,
     chatFileType,
     uploadChatFile,
     discardChatFile,
     chatFileUrl,
+    discardChatPhoto,
+    chatPhotoUrl,
     sendMessage,
     markMessageRead,
     deleteMessage,
@@ -918,9 +1086,11 @@ window.MoldCloud = (() => {
     showLogin,
     enabled,
     canManageAttachments,
+    hasPendingWork: () => Boolean(pendingWrite || activeWrite || pushTimer || sessionRefresh || pendingMutations),
     canWrite: () => !enabled || member?.role === 'admin',
     getRole: () => member?.role || (enabled ? null : 'admin'),
     getMember: () => member,
+    getUserEmail: () => session?.user?.email || '',
     getUserId: () => session?.user?.id || null
   };
 })();

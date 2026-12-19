@@ -15,7 +15,7 @@ alter table public.toolmanager_messages add constraint toolmanager_chat_content_
       and char_length(attachment_name) between 1 and 240
       and attachment_name !~ '[[:cntrl:]]' and strpos(attachment_name, '/') = 0
       and strpos(attachment_name, chr(92)) = 0
-      and attachment_path ~ ('^' || sender_id::text || '/' || recipient_id::text || '/[0-9a-f]{32}\.(pdf|docx|xlsx|pptx|txt|csv|tiff?)$'))
+      and attachment_path ~ ('^' || sender_id::text || '/' || recipient_id::text || '/[0-9a-f]{32}\.(pdf|docx|xlsx|pptx|txt|csv|tiff?|bin)$'))
   )
 );
 create unique index if not exists toolmanager_chat_attachment_path_idx
@@ -25,7 +25,7 @@ insert into storage.buckets (id, name, public, file_size_limit, allowed_mime_typ
 values ('toolmanager-chat-files', 'toolmanager-chat-files', false, 10485760, array[
   'application/pdf', 'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
   'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
-  'application/vnd.openxmlformats-officedocument.presentationml.presentation', 'text/plain', 'text/csv', 'image/tiff'
+  'application/vnd.openxmlformats-officedocument.presentationml.presentation', 'text/plain', 'text/csv', 'image/tiff', 'application/octet-stream'
 ]) on conflict (id) do update set public = false, file_size_limit = excluded.file_size_limit,
   allowed_mime_types = excluded.allowed_mime_types;
 
@@ -38,7 +38,7 @@ create policy "chat file sender restriction" on storage.objects as restrictive f
 with check (bucket_id <> 'toolmanager-chat-files' or (
   split_part(name, '/', 1) = (select auth.uid())::text
   and split_part(name, '/', 2) <> (select auth.uid())::text
-  and name ~ '^[0-9a-f-]{36}/[0-9a-f-]{36}/[0-9a-f]{32}\.(pdf|docx|xlsx|pptx|txt|csv|tiff?)$'
+  and name ~ '^[0-9a-f-]{36}/[0-9a-f-]{36}/[0-9a-f]{32}\.(pdf|docx|xlsx|pptx|txt|csv|tiff?|bin)$'
   and exists (select 1 from public.toolmanager_members m where m.user_id = (select auth.uid()) and m.active)
   and exists (select 1 from public.toolmanager_members m where m.user_id::text = split_part(name, '/', 2) and m.active)
 ));
