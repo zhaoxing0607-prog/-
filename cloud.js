@@ -574,6 +574,28 @@ window.MoldCloud = (() => {
     });
   }
 
+  const journalPath = '/rest/v1/toolmanager_weekly_journal';
+  async function listWeeklyJournal(projectId) {
+    const entries = [];
+    for (;;) {
+      const rows = await request(`${journalPath}?project_id=eq.${encodeURIComponent(projectId)}&order=id.asc&limit=500&offset=${entries.length}`, {cache:'no-store'});
+      entries.push(...rows);
+      if (rows.length < 500) return entries;
+    }
+  }
+
+  async function writeWeeklyJournal(projectId, entry, previous) {
+    const {id,date,text,photos} = entry;
+    const filter = previous ? `?project_id=eq.${encodeURIComponent(projectId)}&id=eq.${encodeURIComponent(id)}&updatedAt=eq.${encodeURIComponent(previous.updatedAt)}` : '';
+    const payload = previous ? {date,text} : {project_id:projectId,id,date,text};
+    if (isAdmin()) payload.photos = photos;
+    const rows = await request(journalPath + filter, {
+      method:previous ? 'PATCH' : 'POST', headers:{Prefer:'return=representation'}, body:JSON.stringify(payload)
+    });
+    if (!rows?.length) throw new Error('Entrée modifiée ou accès refusé. Rouvrez le sujet.');
+    return rows[0];
+  }
+
   async function listWeeklyReferenceOrders(projectId) {
     const filter = encodeURIComponent('eq.' + projectId);
     return request(`/rest/v1/toolmanager_weekly_reference_orders?project_id=${filter}&select=id,reference,quantity,delivery_date,requirements,updated_at&order=reference.asc`, {cache:'no-store'});
@@ -1053,6 +1075,8 @@ window.MoldCloud = (() => {
     listWeeklyMailAddresses,
     getWeeklyRequirements,
     saveWeeklyRequirements,
+    listWeeklyJournal,
+    writeWeeklyJournal,
     listWeeklyReferenceOrders,
     writeWeeklyReferenceOrder,
     listWeeklyProductionReadings,

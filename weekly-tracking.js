@@ -1460,12 +1460,45 @@
     return collapsibleWeeklySection(project.id, 'roles', 'Rôles et responsabilités', body, {headerAction});
   }
 
-  const projectJournal = project => Array.isArray(project?.journalEntries) ? project.journalEntries : [];
+  const journals = new Map();
+  const projectJournal = project => journals.get(project.id)?.rows ??
+    (Array.isArray(project.journalEntries) ? project.journalEntries : []);
+  function canEditJournal(project) {
+    if (!project) return false;
+    const cloud = window.MoldCloud;
+    if (!cloud?.enabled) return canEdit();
+    const member = cloud.getMember();
+    if (!member?.active || !journals.get(project.id)?.rows) return false;
+    const name = member.display_name?.trim().toLowerCase();
+    return canEdit() || !!name && roles.some(([key]) => project[key]?.trim().toLowerCase() === name);
+  }
+
+  async function refreshJournal(projectId) {
+    const cloud = window.MoldCloud;
+    const user = cloud?.getUserId?.();
+    if (!projectId || !cloud?.enabled || !user) return;
+    const previous = journals.get(projectId);
+    let next;
+    try { next = {rows:await cloud.listWeeklyJournal(projectId)}; }
+    catch {
+      next = {error:true, rows:previous?.rows};
+    }
+    if (cloud.getUserId() !== user || journals.get(projectId) !== previous ||
+        JSON.stringify(previous) === JSON.stringify(next)) return;
+    journals.set(projectId,next);
+    const project = findProject(projectId);
+    const section = content.querySelector('#weekly-meeting-journal-body')?.closest('section');
+    if (project && section && selectedId === projectId && view === 'reports') {
+      section.outerHTML = journalMarkup(project);
+      loadWeeklyAttachments(content.querySelector('#weekly-meeting-journal-body'));
+    }
+  }
 
   function journalMarkup(project) {
     const entries = [...projectJournal(project)].sort((a, b) => b.date.localeCompare(a.date) ||
       String(b.createdAt || '').localeCompare(String(a.createdAt || '')));
-    const editable = canEdit();
+    const editable = canEditJournal(project);
+    const warning = journals.get(project.id)?.error ? '<p role="alert">Journal non synchronisé. Rouvrez le sujet.</p>' : '';
     const body = entries.length ? `<ul class="weekly-journal-list">${entries.map(entry => {
         const photos = (entry.photos || []).filter(file => file?.path);
         return `<li class="weekly-journal-entry" data-weekly-journal-entry>
@@ -1479,11 +1512,12 @@
           }).join('')}</div>` : ''}</li>`;
       }).join('')}</ul>` : '<p class="sub">Aucune entrée dans le journal.</p>';
     const headerAction = editable ? '<button type="button" class="link-btn" data-weekly-add-journal>＋ Ajouter une entrée</button>' : '';
-    return collapsibleWeeklySection(project.id, 'journal', 'Journal du projet', body, {headerAction, count:entries.length});
+    return collapsibleWeeklySection(project.id, 'journal', 'Journal du projet', warning + body, {headerAction, count:entries.length});
   }
 
   function editJournalEntry(project, entryId) {
-    if (!canEdit() || dialog.open || project.id !== selectedId) return;
+    const allowed = () => canEditJournal(findProject(project.id));
+    if (!allowed() || dialog.open || project.id !== selectedId) return;
     const inline = content.querySelector('.weekly-cell-form [data-weekly-field-input]');
     if (inline) { inline.focus(); return; }
     const cloud = window.MoldCloud;
@@ -1511,7 +1545,7 @@
       const uploadKey = `journal:${entryKey}`;
       const currentProject = () => {
         const current = findProject(project.id);
-        if (!canEdit() || cloud?.getUserId?.() !== userId || !current) throw new Error('Ce projet ne peut plus être modifié.');
+        if (!allowed() || cloud?.getUserId?.() !== userId || !current) throw new Error('Ce projet ne peut plus être modifié.');
         if (entry && JSON.stringify(projectJournal(current).find(item => item.id === entry.id)) !== entrySnapshot) {
           throw new Error('Cette entrée a changé. Rouvrez l’éditeur pour réessayer.');
         }
@@ -1528,6 +1562,12 @@
         const now = new Date().toISOString();
         const updated = {id:entryKey, date, text, author:entry?.author || window.MoldCloud?.getMember?.()?.display_name || '',
           createdAt:entry?.createdAt || now, updatedAt:now, photos:[...(entry?.photos || []), ...uploaded]};
+        if (cloud?.enabled) {
+          const saved = await cloud.writeWeeklyJournal(project.id, updated, entry);
+          if (cloud.getUserId() !== userId) return;
+          journals.set(project.id,{rows:[...projectJournal(current).filter(row => row.id !== saved.id), saved]});
+          return;
+        }
         current.journalEntries = entry ? projectJournal(current).map(item => item.id === entry.id ? updated : item)
           : [...projectJournal(current), updated];
         try { save(); }
@@ -1542,7 +1582,7 @@
       } finally {
         pendingPhotoUploads.delete(uploadKey);
       }
-    }, {lockDuringSave:true, success: 'Entrée du journal enregistrée'});
+    }, {canSubmit:allowed, lockDuringSave:true, success: 'Entrée du journal enregistrée'});
     const editor = dialog.querySelector('[name="journalText"]');
     if (canAttach) bindPhotoPaste(editor, staged, () => entry?.photos?.length || 0);
     editor.focus();
@@ -3229,6 +3269,7 @@
       refreshRequirements(projectId).catch(() => {});
       refreshActualProduction(projectId).catch(() => {});
       void refreshReferenceOrders(projectId);
+      void refreshJournal(projectId);
     }
   };
   window.addEventListener('toolmanager-role-ready', () => {
@@ -3239,6 +3280,7 @@
     hideProblemComment();
     sharedRequirements.clear();
     referenceOrdersByProject.clear();
+    journals.clear();
     actualProductionByProject.clear();
     expandedWeeklySections.clear();
     dashboardActor = null;
@@ -3256,6 +3298,7 @@
       refreshRequirements(selectedId).catch(() => {});
       refreshActualProduction(selectedId).catch(() => {});
       void refreshReferenceOrders(selectedId);
+      void refreshJournal(selectedId);
     }
   });
 

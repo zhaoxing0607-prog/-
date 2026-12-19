@@ -37,6 +37,27 @@ const {PGlite} = require('@electric-sql/pglite');
     }
     await db.query('update public.toolmanager_state set data = $1 where workspace_key = $2',
       [JSON.stringify({weeklyTrackingProjects:[{id:'P1',projectLead:'Chef Alpha'},{id:'P2',projectLead:'Autre chef'}]}),'expedit']);
+    await db.exec(`update public.toolmanager_state set data = jsonb_set(data,'{weeklyTrackingProjects,0,journalEntries}',
+      '[{"id":"old","date":"2026-12-10","text":"Note","author":"Admin","photos":[{"path":"photo"}]}]') where workspace_key='expedit'`);
+    const journal = await schema('weekly-journal.sql');
+    await db.exec(journal);
+    await db.exec(journal);
+    const addNote = () => db.exec("insert into public.toolmanager_weekly_journal(project_id,id,date,text) values ('P1','new',current_date,'Note')");
+    const updateNote = () => db.query("update public.toolmanager_weekly_journal set text='Correction' where id='old' returning author,photos");
+    await authenticate(3);
+    await assert.rejects(addNote, {code:'42501'});
+    assert.equal((await updateNote()).rows.length,0);
+    await authenticate(2);
+    await addNote();
+    assert.deepEqual((await updateNote()).rows,[{author:'Admin',photos:[{path:'photo'}]}]);
+    await assert.rejects(db.exec("update public.toolmanager_weekly_journal set photos='[]'"),{code:'42501'});
+    await assert.rejects(db.exec("update public.toolmanager_weekly_journal set project_id='P2'"),{code:'42501'});
+    await db.exec('reset role');
+    await db.exec("update public.toolmanager_members set display_name='Chef Alpha' where display_name='Lecteur'");
+    await authenticate(2);
+    assert.equal((await updateNote()).rows.length,0);
+    await db.exec('reset role');
+    await db.query("update public.toolmanager_members set display_name='Lecteur' where user_id=$1",[uid(3)]);
     await db.exec(`insert into public.toolmanager_weekly_requirements(project_id, project_amount_cents) values ('P1', 12345)`);
 
     await db.exec('set role anon');
