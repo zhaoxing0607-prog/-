@@ -80,6 +80,7 @@
   let activePerimeter = '';
   let dashboardActor = null;
   let dashboardPlanningFilters = {};
+  const expandedDashboardWeeks = new Set();
   let personalTopicsCollapsed = false;
   const dialog = document.createElement('dialog');
   dialog.className = 'weekly-dialog';
@@ -841,7 +842,7 @@
       const label = `${actions.length} action${actions.length === 1 ? '' : 's'} ${status}`;
       return `<div class="weekly-dashboard-action-group" data-week="${week}">
         <h5>${title} <span class="sub">· ${week}</span></h5>
-        ${actions.length ? `<details class="weekly-timeline-marker" data-pending><summary>${label}</summary>${globalPlanningItemList(actions)}</details>` : `<p class="sub">${label}</p>`}
+        ${actions.length ? `<details class="weekly-timeline-marker" data-pending${expandedDashboardWeeks.has(week) ? ' open' : ''}><summary>${label}</summary>${globalPlanningItemList(actions)}</details>` : `<p class="sub">${label}</p>`}
       </div>`;
     };
     const options = [...people].sort((a, b) => a[1].localeCompare(b[1], 'fr')).map(([key, name]) =>
@@ -3202,8 +3203,8 @@
     <div><h3 id="dashboard-mobile-app-title">Application mobile ToolManager</h3>
       <p>Ouvrez le lien sur votre téléphone. Sur Android (Chrome), choisissez « Installer l’application ». Sur iPhone (Safari), choisissez « Partager », puis « Sur l’écran d’accueil ».</p>
     </div>
-    <a class="dashboard-mobile-app-link" href="https://pwa-preview.expedit-toolmanager.pages.dev/" target="_blank" rel="noopener noreferrer">
-      <strong>Ouvrir le lien d’installation</strong><small>pwa-preview.expedit-toolmanager.pages.dev</small>
+    <a class="dashboard-mobile-app-link" href="${escape(location.origin)}/" target="_blank" rel="noopener noreferrer">
+      <strong>Ouvrir le lien d’installation</strong><small>${escape(location.host)}</small>
     </a>
   </section>`;
   const renderBase = render;
@@ -3242,6 +3243,7 @@
     expandedWeeklySections.clear();
     dashboardActor = null;
     dashboardPlanningFilters = {};
+    expandedDashboardWeeks.clear();
     personalTopicsCollapsed = false;
     requirementsProjectId = null;
     if (dialog.open) dialog.close();
@@ -3270,6 +3272,17 @@
     else projectForm(null);
   }, true);
   content.addEventListener('click', event => {
+    const weekSummary = event.target.closest('.weekly-dashboard-action-group > details > summary');
+    if (weekSummary) {
+      event.preventDefault();
+      const details = weekSummary.parentElement;
+      const week = details.parentElement.dataset.week;
+      details.open = !details.open;
+      if (details.open) expandedDashboardWeeks.add(week);
+      else expandedDashboardWeeks.delete(week);
+      return;
+    }
+
     const topicsToggle = event.target.closest('[data-weekly-toggle-personal]');
     if (topicsToggle) {
       personalTopicsCollapsed = !personalTopicsCollapsed;

@@ -541,7 +541,13 @@ async function checkUpdate(page, admin = false) {
     const appCard = desk.page.getByRole('region',{name:'Application mobile ToolManager'});
     assert(await appCard.isVisible());
     const installLink = appCard.getByRole('link',{name:/Ouvrir le lien d’installation/});
-    assert.equal(await installLink.getAttribute('href'),'https://pwa-preview.expedit-toolmanager.pages.dev/');
+    assert.equal(await installLink.getAttribute('href'),origin + '/');
+    assert.equal(await installLink.locator('small').innerText(),new URL(origin).host);
+    const dashboardWeek = desk.page.locator('.weekly-dashboard-action-group[data-week="2026-W49"] details');
+    await dashboardWeek.locator('summary').click();
+    await desk.page.locator('[data-weekly-dashboard-actor]').selectOption('');
+    assert(await dashboardWeek.evaluate(details => details.open));
+    await dashboardWeek.locator('summary').click();
     assert.equal(await installLink.getAttribute('target'),'_blank');
     for (const title of ['Mes fabrications', 'Mes réparations', 'Mes achats', 'Mes mémos']) {
       assert(await desk.page.getByRole('heading',{name:title,exact:true,includeHidden:true}).isHidden());
