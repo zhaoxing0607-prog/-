@@ -691,11 +691,74 @@ window.MoldCloud = (() => {
   const chatPhotoExtensions = Object.freeze({'image/jpeg':'jpg', 'image/png':'png', 'image/webp':'webp'});
   const chatPhotoPath = /^[0-9a-f-]{36}\/[0-9a-f-]{36}\/[0-9a-f]{32}\.(jpg|png|webp)$/;
   const chatPhotoSize = 5 * 1024 * 1024;
+  const chatFileBucket = 'toolmanager-chat-files';
+  const chatFileTypes = Object.freeze({
+    pdf:'application/pdf', docx:'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
+    xlsx:'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+    pptx:'application/vnd.openxmlformats-officedocument.presentationml.presentation', txt:'text/plain', csv:'text/csv',
+    tif:'image/tiff', tiff:'image/tiff'
+  });
+  const chatFilePath = /^[0-9a-f-]{36}\/[0-9a-f-]{36}\/[0-9a-f]{32}\.(pdf|docx|xlsx|pptx|txt|csv|tiff?|bin)$/;
+  const chatFileSize = 10 * 1024 * 1024;
   const encodeObjectPath = path => path.split('/').map(encodeURIComponent).join('/');
 
   function requireChatMember() {
     if (!enabled || !session || !member?.active) throw new Error('Connexion requise');
     return session.user.id;
+  }
+
+  function chatFileType(file) {
+    if (!file?.size || file.size > chatFileSize) return '';
+    return file.size <= chatPhotoSize && Object.hasOwn(chatPhotoExtensions, file.type) ? 'photo' : 'document';
+  }
+
+  function chatFilename(value) {
+    const clean = String(value || '').replace(/[\\/\u0000-\u001f\u007f-\u009f\u202a-\u202e\u2066-\u2069]/g, '_').trim();
+    if (!clean || /^\.+$/.test(clean)) return 'Fichier';
+    const chars = Array.from(clean);
+    return chars.length <= 240 ? clean : chars.slice(0, 207).join('') + '…' + chars.slice(-32).join('');
+  }
+
+  async function uploadChatFile(recipientId, file) {
+    const sender = requireChatMember();
+    if (!chatFileType(file)) throw new Error('Choisissez un fichier non vide de 10 Mo maximum.');
+    const name = chatFilename(file.name);
+    // Keep known formats compatible with existing clients. Other files are download-only.
+    const suffix = name.match(/\.([a-z0-9]+)$/i)?.[1].toLowerCase();
+    const extension = Object.hasOwn(chatFileTypes, suffix) ? suffix : 'bin';
+    const contentType = chatFileTypes[extension] || 'application/octet-stream';
+    const id = Array.from(crypto.getRandomValues(new Uint8Array(16)), byte => byte.toString(16).padStart(2, '0')).join('');
+    const path = `${sender}/${recipientId}/${id}.${extension}`;
+    if (!chatFilePath.test(path) || sender === recipientId) throw new Error('Destinataire invalide.');
+    try {
+      await request(`/storage/v1/object/${chatFileBucket}/${encodeObjectPath(path)}`, {
+        method:'POST', headers:{'Content-Type':contentType, 'x-upsert':'false'}, body:file
+      });
+    } catch (error) {
+      if (error.status === 415 || /mime type|InvalidMimeType/i.test(error.message)) {
+        throw new Error('Ce format de fichier n’est pas encore autorisé par le serveur.');
+      }
+      throw error;
+    }
+    return {path, name};
+  }
+
+  async function discardChatFile(path) {
+    const sender = requireChatMember();
+    if (!chatFilePath.test(path) || !path.startsWith(`${sender}/`)) return;
+    await request(`/storage/v1/object/${chatFileBucket}`, {method:'DELETE',body:JSON.stringify({prefixes:[path]})});
+  }
+
+  async function chatFileUrl(path, name) {
+    const memberId = requireChatMember();
+    if (!chatFilePath.test(path) || !path.split('/').slice(0, 2).includes(memberId)) return '';
+    const signed = await request(`/storage/v1/object/sign/${chatFileBucket}/${encodeObjectPath(path)}`, {
+      method:'POST', body:JSON.stringify({expiresIn:300})
+    });
+    if (!signed?.signedURL) return '';
+    const url = new URL(`${config.supabaseUrl}/storage/v1${signed.signedURL}`);
+    url.searchParams.set('download', chatFilename(name));
+    return url.href;
   }
 
   async function uploadChatPhoto(recipientId, file) {
@@ -732,10 +795,13 @@ window.MoldCloud = (() => {
     return signed?.signedURL ? `${config.supabaseUrl}/storage/v1${signed.signedURL}` : '';
   }
 
-  async function sendMessage({ recipientId, recipientName, body, photoPath, subjectType = '', referenceId = '', referenceLabel = '' }) {
+  async function sendMessage({ recipientId, recipientName, body, photoPath, attachment, subjectType = '', referenceId = '', referenceLabel = '' }) {
     if (!enabled || !session || !member) throw new Error('Connexion requise');
     if (photoPath && (!chatPhotoPath.test(photoPath) || !photoPath.startsWith(`${session.user.id}/${recipientId}/`))) {
       throw new Error('Photo de conversation invalide.');
+    }
+    if (attachment && (photoPath || !attachment.name || !chatFilePath.test(attachment.path) || !attachment.path.startsWith(`${session.user.id}/${recipientId}/`))) {
+      throw new Error('Pièce jointe invalide.');
     }
     const rows = await request('/rest/v1/toolmanager_messages', {
       method: 'POST',
@@ -747,6 +813,7 @@ window.MoldCloud = (() => {
         recipient_name: recipientName,
         body: String(body || '').trim(),
         ...(photoPath ? {photo_path:photoPath} : {}),
+        ...(attachment ? {attachment_path:attachment.path, attachment_name:attachment.name} : {}),
         subject_type: subjectType || null,
         reference_id: referenceId || null,
         reference_label: referenceLabel || null
@@ -998,6 +1065,10 @@ window.MoldCloud = (() => {
     markChatRead,
     subscribeChat,
     uploadChatPhoto,
+    chatFileType,
+    uploadChatFile,
+    discardChatFile,
+    chatFileUrl,
     discardChatPhoto,
     chatPhotoUrl,
     sendMessage,

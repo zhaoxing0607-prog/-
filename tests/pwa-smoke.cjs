@@ -78,6 +78,9 @@ let requestedMailIds = [];
 let reads = [], writes = [], failRead = false, failWrite = false;
 let journalUploads = [];
 const commentUploads = [];
+const chatSender = 'aaaa0000-0000-0000-0000-000000000001';
+const chatPeer = 'bbbb0000-0000-0000-0000-000000000002';
+const chatFiles = new Map(), chatMessages = [];
 let failCommentPhoto = false;
 let referenceOrders = [], orderRevision = 0;
 let productionReadings = [{id:3,reference:'PROD-TEST',quantity:450,recorded_at:'2026-12-11T16:31:00Z'}];
@@ -92,6 +95,30 @@ const server = http.createServer(async (req, res) => {
   }
   if (uri.pathname.startsWith('/mock/')) {
     let response = [];
+    const chatObject = '/mock/storage/v1/object/toolmanager-chat-files/';
+    if (uri.pathname.startsWith(chatObject) && req.method === 'POST') {
+      const chunks = [];
+      for await (const chunk of req) chunks.push(chunk);
+      chatFiles.set(uri.pathname.slice(chatObject.length), {bytes:Buffer.concat(chunks), type:req.headers['content-type']});
+    }
+    if (uri.pathname.startsWith('/mock/storage/v1/object/sign/toolmanager-chat-files/')) {
+      response = {signedURL:'/download/' + uri.pathname.split('/toolmanager-chat-files/')[1]};
+    }
+    if (uri.pathname.startsWith('/mock/storage/v1/download/')) {
+      res.setHeader('content-type','application/octet-stream');
+      res.end(chatFiles.get(uri.pathname.split('/download/')[1]).bytes);
+      return;
+    }
+    if (uri.pathname.endsWith('/toolmanager_messages') && req.method === 'POST') {
+      let payload = '';
+      for await (const chunk of req) payload += chunk;
+      const row = {...JSON.parse(payload), id:chatMessages.length+1, created_at:revision};
+      chatMessages.push(row);
+      response = [row];
+    }
+    if (uri.pathname.endsWith('/toolmanager_messages') && req.method === 'GET' && uri.searchParams.has('or')) {
+      response = chatMessages.filter(row => uri.searchParams.get('or').includes(row.sender_id));
+    }
     if (uri.pathname === '/mock/storage/v1/journal-image.png') {
       res.setHeader('content-type','image/png');
       res.end(await fs.readFile(path.join(root,'pwa-icons','icon-192.png')));
@@ -117,6 +144,9 @@ const server = http.createServer(async (req, res) => {
       response = uri.searchParams.has('user_id')
         ? [{role:req.headers.authorization === 'Bearer viewer' ? 'viewer' : 'admin',display_name:'Test Mobile',active:true}]
         : [{user_id:'colleague-fixture',display_name:'Collègue de recette'}];
+      if (!uri.searchParams.has('user_id') && ['Bearer '+chatSender,'Bearer '+chatPeer].includes(req.headers.authorization)) {
+        response = [{user_id:req.headers.authorization === 'Bearer '+chatSender ? chatPeer : chatSender,display_name:'Test chat'}];
+      }
       if (req.headers.authorization === 'Bearer report') {
         const filter = uri.searchParams.get('user_id') || '';
         if (filter.startsWith('in.(')) {
@@ -261,6 +291,43 @@ async function tap(page, locator) {
 async function tapSectionToggle(locator) {
   await locator.evaluate(button => button.scrollIntoView({block:'center', inline:'nearest', behavior:'instant'}));
   await tap(locator.page(), locator);
+}
+
+async function checkChatFiles(browser) {
+  const tif = Buffer.from([73,73,42,0,8,0,0,0]);
+  for (const [user, device] of [[chatSender,'iPhone 13'], [chatPeer,'Pixel 7']]) {
+    const {context,page,errors} = await open(browser,user,{...devices[device],acceptDownloads:true});
+    try {
+      await page.locator('#authBackdrop').waitFor({state:'hidden'});
+      await page.locator('.tm-mobile-nav').getByRole('button',{name:'Conversations'}).click();
+      await page.getByRole('button',{name:'Test chat',exact:true}).click();
+      const picker = page.locator('[data-chat-photo-input]');
+      assert.equal(await picker.getAttribute('accept'),null);
+      if (user === chatSender) {
+        await picker.setInputFiles({name:'large.zip',mimeType:'application/zip',buffer:Buffer.alloc(10*1024*1024+1)});
+        await page.locator('[data-chat-error]').getByText(/10 Mo/).waitFor();
+        assert.equal(chatFiles.size,0);
+        for (const [name,bytes,expected] of [['Plan été.TIF',tif,'image/tiff'],['pièce.step',Buffer.from('STEP'),'application/octet-stream']]) {
+          await picker.setInputFiles({name,mimeType:'',buffer:bytes});
+          await page.getByRole('button',{name:'Envoyer',exact:true}).click();
+          await page.getByRole('button',{name:'Télécharger '+name}).waitFor();
+          const row = chatMessages.at(-1), file = chatFiles.get(row.attachment_path);
+          assert.equal(row.attachment_name,name);
+          assert.equal(file.type,expected);
+          assert.deepEqual(file.bytes,bytes);
+        }
+        assert.match(chatMessages[1].attachment_path,/\.bin$/);
+        assert.deepEqual(await page.evaluate(() => [MoldCloud.chatFileType({size:10485760}),MoldCloud.chatFileType({size:0}),
+          MoldCloud.chatFileType({size:7000000,type:'image/png'}),MoldCloud.chatFileType({size:100,type:'image/png'})]),['document','','document','photo']);
+      } else {
+        const [download] = await Promise.all([page.waitForEvent('download'),page.getByRole('button',{name:'Télécharger Plan été.TIF'}).click()]);
+        assert.equal(download.suggestedFilename(),'Plan été.TIF');
+        assert.deepEqual(await fs.readFile(await download.path()),tif);
+        assert.equal(await page.locator('[data-chat-download]').count(),2);
+      }
+      assert.deepEqual(errors,[]);
+    } finally { await context.close(); }
+  }
 }
 
 async function checkWeeklyExport(browser) {
@@ -436,6 +503,7 @@ async function checkUpdate(page, admin = false) {
     assert.equal(await journal.evaluate(section => section.previousElementSibling?.querySelector('h4')?.textContent), 'Rapports du projet');
   };
   try {
+    await checkChatFiles(browser);
     await checkWeeklyExport(browser);
     const desk = await open(browser,'admin',{viewport:{width:1366,height:900}});
     await desk.page.waitForFunction(() => window.MoldCloud.getRole() === 'admin');
