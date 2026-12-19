@@ -27,6 +27,20 @@ cross join lateral jsonb_array_elements(p->'journalEntries') e
 where s.workspace_key='expedit'
 on conflict do nothing;
 
+-- Resolve legacy names once only. Never transfer an unclaimed note on a later rename.
+do $$
+begin
+  if not exists (select from information_schema.columns where table_schema='public'
+      and table_name='toolmanager_weekly_journal' and column_name='author_id') then
+    alter table public.toolmanager_weekly_journal add column author_id uuid;
+    update public.toolmanager_weekly_journal j set author_id=m.user_id
+    from public.toolmanager_members m
+    where btrim(j.author) <> '' and lower(btrim(j.author))=lower(btrim(m.display_name))
+      and not exists (select from public.toolmanager_members other where other.user_id<>m.user_id
+        and lower(btrim(other.display_name))=lower(btrim(m.display_name)));
+  end if;
+end $$;
+
 -- Members can only read their own account. Expose only the caller's eligibility,
 -- never other accounts. Duplicate active names cannot identify a project member.
 create schema if not exists journal_private;
@@ -50,11 +64,11 @@ create policy journal_read on public.toolmanager_weekly_journal for select to au
 using (exists(select from public.toolmanager_members where user_id=(select auth.uid()) and active));
 drop policy if exists journal_add on public.toolmanager_weekly_journal;
 create policy journal_add on public.toolmanager_weekly_journal for insert to authenticated
-with check (project_id in (select project_id from journal_private.my_projects));
+with check (author_id=(select auth.uid()) and project_id in (select project_id from journal_private.my_projects));
 drop policy if exists journal_edit on public.toolmanager_weekly_journal;
 create policy journal_edit on public.toolmanager_weekly_journal for update to authenticated
-using (project_id in (select project_id from journal_private.my_projects))
-with check (project_id in (select project_id from journal_private.my_projects));
+using (author_id=(select auth.uid()) and project_id in (select project_id from journal_private.my_projects))
+with check (author_id=(select auth.uid()) and project_id in (select project_id from journal_private.my_projects));
 
 create or replace function journal_private.stamp_entry() returns trigger
 language plpgsql security invoker set search_path='' as $$
@@ -65,10 +79,14 @@ begin
       (case when tg_op='INSERT' then '[]'::jsonb else old.photos end) then
     raise exception 'Photos non autorisées.' using errcode='42501';
   end if;
-  if tg_op='INSERT' then new.author := coalesce(caller.display_name,''); end if;
+  if tg_op='INSERT' then
+    new.author_id := caller.user_id;
+    new.author := coalesce(caller.display_name,'');
+  end if;
   new."updatedAt" := clock_timestamp();
   return new;
 end $$;
 create trigger stamp_journal before insert or update on public.toolmanager_weekly_journal
 for each row execute function journal_private.stamp_entry();
+notify pgrst, 'reload schema';
 commit;

@@ -90,4 +90,30 @@ $$;
 revoke all on function public.toolmanager_write_weekly_reference_order(text, uuid, timestamptz, text, bigint, date, text, boolean) from public, anon, authenticated;
 grant execute on function public.toolmanager_write_weekly_reference_order(text, uuid, timestamptz, text, bigint, date, text, boolean) to authenticated;
 
+-- One transaction for the requirements dialog. Reuse the existing role and revision checks.
+create or replace function public.toolmanager_save_production_plan(
+  p_project_id text, p_targets jsonb, p_orders jsonb
+) returns jsonb language plpgsql security invoker set search_path='' as $$
+declare
+  item jsonb;
+  saved jsonb := '[]';
+begin
+  if jsonb_typeof(p_orders) is distinct from 'array' or jsonb_array_length(p_orders)=0 then
+    raise exception 'Aucune référence à enregistrer.';
+  end if;
+  if p_targets is not null then
+    perform public.toolmanager_save_weekly_requirements(p_project_id, (p_targets->>'deadline')::date,
+      (p_targets->>'quantity')::bigint, (p_targets->>'projectAmountCents')::bigint);
+  end if;
+  for item in select value from jsonb_array_elements(p_orders) loop
+    if item->>'delivery_date' is null then raise exception 'Délai obligatoire.'; end if;
+    saved := saved || jsonb_build_array(public.toolmanager_write_weekly_reference_order(
+      p_project_id, (item->>'id')::uuid, (item->>'updated_at')::timestamptz, item->>'reference',
+      (item->>'quantity')::bigint, (item->>'delivery_date')::date, item->>'requirements', false));
+  end loop;
+  return saved;
+end $$;
+revoke all on function public.toolmanager_save_production_plan(text,jsonb,jsonb) from public, anon;
+grant execute on function public.toolmanager_save_production_plan(text,jsonb,jsonb) to authenticated;
+notify pgrst,'reload schema';
 commit;

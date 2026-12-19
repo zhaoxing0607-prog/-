@@ -562,6 +562,12 @@ window.MoldCloud = (() => {
     return row ? {deadline: row.deadline, quantity: row.quantity, projectAmountCents: row.project_amount_cents} : null;
   }
 
+  function saveProductionPlan(projectId, targets, orders) {
+    return request('/rest/v1/rpc/toolmanager_save_production_plan', {
+      method:'POST', body:JSON.stringify({p_project_id:projectId,p_targets:targets,p_orders:orders})
+    });
+  }
+
   async function saveWeeklyRequirements(projectId, targets) {
     await request('/rest/v1/rpc/toolmanager_save_weekly_requirements', {
       method: 'POST',
@@ -571,6 +577,12 @@ window.MoldCloud = (() => {
         p_quantity: targets.quantity,
         p_project_amount_cents: targets.projectAmountCents ?? null
       })
+    });
+  }
+
+  function saveActionProgress(values) {
+    return request('/rest/v1/rpc/toolmanager_save_action_progress', {
+      method:'POST', body:JSON.stringify(values)
     });
   }
 
@@ -1074,7 +1086,9 @@ window.MoldCloud = (() => {
     listActiveMembers,
     listWeeklyMailAddresses,
     getWeeklyRequirements,
+    saveProductionPlan,
     saveWeeklyRequirements,
+    saveActionProgress,
     listWeeklyJournal,
     writeWeeklyJournal,
     listWeeklyReferenceOrders,
