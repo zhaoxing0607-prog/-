@@ -200,8 +200,10 @@ const server = http.createServer(async (req, res) => {
     if (uri.pathname.endsWith('/rpc/toolmanager_save_action_progress')) {
       let payload = '';
       for await (const chunk of req) payload += chunk;
-      const {expected,done,note} = JSON.parse(payload);
+      const {expected,done,note,outcome,report_week,reason} = JSON.parse(payload);
       response = {...expected,completed:done,comment:note};
+      if (outcome === 'report') Object.assign(response,{postponedToWeek:report_week,delayed:true,delayReason:reason});
+      if (outcome === 'failed') Object.assign(response,{notCompleted:true,delayed:false});
     }
     if (uri.pathname.endsWith('toolmanager_weekly_journal')) {
       if (uri.searchParams.get('project_id') === 'eq.PDF-CREIL') response = [
@@ -1612,6 +1614,19 @@ async function checkUpdate(page, admin = false) {
     assert.equal(await android.page.locator('[data-weekly-progress="5"]').count(),0);
     await android.page.locator('[data-weekly-progress="0"]').click();
     const progressDialog = android.page.getByRole('dialog',{name:'Mettre à jour mon action'});
+    const memberWeek = progressDialog.locator('[name=reportWeek]');
+    assert(await memberWeek.isHidden());
+    await progressDialog.locator('[name=done]').selectOption('report');
+    await memberWeek.selectOption('2026-W51');
+    await progressDialog.locator('[name=reason]').fill('Pièce manquante');
+    await progressDialog.getByRole('button',{name:'Enregistrer'}).click();
+    await android.page.locator('[data-weekly-progress="0"]').click();
+    assert.equal(await memberWeek.inputValue(),'2026-W51');
+    await progressDialog.locator('[name=done]').selectOption('failed');
+    assert(await memberWeek.isHidden());
+    await progressDialog.getByRole('button',{name:'Enregistrer'}).click();
+    await android.page.locator('[data-weekly-progress="0"]').click();
+    assert.equal(await progressDialog.locator('[name=done]').inputValue(),'failed');
     await progressDialog.locator('[name=done]').selectOption('yes');
     await progressDialog.locator('[name=note]').fill('Montage terminé');
     await progressDialog.getByRole('button',{name:'Enregistrer'}).click();
@@ -1622,6 +1637,12 @@ async function checkUpdate(page, admin = false) {
     await android.page.getByText('Aucune conclusion rédigée pour ce projet.').waitFor();
     assert.equal(await android.page.locator('[data-weekly-edit-conclusion]').count(),0);
     await tapSectionToggle(sectionToggle(android.page,'production'));
+    await android.page.locator('[data-weekly-edit-requirements]').click();
+    const pilotEditor = android.page.getByRole('dialog',{name:'Modifier les exigences'});
+    assert.equal(await pilotEditor.locator('[data-delete-plan]').count(),0);
+    await pilotEditor.locator('[name=planQty]').first().fill('1251');
+    await pilotEditor.getByRole('button',{name:'Enregistrer'}).click();
+    await android.page.locator('.weekly-goals').getByText(/1\s251 pièces/).waitFor();
     const readOnlyJournal = android.page.getByRole('region',{name:'Journal du projet'});
     await readOnlyJournal.waitFor();
     await checkJournalPosition(readOnlyJournal);

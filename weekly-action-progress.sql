@@ -3,7 +3,8 @@ begin;
 -- Internal capability: lock the shared document and rebuild the path from stored
 -- identities. No arbitrary JSON paths, owner names or patch objects from clients.
 create or replace function journal_private.save_action_progress(
-  pid text, mid text, grp text, idx integer, expected jsonb, done boolean, note text
+  pid text, mid text, grp text, idx integer, expected jsonb, done boolean, note text,
+  outcome text, report_week text, reason text
 ) returns jsonb language plpgsql security definer set search_path='' as $$
 declare
   uid uuid := auth.uid();
@@ -47,7 +48,27 @@ begin
     then task->'actors' else jsonb_build_array(task->>'actor') end) a where lower(btrim(a))=who)
     then raise exception 'Action non attribuée à votre compte.' using errcode='42501'; end if;
   stamp := clock_timestamp();
-  if done is distinct from coalesce(task->'completed'='true'::jsonb,false) then
+  if outcome is not null then
+    if done or outcome not in ('report','failed','no') or length(coalesce(reason,''))>8000 then
+      raise exception 'État invalide.';
+    end if;
+    task := (task - 'completedAt' - 'notCompleted' - 'delayed') || jsonb_build_object('completed',false);
+    if outcome='report' then
+      if coalesce(report_week,'') !~ '^[1-9][0-9]{3}-W(0[1-9]|[1-4][0-9]|5[0-3])$'
+        or coalesce(task->>'targetWeek','')='' or report_week <= (task->>'targetWeek') then
+        raise exception 'Semaine de report invalide.';
+      end if;
+      if right(report_week,2)::int > extract(week from make_date(left(report_week,4)::int,12,28)) then
+        raise exception 'Semaine de report inexistante.';
+      end if;
+      task := (task - 'delayReason') || jsonb_build_object('delayed',true,'postponedToWeek',report_week);
+      if btrim(reason)<>'' then task := task || jsonb_build_object('delayReason',btrim(reason)); end if;
+    elsif outcome='failed' then
+      task := task || jsonb_build_object('notCompleted',true);
+    else
+      task := task - 'postponedToWeek' - 'delayReason';
+    end if;
+  elsif done is distinct from coalesce(task->'completed'='true'::jsonb,false) then
     task := (task - 'completedAt' - 'notCompleted' - 'delayed') || jsonb_build_object('completed',done);
     if done then task := task || jsonb_build_object('completedAt',stamp); end if;
   end if;
@@ -65,6 +86,22 @@ begin
     where workspace_key='expedit';
   return task;
 end $$;
+revoke all on function journal_private.save_action_progress(text,text,text,integer,jsonb,boolean,text,text,text,text) from public,anon;
+grant execute on function journal_private.save_action_progress(text,text,text,integer,jsonb,boolean,text,text,text,text) to authenticated;
+create or replace function public.toolmanager_save_action_progress(
+  pid text, mid text, grp text, idx integer, expected jsonb, done boolean, note text,
+  outcome text, report_week text, reason text
+) returns jsonb language sql security invoker set search_path='' as $$
+  select journal_private.save_action_progress(pid,mid,grp,idx,expected,done,note,outcome,report_week,reason)
+$$;
+revoke all on function public.toolmanager_save_action_progress(text,text,text,integer,jsonb,boolean,text,text,text,text) from public,anon;
+grant execute on function public.toolmanager_save_action_progress(text,text,text,integer,jsonb,boolean,text,text,text,text) to authenticated;
+-- Preserve the original signature for existing clients and comment-only updates.
+create or replace function journal_private.save_action_progress(
+  pid text, mid text, grp text, idx integer, expected jsonb, done boolean, note text
+) returns jsonb language sql security invoker set search_path='' as $$
+  select journal_private.save_action_progress(pid,mid,grp,idx,expected,done,note,null,null,null)
+$$;
 create or replace function public.toolmanager_save_action_progress(
   pid text, mid text, grp text, idx integer, expected jsonb, done boolean, note text
 ) returns jsonb language sql security invoker set search_path='' as $$

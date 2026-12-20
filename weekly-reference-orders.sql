@@ -38,6 +38,7 @@ declare
   caller_role text;
   caller_name text;
   lead_name text;
+  pilot_name text;
   saved public.toolmanager_weekly_reference_orders;
 begin
   select role, lower(btrim(display_name)) into caller_role, caller_name
@@ -47,7 +48,10 @@ begin
     raise exception 'Compte non autorisé.' using errcode = '42501';
   end if;
 
-  select lower(btrim(project.value->>'projectLead')) into lead_name
+  select lower(btrim(project.value->>'projectLead')),
+    case when coalesce(nullif(project.value->>'projectType',''),'production')='production'
+      then lower(btrim(project.value->>'pilot')) end
+    into lead_name, pilot_name
   from public.toolmanager_state as workspace
   cross join lateral jsonb_array_elements(workspace.data->'weeklyTrackingProjects') as project(value)
   where workspace.workspace_key = 'expedit' and project.value->>'id' = p_project_id
@@ -58,10 +62,11 @@ begin
 
   if caller_role <> 'admin' and (
     coalesce(caller_name, '') = ''
-    or caller_name is distinct from lead_name
+    or (caller_name is distinct from lead_name and
+        (p_remove is not false or caller_name is distinct from pilot_name))
     or (select count(*) from public.toolmanager_members where active and lower(btrim(display_name)) = caller_name) <> 1
   ) then
-    raise exception 'Seul le chef de ce projet ou un administrateur peut modifier les commandes.' using errcode = '42501';
+    raise exception 'Vous ne pouvez pas effectuer cette opération sur les objectifs de ce projet.' using errcode = '42501';
   end if;
 
   if p_remove then

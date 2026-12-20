@@ -1719,13 +1719,13 @@
     });
   }
 
-  function canEditRequirements(project) {
+  function canEditRequirements(project, allowPilot = true) {
     if (!isProduction(project)) return false;
-    if (!project) return false;
     if (canEdit()) return true;
     const member = window.MoldCloud?.getMember?.();
-    const lead = String(project.projectLead || '').trim().toLowerCase();
-    return Boolean(member?.active && lead && lead === String(member.display_name || '').trim().toLowerCase());
+    const name = member?.display_name?.trim().toLowerCase();
+    return Boolean(member?.active && name && (name === project.projectLead?.trim().toLowerCase() ||
+      (allowPilot && name === project.pilot?.trim().toLowerCase())));
   }
 
   function canEditActualProduction(project) {
@@ -1824,7 +1824,8 @@
     if (!isProduction(project)) return '';
     const editable = canEditRequirements(project);
     const lead = project.projectLead?.trim();
-    const body = `<div class="card-head weekly-production-subhead"><div><h5>Objectifs du projet</h5><span class="weekly-requirements-assignee">À renseigner par : ${lead ? escape(lead) + ' (chef de projet)' : 'Chef de projet'}</span></div>
+    const pilot = project.pilot?.trim();
+    const body = `<div class="card-head weekly-production-subhead"><div><h5>Objectifs du projet</h5><span class="weekly-requirements-assignee">À renseigner par : ${lead ? escape(lead) + ' (chef de projet)' : 'Chef de projet'} ou ${pilot ? escape(pilot) + ' (pilote production)' : 'Pilote production'}</span></div>
       <div class="weekly-goals">${productionGoals(project)}</div>
       ${editable ? '<button type="button" class="link-btn" data-weekly-edit-requirements>Modifier les exigences</button>' : ''}</div>
     <section class="weekly-reference-orders" aria-labelledby="weekly-reference-orders-heading">${referenceOrdersMarkup(project)}</section>${actualProductionMarkup(project)}`;
@@ -1927,7 +1928,7 @@
   async function deleteReferenceOrder(project, order, button) {
     const cloud = window.MoldCloud;
     const userId = cloud?.getUserId?.();
-    if (!userId || !canEditRequirements(project) || !order || button.disabled) return;
+    if (!userId || !canEditRequirements(project, false) || !order || button.disabled) return;
     const activeReading = content.querySelector('.weekly-production-inline input');
     if (activeReading) { activeReading.focus(); return; }
     if (!confirm(`Supprimer la commande « ${order.reference} » ? Les relevés de production seront conservés.`)) return;
@@ -2525,19 +2526,43 @@
     const expected = structuredClone(group.action);
     const allowed = () => user === cloud.getUserId() && findProject(project.id) === project &&
       meeting.id === selectedMeetingId && assignedMember(project, expected);
+    const initial = expected.completed ? 'yes' : expected.notCompleted ? 'failed'
+      : expected.postponedToWeek ? 'report' : 'no';
     showForm('Mettre à jour mon action', `
       <strong>${escape(expected.text)}</strong>
       <label>État de l’action<select name="done">
-        <option value="no">${expected.completed ? 'À faire' : expected.notCompleted ? 'Non réalisée' : actionFilterStatus(expected)==='delayed' ? 'Retardée' : 'À faire'}</option>
-        <option value="yes"${expected.completed ? ' selected' : ''}>Terminée</option>
+        ${[['no','À faire'],['yes','Terminée'],['report','Reportée'],['failed','Non réalisée']]
+          .map(([value,label]) => `<option value="${value}"${initial === value ? ' selected' : ''}>${label}</option>`).join('')}
       </select></label>
+      <div data-member-report hidden>
+        <label>Reporter à la semaine${actionWeekSelect(meeting.date,expected.postponedToWeek,'reportWeek')}</label>
+        <label>Motif du report (facultatif)<textarea name="reason" maxlength="8000">${escape(expected.delayReason)}</textarea></label>
+      </div>
       <label>Commentaire<textarea name="note" maxlength="8000">${escape(expected.comment)}</textarea></label>`, async form => {
-      const saved = await cloud.saveActionProgress({pid:project.id, mid:meeting.id, grp:group.key,
-        idx:group.index, expected, done:form.get('done')==='yes', note:String(form.get('note')).trim()});
+      const state = form.get('done');
+      const values = {pid:project.id, mid:meeting.id, grp:group.key,
+        idx:group.index, expected, done:state==='yes', note:String(form.get('note')).trim()};
+      if (state === 'report') {
+        const week = parseActionWeek(form.get('reportWeek'));
+        if (!expected.targetWeek) throw new Error('Une semaine de fin prévue est nécessaire pour reporter cette action.');
+        if (!week || week <= expected.targetWeek) throw new Error('Choisissez une semaine après la semaine de fin initiale.');
+        Object.assign(values,{outcome:state,report_week:week,reason:String(form.get('reason')).trim()});
+      } else if (state === 'failed' || (state === 'no' && (initial === 'failed' || initial === 'report'))) {
+        Object.assign(values,{outcome:state,report_week:null,reason:null});
+      }
+      const saved = await cloud.saveActionProgress(values);
       if (!allowed()) return;
       if (!saved || typeof saved !== 'object') throw new Error('Action non enregistrée.');
       setActionGroup(group, group.actions.map((item,i) => i===group.index ? saved : item));
     }, {canSubmit:allowed,lockDuringSave:true,success:'Action mise à jour'});
+    const status = dialog.querySelector('[name=done]');
+    const toggleReport = () => {
+      const reporting = status.value === 'report';
+      dialog.querySelector('[data-member-report]').hidden = !reporting;
+      dialog.querySelector('[name=reportWeek]').required = reporting;
+    };
+    status.addEventListener('change',toggleReport);
+    toggleReport();
   }
 
   function meetingActionsMarkup(project, meeting) {
@@ -3053,12 +3078,13 @@
       <div class="weekly-options">${options.map(([id, label]) => checklistOption(key, id, label, selected.includes(id))).join('') || '<span class="sub">Aucune fiche disponible.</span>'}</div></fieldset>`;
   }
 
-  function planRow(order, index) {
+  function planRow(order, index, canDelete = false) {
     return `<div class="weekly-plan-row" data-order-index="${index}">
       <label>Référence<input maxlength="120" name="planRef" value="${escape(order?.reference)}"></label>
       <label>Quantité (pièces)<input type="number" min="1" step="1" name="planQty" value="${escape(order?.quantity)}"></label>
       <label>Délai<input type="date" name="planDate" value="${escape(order?.delivery_date)}"></label>
-      ${order ? `<button type="button" class="link-btn" data-delete-plan aria-label="Supprimer la commande ${escape(order.reference)}">Supprimer</button>` : '<button type="button" class="link-btn" data-remove-plan>Retirer</button>'}
+      ${!order ? '<button type="button" class="link-btn" data-remove-plan>Retirer</button>' :
+        canDelete ? `<button type="button" class="link-btn" data-delete-plan aria-label="Supprimer la commande ${escape(order.reference)}">Supprimer</button>` : ''}
       <details><summary>Commentaire</summary><textarea name="planNote" maxlength="2000">${escape(order?.requirements)}</textarea></details>
     </div>`;
   }
@@ -3098,7 +3124,7 @@
     }
     showForm('Modifier les exigences', `
       <div><strong>Objet de production</strong>
-        <div data-plan-rows>${orders.length ? orders.map(planRow).join('') : planRow(null,-1)}</div>
+        <div data-plan-rows>${orders.length ? orders.map((order,index) => planRow(order,index,canEditRequirements(project,false))).join('') : planRow(null,-1)}</div>
         <button type="button" class="link-btn" data-add-plan>＋ Ajouter une référence</button></div>`, async () => {
       const changedOrders = changedPlanRows(orders);
       if (!changedOrders.length) return;
