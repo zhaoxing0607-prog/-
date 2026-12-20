@@ -88,6 +88,7 @@
   let activePerimeter = '';
   let dashboardActor = null;
   let dashboardPlanningFilters = {};
+  const planningWeekOverrides = new Map();
   const expandedDashboardWeeks = new Set();
   let personalTopicsCollapsed = false;
   const dialog = document.createElement('dialog');
@@ -329,6 +330,13 @@
     .weekly-global-calendar thead th {background:#e8f1ec;color:#123e2f}
     .weekly-global-calendar tbody tr:last-child > * {border-block-end:0}
     .weekly-global-calendar th[aria-current] {background:#155740;color:#fff}
+    .weekly-global-calendar tbody th {padding:0}
+    .weekly-global-calendar [data-plan-week] {display:flex;align-items:center;gap:4px;width:100%;min-height:44px;padding:6px;border:0;background:transparent;color:inherit;font:inherit;cursor:pointer;flex-wrap:wrap}
+    .weekly-global-calendar [data-plan-week]::before {content:'▸'}
+    .weekly-global-calendar [data-plan-week][aria-expanded=true]::before {content:'▾'}
+    .weekly-global-calendar [data-plan-week]:hover {text-decoration:underline}
+    .weekly-global-calendar [data-plan-week] small {flex-basis:100%;text-align:left}
+    .weekly-global-calendar td [hidden] {display:none}
     .weekly-global-filters select {max-width:min(38vw,180px)}
     .weekly-global-items {list-style:none;padding:0;margin:0;display:grid;grid-template-columns:repeat(auto-fit,minmax(min(175px,100%),1fr));gap:5px}
     .weekly-global-items li {min-width:0}
@@ -1016,14 +1024,20 @@
     return weeks;
   }
 
-  function globalPlanningMonth(year, month, currentWeek, weeks, heading) {
+  function globalPlanningMonth(year, month, currentWeek, weeks, heading, nearby, includeAdjacent = false) {
     const label = globalMonthName.format(Date.UTC(year, month, 1));
     let rows = '';
     let count = 0;
-    for (const week of globalPlanningMonthWeeks(year, month)) {
-      const items = weeks.get(week);
-      count += items?.length || 0;
-      rows += `<tr><th scope="row"${week === currentWeek ? ' aria-current="true"' : ''}>${week}</th><td>${globalPlanningItemList(items, currentWeek) || '<span class="sub">—</span>'}</td></tr>`;
+    const labels = new Set(globalPlanningMonthWeeks(year, month));
+    if (includeAdjacent) for (const week of nearby.keys()) labels.add(week);
+    for (const week of [...labels].sort()) {
+      const items = weeks.get(week) || [];
+      count += items.length;
+      const open = planningWeekOverrides.get(week) ?? nearby.has(week);
+      rows += `<tr><th scope="row"${week === currentWeek ? ' aria-current="true"' : ''}>
+        <button type="button" data-plan-week="${week}" aria-expanded="${open}" aria-controls="plan-${week}">${week}${nearby.has(week) ? `<small>${nearby.get(week)}</small>` : ''}</button>
+        </th><td><span class="sub"${open ? ' hidden' : ''}>${items.length} action${items.length > 1 ? 's' : ''}</span>
+        <div id="plan-${week}"${open ? '' : ' hidden'}>${globalPlanningItemList(items, currentWeek) || '<span class="sub">Aucune action</span>'}</div></td></tr>`;
     }
     const table = `<div class="weekly-global-table-wrap"><table class="weekly-global-calendar" aria-label="${label} ${year}"><thead><tr><th scope="col">Semaine</th><th scope="col">${heading}</th></tr></thead><tbody>${rows}</tbody></table></div>`;
     return {label, count, table};
@@ -1065,6 +1079,11 @@
     thursday.setUTCDate(thursday.getUTCDate() + 4 - (thursday.getUTCDay() || 7));
     const currentYear = thursday.getUTCFullYear();
     const currentMonth = thursday.getUTCMonth();
+    const nearby = new Map(['Semaine dernière', 'Cette semaine', 'Semaine prochaine'].map((label, index) => {
+      const date = new Date(thursday);
+      date.setUTCDate(date.getUTCDate() + (index - 1) * 7);
+      return [weekLabel(date.toISOString().slice(0, 10)), label];
+    }));
     const {year: selectedYear, layout = 'list'} = dashboardPlanningFilters;
     const grid = layout === 'grid';
     const month = dashboardPlanningFilters.month ?? (grid ? '' : String(currentMonth));
@@ -1090,10 +1109,11 @@
     const actors = [['', 'Tous les acteurs'], ...[...people].sort((a, b) => a[1].localeCompare(b[1], 'fr'))];
     const scopes = [['', 'Tous les périmètres'], ...perimeters, ['unclassified', 'À classer']];
     const calendarMarkup = grid ? globalPlanningGrid(year, months, month, currentWeek, weeks, itemLabel) : month === '' ? months.map((_, index) => {
-      const calendar = globalPlanningMonth(year, index, currentWeek, weeks, heading);
+      const calendar = globalPlanningMonth(year, index, currentWeek, weeks, heading, nearby);
       const open = openMonths ? openMonths.has(String(index)) : year === currentYear && index === currentMonth;
       return `<details class="weekly-global-month" data-month="${index}"${open ? ' open' : ''}><summary>${calendar.label} <span class="sub">${calendar.count} ${itemLabel}${calendar.count > 1 ? 's' : ''}</span></summary>${calendar.table}</details>`;
-    }).join('') : globalPlanningMonth(year, Number(month), currentWeek, weeks, heading).table;
+    }).join('') : globalPlanningMonth(year, Number(month), currentWeek, weeks, heading, nearby,
+      dashboardPlanningFilters.month == null && !selectedYear).table;
     return `<section class="weekly-role-summary weekly-global-planning" aria-labelledby="weekly-global-title">
       <div class="card-head"><h4 id="weekly-global-title">Planning global</h4>
         <div class="weekly-global-filters">
@@ -1105,7 +1125,7 @@
       </div>
       <div class="weekly-global-types" role="radiogroup" aria-label="Affichage">${[['list', 'Liste'], ['grid', 'Grille']].map(([key, label]) =>
         `<label><input type="radio" name="weekly-global-layout" value="${key}" data-weekly-global-filter="layout"${key === layout ? ' checked' : ''}>${label}</label>`).join('')}</div>
-      <p class="sub">Chaque semaine figure dans le mois de son jeudi.</p>
+      <p class="sub">${grid ? 'Chaque semaine figure dans le mois de son jeudi.' : 'Cliquez sur une semaine pour afficher ou masquer ses actions.'}</p>
       ${calendarMarkup}
       ${unscheduled.length ? `<details class="weekly-global-unscheduled"><summary>${unscheduledLabel} (${unscheduled.length})</summary>${globalPlanningItemList(unscheduled)}</details>` : ''}
     </section>`;
@@ -3498,6 +3518,7 @@
     expandedWeeklySections.clear();
     dashboardActor = null;
     dashboardPlanningFilters = {};
+    planningWeekOverrides.clear();
     expandedDashboardWeeks.clear();
     personalTopicsCollapsed = false;
     requirementsProjectId = null;
@@ -3543,6 +3564,16 @@
       personalTopicsCollapsed = !personalTopicsCollapsed;
       topicsToggle.setAttribute('aria-expanded', String(!personalTopicsCollapsed));
       topicsToggle.closest('.weekly-personal').querySelector('[data-weekly-personal-body]').hidden = personalTopicsCollapsed;
+      return;
+    }
+    const toggleWeek = event.target.closest('[data-plan-week]');
+    if (view === 'dashboard' && toggleWeek) {
+      const open = toggleWeek.getAttribute('aria-expanded') !== 'true';
+      planningWeekOverrides.set(toggleWeek.dataset.planWeek, open);
+      toggleWeek.setAttribute('aria-expanded', String(open));
+      const body = document.getElementById(toggleWeek.getAttribute('aria-controls'));
+      body.hidden = !open;
+      body.previousElementSibling.hidden = open;
       return;
     }
     const planningWeek = event.target.closest('[data-weekly-global-expand]');

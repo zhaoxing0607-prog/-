@@ -599,6 +599,17 @@ async function checkUpdate(page, admin = false) {
     await globalPlan.getByRole('columnheader',{name:'Actions',exact:true}).waitFor();
     assert.equal(await globalPlan.getByRole('radio').count(),2);
     assert.equal(await globalPlan.getByRole('combobox').count(),4);
+    const expandedWeeks = () => globalPlan.locator('[data-plan-week][aria-expanded=true]').evaluateAll(nodes => nodes.map(n => n.dataset.planWeek));
+    assert.deepEqual(await expandedWeeks(),['2026-W48','2026-W49','2026-W50']);
+    const laterWeek = globalPlan.locator('[data-plan-week="2026-W51"]');
+    assert(!await globalPlan.locator('#plan-2026-W51').isVisible());
+    await laterWeek.click();
+    assert(await globalPlan.locator('#plan-2026-W51').isVisible());
+    await laterWeek.press('Enter');
+    assert(!await globalPlan.locator('#plan-2026-W51').isVisible());
+    await globalPlan.locator('[data-plan-week="2026-W49"]').click();
+    assert(!await globalPlan.getByText('Vérifier le montage',{exact:true}).isVisible());
+    await globalPlan.locator('[data-plan-week="2026-W49"]').click();
     await globalPlan.getByRole('radio',{name:'Grille'}).check();
     await globalPlan.getByRole('button',{name:'Agrandir la semaine 2026-W49'}).click();
     const weekDialog = desk.page.getByRole('dialog',{name:'Actions · 2026-W49'});
