@@ -62,17 +62,25 @@
   const canManageProjectReports = () => canEdit() && Boolean(window.MoldCloud?.canManageAttachments?.());
   const isWeeklyDocument = attachment => attachment.bucket === 'achat-attachments';
   const perimeters = new Map([['viry', 'Périmètre Viry'], ['creil', 'Périmètre Creil']]);
+  const projectTypes = new Map([
+    ['production', 'Projet de production'],
+    ['mould', 'Projet de fabrication de moules'],
+    ['other', 'Autre projet']
+  ]);
+  // Subjects created before project types were introduced keep their production data visible.
+  const projectTypeOf = project => project?.projectType || 'production';
+  const isProduction = project => Boolean(project) && projectTypeOf(project) === 'production';
   const subjectStates = new Map([['development', 'En développement'], ['blocked', 'Production bloquée'], ['resolved', 'Résolu'], ['dispo', 'Dispo']]);
   const exportGroups = [...perimeters, ['', 'À classer']];
   let selectedId = null;
   let selectedMeetingId = null;
+  let initialMeeting = null;
   let selectedWeek = '';
   let meetingActionFilters = {week:'', status:''};
   const collapsedProblems = new Map();
   const problemToggleLabel = collapsed => collapsed ? '▸ Afficher les détails' : '▾ Masquer les détails';
   const expandedWeeklySections = new Set();
   const weeklySectionKey = (scopeId, key) => `${key}:${scopeId}`;
-  const sharedRequirements = new Map();
   const referenceOrdersByProject = new Map();
   const actualProductionByProject = new Map();
   const pendingProductionDeletes = new Set();
@@ -110,9 +118,15 @@
       .weekly-plan-row label:first-child {grid-column:1/-1}
     }
     .weekly-production-subhead h5 {margin:0;font-size:13px;color:#123e2f}
-    .weekly-goals {display:flex;flex:1 1 340px;flex-wrap:wrap;gap:8px;margin:0;min-width:0}
-    .weekly-goals > div {flex:1 1 150px;background:#e6f4ee;padding:7px 12px;border-radius:8px;min-width:0}
-    .weekly-goals > div:last-child {background:#e8f1fa;color:#24567c}
+    .weekly-goals {display:grid;flex:1 1 420px;gap:8px;min-width:0}
+    .weekly-goals:empty {display:none}
+    .weekly-goals dl {display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:5px;margin:0}
+    .weekly-goals dl > div {background:#e6f4ee;padding:7px 10px;border-radius:8px;min-width:0}
+    .weekly-goals dl > div:last-child {background:#e8f1fa;color:#24567c}
+    @media(max-width:600px) {
+      .weekly-goals dl {grid-template-columns:repeat(2,minmax(0,1fr))}
+      .weekly-goals dl > div:first-child {grid-column:1/-1}
+    }
     .weekly-goals dt {font-size:11px;font-weight:600}
     .weekly-goals dd {font-size:14px;font-weight:700;margin:3px 0 0;overflow-wrap:anywhere}
     .weekly-production-deadline-marker[data-delivery] {background:#e6f4ee;color:#16573f;overflow-wrap:anywhere}
@@ -519,10 +533,22 @@
   const repairLabel = repair => [repair.id, repair.issue].filter(Boolean).join(' · ');
   const purchaseLabel = purchase => [purchase.id, purchase.requestDescription || purchase.part, purchase.supplier].filter(Boolean).join(' · ');
 
+  // Both catalogue tabs share the same mould IDs and project links.
+  function toolingGroups(project) {
+    const records = data.moulds || [];
+    const ids = project?.moulds || [];
+    const sets = records.filter(record => record.mouldCategory === 'Sertissage');
+    const setIds = new Set(sets.map(record => String(record.id)));
+    return [
+      ['Moules associés', ids.filter(id => !setIds.has(id)), records.filter(record => record.mouldCategory !== 'Sertissage'), 'mould-link'],
+      ['Jeux de pose associés', ids.filter(id => setIds.has(id)), sets, 'mould-link']
+    ];
+  }
+
   function subjectRelations(project, selectedOnly = false) {
     const groups = [
       ['Pièces associées', project.parts, data.parts, 'part-link'],
-      ['Moules associés', project.moulds, data.moulds, 'mould-link'],
+      ...toolingGroups(project),
       ['Machines associées', project.machines, data.machines, 'machine-detail'],
       ['Pannes et réparations associées', project.repairs, data.repairs, 'repair-link', repairLabel],
       ['Achats associés', project.purchases, data.purchases, 'purchase-link', purchaseLabel]
@@ -1111,12 +1137,76 @@
   const weeklyReportMeeting = (project, end) => sortedMeetings(project)
     .find(item => Number.isFinite(utcDay(item.date)) && item.date <= end);
 
-  async function exportReport(perimeter, date, {includeAllSubjects = false, subjects = projects()} = {}) {
+  function reportActions(meeting, week) {
+    if (!meeting) return [];
+    return meetingActions(meeting).flatMap(({action}) => {
+      const due = actionDueWeek(action);
+      let status;
+      if (action.completed) {
+        if (completedActionWeek(action, due).week !== week) return [];
+        status = 'done';
+      } else if (action.targetWeek === week && action.postponedToWeek && due > week) {
+        status = 'postponed';
+      } else if (due === week) {
+        status = action.delayed && !action.postponedToWeek && !action.notCompleted ? 'postponed' : 'unfinished';
+      } else return [];
+      const notes = [String(action.comment || '').trim()];
+      if (action.delayReason) notes.push('Motif : ' + action.delayReason);
+      return [{status, actor:actionActors(action).join(', ') || 'Non attribué',
+        text:action.text || 'Action à préciser', comment:notes.filter(Boolean).join('\n'),
+        postponedTo:status === 'postponed' ? action.postponedToWeek || '' : ''}];
+    });
+  }
+
+  async function reportProduction(project, cloud, userId) {
+    if (!isProduction(project)) return null;
+    const remote = cloud?.enabled && userId;
+    const [orders, readings] = remote ? await Promise.all([
+      cloud.listWeeklyReferenceOrders(project.id), cloud.listWeeklyProductionReadings(project.id)
+    ]).catch(() => { throw new Error(`Production indisponible pour « ${project.name} ». Relancez l’export.`); })
+      : [referenceOrdersByProject.get(project.id)?.rows, actualProductionByProject.get(project.id)];
+    if (!orders || !readings) throw new Error(`Production indisponible pour « ${project.name} ».`);
+    const latest = latestProductionQuantities(readings);
+    const reminders = [];
+    const pilot = project.pilot?.trim() || 'Pilote production';
+    const lead = project.projectLead?.trim() || 'Chef de projet';
+    if (!orders.length) reminders.push(`${lead} et ${pilot} : merci de renseigner les objectifs de production (référence, quantité et délai).`);
+    if (!latest.size) reminders.push(`${pilot} : merci d’ajouter au moins un relevé de production.`);
+    const progress = orders.map(order => ({
+      reference:order.reference, target:Number(order.quantity),
+      deadline:order.delivery_date ? `${shortDate(order.delivery_date)} · ${weekLabel(order.delivery_date)}` : '',
+      produced:latest.get(productionReferenceKey(order.reference))?.quantity ?? null
+    }));
+    // Surplus on one reference cannot fulfil another reference's target.
+    const total = progress.length > 1 ? {
+      reference:'Avancement du projet',
+      target:progress.reduce((sum,row) => sum + row.target, 0),
+      produced:progress.some(row => row.produced !== null)
+        ? progress.reduce((sum,row) => sum + Math.min(row.target, row.produced ?? 0), 0) : null
+    } : null;
+    return {reminders, progress, total};
+  }
+
+  async function reportJournal(project, start, end, cloud, userId) {
+    const entries = cloud?.enabled && userId
+      ? await cloud.listWeeklyJournal(project.id).catch(() => {
+          throw new Error(`Journal indisponible pour « ${project.name} ». Relancez l’export.`);
+        })
+      : projectJournal(project);
+    return entries.filter(entry => entry.date >= start && entry.date <= end)
+      .sort((a,b) => a.date.localeCompare(b.date) || String(a.createdAt || '').localeCompare(String(b.createdAt || '')))
+      .map(entry => ({
+        date:shortDate(entry.date), author:entry.author || '—', text:entry.text || '',
+        photos:(entry.photos || []).filter(file => file?.path).length
+      }));
+  }
+
+  async function exportReport(perimeter, date, {subjects = projects()} = {}) {
     const week = weekLabel(date);
     const [start, end] = weekBounds(date);
-    const nextMonday = new Date(`${start}T00:00:00Z`);
-    nextMonday.setUTCDate(nextMonday.getUTCDate() + 7);
-    const nextDate = nextMonday.toISOString().slice(0, 10);
+    const monday = new Date(end + 'T00:00:00Z');
+    monday.setUTCDate(monday.getUTCDate() + 1);
+    const nextDate = monday.toISOString().slice(0,10);
     const nextWeek = weekLabel(nextDate);
     const nextPeriod = weekBounds(nextDate).map(shortDate).join(' au ');
     const groups = exportGroups.filter(([key]) => !perimeter || perimeter === key)
@@ -1124,60 +1214,39 @@
     const cloud = window.MoldCloud;
     const userId = cloud?.getUserId?.();
     const source = subjects.filter(project => !perimeter || project.perimeter === perimeter);
-    const selected = await Promise.all(source.map(async project => {
+    const projectNames = new Intl.Collator('fr', {numeric:true, sensitivity:'base', ignorePunctuation:true});
+    const scopeRank = project => perimeters.has(project.perimeter)
+      ? exportGroups.findIndex(([key]) => key === project.perimeter) : exportGroups.length;
+    const plannedProjects = [...source].sort((a,b) =>
+      scopeRank(a) - scopeRank(b) || projectNames.compare(a.name,b.name));
+    const nextActions = plannedProjects.flatMap(project => {
       const meeting = weeklyReportMeeting(project, end);
-      const problems = meeting ? problemsForMeeting(meeting) : [];
-      const operations = operationFlowEntries(project);
-      const groups = openOperationFlowProblems(operations, meeting);
-      const schema = operations.map(({id, name, index}) => ({
-        label: operationFlowLabel(index), name,
-        openProblems: (groups.get(id) || []).map(({index}) => discussionNumber(index))
-      }));
-      const conclusions = problems.flatMap((problem, index) => {
-        const conclusion = String(problem.comment ?? '').trim();
-        return conclusion ? [{number: discussionNumber(index), title: problem.issues || 'Sans intitulé',
-          resolved: problemStateLabel(problem.problemState) === 'Terminé', conclusion}] : [];
-      });
-      let completedCount = 0;
-      let completedByTargetCount = 0;
-      const pendingActions = (meeting ? meetingActions(meeting) : []).flatMap(({action}) => {
-        const targetWeek = actionDueWeek(action);
-        if (action.completed === true) {
-          const completion = completedActionWeek(action, targetWeek);
-          if (completion.week === week) {
-            completedCount++;
-            if (completion.inferred) completedByTargetCount++;
-          }
-          return [];
-        }
-        const text = action.text || 'Action à préciser';
-        return [{actor: actionActors(action).join(', ') || 'Non attribué', subject: project.name,
-          action:action.notCompleted === true ? `${text} (Non réalisée)` : text, targetWeek, notCompleted:action.notCompleted === true}];
-      });
-      const history = cloud?.enabled && userId
-        ? await cloud.listWeeklyProductionReadings(project.id).catch(() => { throw new Error(`Impossible de charger les relevés de production du sujet « ${project.name} ». Réessayez.`); })
-        : actualProductionByProject.get(project.id) || [];
-      const readings = history.map(reading => {
-        const {date, time} = productionDateTime(reading.recordedAt);
-        return [reading.reference || '—', `${Number(reading.quantity).toLocaleString('fr-FR')} pièces`, [date && shortDate(date), time].filter(Boolean).join(' · ') || '—'];
-      });
-      return {perimeter: project.perimeter, name: project.name, date: meeting ? meetingLabel(meeting) : '', schema, conclusions, readings,
-        pendingActions, completedCount, completedByTargetCount};
-    }));
+      if (!meeting) return [];
+      return meetingActions(meeting)
+        .filter(({action}) => isActionPending(action) && actionDueWeek(action) === nextWeek)
+        .map(({action}) => ({
+          text:action.text || 'Action à préciser', subject:project.name,
+          perimeter:perimeters.get(project.perimeter) || 'À classer',
+          actor:actionActors(action).join(', ') || 'Non attribué',
+          postponed:action.postponedToWeek === nextWeek
+        }));
+    });
+    const selected = await Promise.all(source.map(async project => ({
+      perimeter:project.perimeter, name:project.name,
+      actions:reportActions(weeklyReportMeeting(project, end), week),
+      journal:await reportJournal(project, start, end, cloud, userId),
+      production:await reportProduction(project, cloud, userId)
+    })));
     if (userId && cloud.getUserId() !== userId) throw new Error('Votre session a changé. Relancez l’export.');
+    const counts = {done:0, unfinished:0, postponed:0};
     for (const subject of selected) {
-      if (!includeAllSubjects && !subject.schema.length && !subject.conclusions.length && !subject.readings.length) continue;
+      for (const action of subject.actions) counts[action.status]++;
+      if (!subject.actions.length && !subject.journal.length && !subject.production) continue;
       (groups.find(group => group.key === subject.perimeter) || groups.at(-1))?.subjects.push(subject);
     }
-    const pending = selected.flatMap(subject => subject.pendingActions);
-    const compareActors = (a, b) => a.actor.localeCompare(b.actor, 'fr') || a.subject.localeCompare(b.subject, 'fr');
-    const actions = pending.filter(item => item.targetWeek === nextWeek && !item.notCompleted).sort(compareActors)
-      .map(({actor, subject, action}) => ({actor, subject, action}));
-    const remainingThisWeek = pending.filter(item => item.targetWeek === week).sort(compareActors);
-    const completedCount = selected.reduce((total, item) => total + item.completedCount, 0);
-    const completedByTargetCount = selected.reduce((total, item) => total + item.completedByTargetCount, 0);
-    return {week, scope:perimeters.get(perimeter) || 'Tous les périmètres',
-      nextWeek, nextPeriod, actions, remainingThisWeek, completedCount, completedByTargetCount, groups:groups.filter(group => group.subjects.length)};
+    return {week, scope:perimeters.get(perimeter) || 'Tous les périmètres', counts,
+      nextWeek, nextPeriod, nextActions,
+      groups:groups.filter(group => group.subjects.length)};
   }
 
   function canPrepareWeeklyMail() {
@@ -1241,7 +1310,7 @@
       const contacts = await weeklyMailRecipients(subjects, date);
       if (!canPrepareWeeklyMail() || cloud.getUserId() !== userId) throw new Error('Votre session a changé. Relancez la préparation.');
       if (!contacts.recipients.length) throw new Error('Aucun intervenant de ce périmètre n’a d’adresse e-mail disponible.');
-      const report = await exportReport(perimeter, date, {includeAllSubjects:true, subjects});
+      const report = await exportReport(perimeter, date, {subjects});
       if (!canPrepareWeeklyMail() || cloud.getUserId() !== userId) throw new Error('Votre session a changé. Relancez la préparation.');
       draft = {report, from, ...contacts};
     }, {readOnly:true, submitLabel:'Continuer', success:'', lockDuringSave:true, afterSave:() => editWeeklyMail(draft, userId)});
@@ -1368,7 +1437,7 @@
     const perimeter = activePerimeter;
     const date = productionDateTime(new Date(), false).date;
     showForm('Exporter le compte rendu hebdomadaire',
-      `<p><strong>Périmètre :</strong> ${escape(perimeters.get(perimeter) || 'Tous les périmètres')}</p><p class="sub">Le PDF reprend le dernier compte rendu disponible de chaque sujet et les actions prévues pour la semaine prochaine.</p>`,
+      `<p><strong>Périmètre :</strong> ${escape(perimeters.get(perimeter) || 'Tous les périmètres')}</p><p class="sub">Actions et journal de la semaine, suivi de production et planning de la semaine prochaine.</p>`,
       async () => window.WeeklyReportPdf.download(await exportReport(perimeter, date)),
       {readOnly:true, submitLabel:'Télécharger le PDF', success:'PDF téléchargé', lockDuringSave:true});
   }
@@ -1651,6 +1720,7 @@
   }
 
   function canEditRequirements(project) {
+    if (!isProduction(project)) return false;
     if (!project) return false;
     if (canEdit()) return true;
     const member = window.MoldCloud?.getMember?.();
@@ -1659,6 +1729,7 @@
   }
 
   function canEditActualProduction(project) {
+    if (!isProduction(project)) return false;
     const member = window.MoldCloud?.getMember?.();
     const name = String(member?.display_name || '').trim().toLowerCase();
     return Boolean(project && member?.active && name && (
@@ -1734,14 +1805,12 @@
     .sort((a,b) => a.delivery_date.localeCompare(b.delivery_date));
 
   function productionGoals(project) {
-    const orders = referenceOrdersByProject.get(project.id)?.rows;
-    const {quantity,deadline} = orders?.length
-      ? {quantity:orders.reduce((sum,row) => sum + Number(row.quantity),0)}
-      : sharedRequirements.get(project.id) || project.productionTargets || {};
-    const first = deliveries(project)[0];
-    const date = deadline || first?.delivery_date;
-    return `<div><dt>Objet</dt><dd>${escape(project.name)}${quantity == null ? '' : ' · ' + Number(quantity).toLocaleString('fr-FR') + ' pièces'}</dd></div>
-      <div><dt>Délai${first ? ' · Livraison ' + escape(first.reference) : ''}</dt><dd>${date ? `<time datetime="${escape(date)}">${escape(shortDate(date))}</time> · ${escape(weekLabel(date))}` : 'Non défini'}</dd></div>`;
+    const orders = referenceOrdersByProject.get(project.id)?.rows || [];
+    return orders.map(({reference, quantity, delivery_date: date}) => `<dl>
+      <div><dt>Référence</dt><dd>${escape(reference)}</dd></div>
+      <div><dt>Quantité</dt><dd>${quantity == null ? '' : Number(quantity).toLocaleString('fr-FR') + ' pièces'}</dd></div>
+      <div><dt>Délai</dt><dd>${date ? `<time datetime="${escape(date)}">${escape(shortDate(date))}</time> · ${escape(weekLabel(date))}` : ''}</dd></div>
+    </dl>`).join('');
   }
 
   function refreshProductionGoals(project) {
@@ -1752,10 +1821,11 @@
   }
 
   function projectProductionMarkup(project) {
+    if (!isProduction(project)) return '';
     const editable = canEditRequirements(project);
     const lead = project.projectLead?.trim();
     const body = `<div class="card-head weekly-production-subhead"><div><h5>Objectifs du projet</h5><span class="weekly-requirements-assignee">À renseigner par : ${lead ? escape(lead) + ' (chef de projet)' : 'Chef de projet'}</span></div>
-      <dl class="weekly-goals">${productionGoals(project)}</dl>
+      <div class="weekly-goals">${productionGoals(project)}</div>
       ${editable ? '<button type="button" class="link-btn" data-weekly-edit-requirements>Modifier les exigences</button>' : ''}</div>
     <section class="weekly-reference-orders" aria-labelledby="weekly-reference-orders-heading">${referenceOrdersMarkup(project)}</section>${actualProductionMarkup(project)}`;
     return collapsibleWeeklySection(project.id, 'production', 'Production', body);
@@ -1765,6 +1835,7 @@
     const state = referenceOrdersByProject.get(project.id);
     const title = '<h5 id="weekly-reference-orders-heading">Avancement de la production</h5>';
     if (!state?.rows) return title + `<p class="sub">${escape(state?.error || 'Chargement des objectifs…')}</p>`;
+    if (!state.rows.length) return title + '<p class="sub">Aucun objectif de production défini.</p>';
     const readings = actualProductionByProject.get(project.id);
     if (!readings) return title + '<p class="sub">Relevés de production indisponibles.</p>';
     const produced = latestProductionQuantities(readings);
@@ -1785,12 +1856,6 @@
           </div>` : ''}
       </div>`;
     };
-    if (!state.rows.length) {
-      const target = (sharedRequirements.get(project.id) || project.productionTargets)?.quantity;
-      const total = [...produced.values()].reduce((sum,row) => sum + row.quantity,0);
-      const name = produced.size === 1 ? produced.values().next().value.reference : 'Total du projet';
-      return title + progress(name,total,target);
-    }
     const rows = state.rows.map(order => {
       const key = productionReferenceKey(order.reference);
       const reading = produced.get(key);
@@ -1828,6 +1893,7 @@
   }
 
   async function refreshReferenceOrders(projectId) {
+    if (!isProduction(findProject(projectId))) return;
     const cloud = window.MoldCloud;
     const userId = cloud?.getUserId?.();
     if (!cloud?.enabled || !userId || !projectId) return;
@@ -1883,23 +1949,8 @@
     } finally { button.disabled = false; }
   }
 
-  async function refreshRequirements(projectId) {
-    const cloud = window.MoldCloud;
-    const userId = cloud?.getUserId?.();
-    if (!cloud?.enabled || !userId || !projectId) return;
-    const previous = sharedRequirements.get(projectId);
-    const targets = await cloud.getWeeklyRequirements(projectId);
-    if (cloud.getUserId() !== userId || sharedRequirements.get(projectId) !== previous) return;
-    const project = findProject(projectId);
-    const prior = previous || project?.productionTargets;
-    if (targets) sharedRequirements.set(projectId, targets);
-    if (targets && (targets.deadline !== prior?.deadline || targets.quantity !== prior?.quantity)) {
-      refreshProductionGoals(project);
-      updateProducedQuantities(projectId);
-    }
-  }
-
   async function refreshActualProduction(projectId) {
+    if (!isProduction(findProject(projectId))) return;
     const cloud = window.MoldCloud;
     const userId = cloud?.getUserId?.();
     if (!cloud?.enabled || !userId || !projectId) return;
@@ -1930,7 +1981,6 @@
   }
 
   function meetingActionTimeline(project, meeting) {
-    const productionDeadline = (sharedRequirements.get(project.id) || project.productionTargets)?.deadline;
     const currentWeek = parisActionWeek();
     const currentColumn = week => week === currentWeek ? ' data-weekly-current-week' : '';
     const problems = problemsForMeeting(meeting);
@@ -1948,15 +1998,13 @@
         }
       }
     }
-    const deadlineWeek = /^\d{4}-\d{2}-\d{2}$/.test(productionDeadline || '') ? weekLabel(productionDeadline) : '—';
-    const hasDeadline = deadlineWeek !== '—';
     const byWeek = new Map();
-    for (const order of deliveries(project)) {
+    for (const order of isProduction(project) ? deliveries(project) : []) {
       const week = weekLabel(order.delivery_date);
       if (!byWeek.has(week)) byWeek.set(week, []);
       byWeek.get(week).push(order);
     }
-    const orderedWeeks = [...new Set([...weeks.keys(), ...byWeek.keys(), ...(hasDeadline ? [deadlineWeek] : [])])].filter(Boolean).sort();
+    const orderedWeeks = [...new Set([...weeks.keys(), ...byWeek.keys()])].filter(Boolean).sort();
     const actors = [...new Set(orderedWeeks.flatMap(week => [...(weeks.get(week)?.keys() || [])]))];
     const unplanned = weeks.get('');
     const isDone = problem => problemStateLabel(problem.problemState) === 'Terminé';
@@ -1967,8 +2015,8 @@
     };
     const taskList = tasks => `<ul class="weekly-timeline-tasks">${tasks.map(([action, problem]) =>
       `<li>${escape(action.text || 'Action à préciser')}${problem?.issues ? ` <span class="sub">· ${problemLink(problem)}${doneBadge(problem)}</span>` : ''}${action.startWeek ? ` <span class="sub">Début prévu : ${escape(action.startWeek)}</span>` : ''} ${actionState(action)}</li>`).join('')}</ul>`;
-    const deadlineRow = hasDeadline || byWeek.size ? `<tr><th scope="row">${hasDeadline ? 'Date limite de production' : 'Livraisons'}</th>${orderedWeeks.map(week =>
-      `<td${currentColumn(week)}>${week === deadlineWeek ? `<div class="weekly-production-deadline-marker"><span>Date limite de production</span><time datetime="${escape(productionDeadline)}">${escape(shortDate(productionDeadline))}</time></div>` : ''}
+    const deadlineRow = byWeek.size ? `<tr><th scope="row">Livraisons</th>${orderedWeeks.map(week =>
+      `<td${currentColumn(week)}>
         ${(byWeek.get(week) || []).map(order => `<div class="weekly-production-deadline-marker" data-delivery><span>Livraison · ${escape(order.reference)}</span><time datetime="${escape(order.delivery_date)}">${escape(shortDate(order.delivery_date))}</time></div>`).join('')}</td>`).join('')}</tr>` : '';
     const timeline = orderedWeeks.length ? `<p class="sub">Semaines planifiées, de gauche à droite.${actors.length ? ' Cliquez sur un repère pour afficher les actions.' : ''}</p>
       <div class="weekly-timeline-scroll" tabindex="0" role="region" aria-label="Frise des semaines planifiées"><table class="weekly-action-timeline" aria-label="Planning des actions et des échéances par semaine">
@@ -2023,7 +2071,25 @@
   function openSubject(project, meeting) {
     expandedWeeklySections.clear();
     selectedId = project?.id || null;
-    selectMeeting(meeting);
+    // Keep an empty subject usable without writing a meeting just for viewing it.
+    initialMeeting = project && !meeting && !project.meetings?.length
+      ? {id: newId(), date: defaultMeetingDate(project), attendees: []} : null;
+    selectMeeting(meeting || initialMeeting);
+  }
+
+  function meetingFor(project, id = selectedMeetingId) {
+    if (!project || !id) return;
+    if (project.id === selectedId && !project.meetings?.length && initialMeeting?.id === id) return initialMeeting;
+    return project.meetings?.find(item => item.id === id);
+  }
+
+  function saveMeetingContent(project, meeting) {
+    if (meeting !== initialMeeting) return save();
+    const previous = project.meetings;
+    project.meetings = [meeting];
+    try { save(); }
+    catch (error) { project.meetings = previous; throw error; }
+    initialMeeting = null;
   }
 
   const sectionIcons = {
@@ -2057,7 +2123,7 @@
 
   function refreshMeetingPlanning(project) {
     const planning = content.querySelector('#weekly-meeting-planning-body');
-    const meeting = project?.meetings?.find(item => item.id === selectedMeetingId);
+    const meeting = meetingFor(project);
     if (planning && meeting) planning.innerHTML = meetingActionTimeline(project, meeting);
   }
 
@@ -2303,7 +2369,7 @@
       const problemState = problemStateLabel(form.get('problemState'));
       if (!issues) throw new Error('Renseignez le titre du problème.');
       const currentProject = findProject(project.id);
-      const current = currentProject?.meetings?.find(item => item.id === meeting.id);
+      const current = meetingFor(currentProject, meeting.id);
       if (!current) throw new Error('Ce compte rendu est introuvable.');
       const operation = readDiscussionOperation(currentProject, form);
       if (!hasProblemContent(current) && !current.additionalProblems?.length) {
@@ -2316,7 +2382,7 @@
         current.problemState = problemState;
         if (priority) current.priority = priority;
         if (resolutionDueDate) current.resolutionDueDate = resolutionDueDate;
-        try { save(); }
+        try { saveMeetingContent(currentProject, current); }
         catch (error) { delete current.issues; setDiscussionOperation(current, previousOperation); delete current.priority; delete current.resolutionDueDate; if (previousStart === undefined) delete current.startedOn; else current.startedOn = previousStart; if (previousState === undefined) delete current.problemState; else current.problemState = previousState; throw error; }
         expandedWeeklySections.add(weeklySectionKey(meeting.id, 'problems'));
         return;
@@ -2654,7 +2720,8 @@
         <label>Motif du report ou de la non-réalisation (facultatif)<textarea name="actionDelayReason" maxlength="1000">${escape(initial.delayReason)}</textarea></label>
       </fieldset>
     </div>`, form => {
-      const current = findProject(project.id)?.meetings?.find(item => item.id === meeting.id);
+      const currentProject = findProject(project.id);
+      const current = meetingFor(currentProject, meeting.id);
       if (!current) throw new Error('Ce compte rendu est introuvable.');
       if (pendingPhotoUploads.has(meeting.id)) throw new Error('Réessayez après l’importation des images.');
       const currentGroups = meetingActionGroups(current);
@@ -2699,7 +2766,7 @@
         if (source) rollbacks.push(setActionGroup(source, source.actions.filter((_, index) => index !== selected.index)));
         rollbacks.push(setActionGroup(destination, [...destination.actions, next]));
       }
-      try { save(); }
+      try { saveMeetingContent(currentProject, current); }
       catch (error) { for (const rollback of rollbacks.reverse()) rollback(); throw error; }
     });
     const editor = dialog.querySelector('.weekly-action-editor');
@@ -3201,6 +3268,8 @@
     const creationDate = project ? project.createdOn || '' : today();
     showForm(project ? 'Modifier le sujet' : 'Nouveau sujet', `
       <label>Intitulé du sujet<input name="name" required maxlength="180" value="${escape(project?.name)}"></label>
+      <label>Type de projet<select name="projectType" required>${[...projectTypes].map(([key, label]) =>
+        `<option value="${key}" ${key === projectTypeOf(project) ? 'selected' : ''}>${label}</option>`).join('')}</select></label>
       <label>Périmètre<select name="perimeter" required><option value="">Sélectionner un périmètre</option>${[...perimeters].map(([key, label]) =>
         `<option value="${key}" ${key === perimeter ? 'selected' : ''}>${label}</option>`).join('')}</select></label>
       <label>Date de création du sujet<input name="createdOn" type="date" value="${escape(creationDate)}"${project ? '' : ' required'}></label>
@@ -3212,13 +3281,15 @@
       <div class="weekly-fields">${roles.map(([key, label, defaultWork]) => `<fieldset><legend>${label}</legend><label>Nom<input name="${key}" list="weekly-members" maxlength="120" value="${escape(project?.[key])}"></label><label>Responsabilité<input name="responsibility-${key}" maxlength="240" placeholder="${escape(defaultWork)}" value="${escape(project?.roleResponsibilities?.[key])}"></label></fieldset>`).join('')}</div>
       <datalist id="weekly-members"></datalist><div class="weekly-fields">
       ${checklist('parts', 'Pièces associées', data.parts, project?.parts)}
-      ${checklist('moulds', 'Moules associés', data.moulds, project?.moulds)}
+      ${toolingGroups(project).map(([title, ids, records]) => checklist('moulds', title, records, ids)).join('')}
       ${checklist('machines', 'Machines associées', data.machines, project?.machines)}
       ${checklist('repairs', 'Pannes et réparations associées', data.repairs, project?.repairs, repairLabel)}
       ${checklist('purchases', 'Achats associés', data.purchases, project?.purchases, purchaseLabel)}</div>`, fields => {
       const name = fields.get('name').trim();
       if (!name) throw new Error('Renseignez le nom du projet.');
       const perimeter = fields.get('perimeter');
+      const projectType = fields.get('projectType');
+      if (!projectTypes.has(projectType)) throw new Error('Sélectionnez un type de projet.');
       if (!perimeters.has(perimeter)) throw new Error('Sélectionnez un périmètre.');
       const state = fields.get('subjectState');
       if (state && !subjectStates.has(state)) throw new Error('Sélectionnez un état valide.');
@@ -3232,7 +3303,7 @@
         record.blockedSince = blockedSince;
       }
       Object.assign(record, {
-        name, perimeter, createdOn: fields.get('createdOn'),
+        name, perimeter, projectType, createdOn: fields.get('createdOn'),
         parts: fields.getAll('parts'), moulds: fields.getAll('moulds'), machines: fields.getAll('machines'),
         repairs: fields.getAll('repairs'), purchases: fields.getAll('purchases')
       });
@@ -3244,7 +3315,8 @@
       try { save(); }
       catch (error) { if (!current) records.pop(); throw error; }
       if (activePerimeter) activePerimeter = perimeter;
-      selectedId = returnToList || weekDate ? null : record.id;
+      if (!current && !returnToList && !weekDate) openSubject(record);
+      else selectedId = returnToList || weekDate ? null : record.id;
     });
     const state = dialog.querySelector('[name="subjectState"]');
     const blockedSince = dialog.querySelector('[name="blockedSince"]');
@@ -3352,7 +3424,7 @@
   meta.reports = ['Suivi hebdomadaire des projets', 'Avancement, problèmes et solutions des réunions', ''];
   reports = () => {
     const project = findProject(selectedId);
-    const meeting = project?.meetings?.find(item => item.id === selectedMeetingId);
+    const meeting = meetingFor(project);
     if (meeting) return meetingDetail(project, meeting);
     return project ? detail(project) : overview();
   };
@@ -3383,7 +3455,6 @@
     const projectId = view === 'reports' ? selectedId : null;
     if (requirementsProjectId !== projectId) {
       requirementsProjectId = projectId;
-      refreshRequirements(projectId).catch(() => {});
       refreshActualProduction(projectId).catch(() => {});
       void refreshReferenceOrders(projectId);
       void refreshJournal(projectId);
@@ -3395,7 +3466,6 @@
   });
   window.addEventListener('toolmanager-logged-out', () => {
     hideProblemComment();
-    sharedRequirements.clear();
     referenceOrdersByProject.clear();
     journals.clear();
     actualProductionByProject.clear();
@@ -3412,7 +3482,6 @@
     if (['reports', 'dashboard', 'mine'].includes(view) && !dialog.open && !content.querySelector('.weekly-cell-form') &&
         renderedActionWeek !== parisActionWeek()) render();
     if (view === 'reports' && !dialog.open) {
-      refreshRequirements(selectedId).catch(() => {});
       refreshActualProduction(selectedId).catch(() => {});
       void refreshReferenceOrders(selectedId);
       void refreshJournal(selectedId);
@@ -3658,7 +3727,7 @@
       if (actionButton) {
         const editor = content.querySelector('.weekly-cell-form [data-weekly-field-input]');
         if (editor) { editor.focus(); return; }
-        const meeting = project.meetings?.find(item => item.id === selectedMeetingId);
+        const meeting = meetingFor(project);
         if (!meeting || pendingPhotoUploads.has(meeting.id)) return;
         if (actionButton.hasAttribute('data-weekly-delete-action')) removeMeetingAction(meeting, Number(actionButton.dataset.weeklyDeleteAction));
         else editMeetingAction(project, meeting, actionButton.hasAttribute('data-weekly-edit-action') ? Number(actionButton.dataset.weeklyEditAction) : undefined);
@@ -3680,7 +3749,7 @@
       if (event.target.closest('[data-weekly-add-problem]')) {
         const editor = content.querySelector('.weekly-cell-form [data-weekly-field-input]');
         if (editor) { editor.focus(); return; }
-        const meeting = project.meetings?.find(item => item.id === selectedMeetingId);
+        const meeting = meetingFor(project);
         if (meeting) addProblem(project, meeting);
         return;
       }

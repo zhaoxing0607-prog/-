@@ -12,7 +12,8 @@ const candidateVersion = '2026.12.05.999';
 let advertisedVersion = installedVersion, htmlVersion = installedVersion;
 const fixture = {
   projects: [{id:'P-TEST',name:'Projet de recette',owner:'Test Mobile',status:'Amont'}],
-  moulds: [{id:'MJ-TEST',name:'Moule de recette',project:'P-TEST'}],
+  moulds: [{id:'MJ-TEST',name:'Moule de recette',project:'P-TEST'},
+    {id:'JP-TEST',name:'Jeu de pose de recette',mouldCategory:'Sertissage'}],
   repairs: [{id:'WX-TEST',mould:'MJ-TEST',issue:'Panne de recette',owner:'Test Mobile',status:'À traiter'}],
   purchases: [{id:'CG-TEST',part:'Achat de recette',status:'Consultation'}],
   weeklyTrackingProjects: [{id:'SUJET-TEST',name:'Sujet de recette',perimeter:'creil',pilot:'Test Mobile',productionTargets:{deadline:'2027-01-27'},meetings:[
@@ -45,7 +46,7 @@ const reportFixture = {...fixture, weeklyTrackingProjects:[
       {id:'pdf-old',date:'2026-12-01',issues:'Ancienne réunion',comment:'Conclusion obsolète'},
       {id:'pdf-latest',date:'2026-12-11',issues:'Réglage de la découpe',operationId:'step-0',problemState:'Terminé',
         comment:'Après les essais sur la ligne, le support est validé. Le suivi reprendra lundi.\nVérifier la stabilité durant la production.',
-        actions:[{text:'Contrôler la stabilité du support après redémarrage',actor:'Élodie Martin',targetWeek:'2026-W50',postponedToWeek:'2026-W51'},
+        actions:[{text:'Contrôler la stabilité du support après redémarrage',actor:'Élodie Martin',targetWeek:'2026-W50',postponedToWeek:'2026-W51',delayReason:'Pièce en attente',comment:'Essai à reprendre lundi.'},
           {text:'Action abandonnée hors planning actif',actor:'Élodie Martin',targetWeek:'2026-W51',notCompleted:true},
           {text:'Action terminée à exclure',actor:'Élodie Martin',targetWeek:'2026-W51',completed:true},
           {text:'Action reportée terminée cette semaine',actor:'Élodie Martin',targetWeek:'2026-W49',completed:true,completedAt:'2026-12-09T12:00:00Z'},
@@ -62,7 +63,14 @@ const reportFixture = {...fixture, weeklyTrackingProjects:[
     {id:'pdf-empty-meeting',date:'2026-12-10',issues:'Vérification de la stabilité de la presse après le redémarrage de la ligne de production',problemState:'Bloqué',comment:'Consigne confirmée.'}
   ]},
   {id:'PDF-NEW',name:'Nouveau sujet sans compte rendu',perimeter:'creil',meetings:[]},
-  {id:'PDF-VIRY',name:'Ligne Viry confidentielle',perimeter:'viry',meetings:[
+  ...['OB 10','OB 2'].map(name => ({
+    id:name.replace(' ','-'),name,perimeter:'viry',projectType:'other',
+    meetings:[{id:'plan-'+name,date:'2026-12-10',issues:'Essai',actions:[
+      {text:'Réglage',actor:'Zoé',targetWeek:'2026-W51'},
+      {text:'Contrôle',actor:'Alain',targetWeek:'2026-W51'}
+    ]}]
+  })),
+  {id:'PDF-VIRY',name:'Ligne Viry confidentielle',perimeter:'viry',projectType:'mould',meetings:[
     {id:'pdf-viry-meeting',date:'2026-12-11',issues:'Sujet Viry',comment:'Conclusion Viry',
       actions:[{text:'Tâche Viry',actor:'Autre personne',targetWeek:'2026-W51'}]}
   ]}
@@ -174,6 +182,10 @@ const server = http.createServer(async (req, res) => {
         response = [{data:req.headers.authorization === 'Bearer report' ? reportFixture : fixture,updated_at:revision}];
       }
     }
+    if (uri.pathname.endsWith('toolmanager_weekly_reference_orders') && uri.searchParams.get('project_id') === 'eq.PDF-CREIL') {
+      response = [{reference:'ST24-A',quantity:2000,delivery_date:'2027-01-01'},
+        {reference:'ST24-B',quantity:5000,delivery_date:'2027-01-27'}];
+    }
     if (uri.pathname.endsWith('toolmanager_weekly_production_readings') && uri.searchParams.get('project_id') === 'eq.PDF-CREIL') {
       response = [{id:1,reference:'ST24-A',quantity:0,recorded_at:'2026-12-11T09:30:00Z'},{id:2,reference:'ST24-B',quantity:2450,recorded_at:'2026-12-10'}];
     }
@@ -192,7 +204,14 @@ const server = http.createServer(async (req, res) => {
       response = {...expected,completed:done,comment:note};
     }
     if (uri.pathname.endsWith('toolmanager_weekly_journal')) {
-      if (req.method === 'GET') response = journalRows.filter(row => 'eq.'+row.project_id === uri.searchParams.get('project_id'));
+      if (uri.searchParams.get('project_id') === 'eq.PDF-CREIL') response = [
+        {date:'2026-12-13',author:'Luc Test',text:'Contrôle du support.',photos:[{path:'photo.png'}]},
+        {date:'2026-12-06',text:'Hors période'},
+        {date:'2026-12-07',author:'Élodie Martin',text:'Essai de découpe.'},
+        {date:'2026-12-14',text:'Semaine suivante'}
+      ];
+      else if (uri.searchParams.get('project_id') === 'eq.PDF-VIRY') response = [{date:'2026-12-10',text:'Journal seul'}];
+      else if (req.method === 'GET') response = journalRows.filter(row => 'eq.'+row.project_id === uri.searchParams.get('project_id'));
       else {
         let body = '';
         for await (const chunk of req) body += chunk;
@@ -379,25 +398,29 @@ async function checkWeeklyExport(browser) {
     if (process.env.TM_WEEKLY_REPORT_SAMPLE) await download.saveAs(process.env.TM_WEEKLY_REPORT_SAMPLE);
     const report = await page.evaluate(() => window.recordedWeeklyReport);
     assert.equal(report.scope,'Périmètre Creil');
+    assert.deepEqual(report.counts,{done:2,unfinished:1,postponed:1});
     assert.equal(report.nextWeek,'2026-W51');
+    assert.equal(report.nextPeriod,'14/12/2026 au 20/12/2026');
+    assert.equal(report.nextActions.length,1);
+    assert.equal(report.nextActions[0].postponed,true);
+    assert.equal(report.nextActions[0].actor,'Élodie Martin');
     assert.deepEqual(report.groups.map(group=>group.key),['creil']);
     const [subject, withoutReadings] = report.groups[0].subjects;
-    assert.equal(subject.schema.length,7);
-    assert.deepEqual(subject.schema[0].openProblems,[]);
-    assert.deepEqual(subject.schema[1].openProblems,['N° 2']);
-    assert.equal(subject.conclusions.length,1);
-    assert.equal(subject.conclusions[0].title,'Réglage de la découpe');
-    assert.equal(subject.conclusions[0].resolved,true);
-    assert.equal(withoutReadings.conclusions[0].resolved,false);
-    assert.equal(subject.readings[0][1],'0 pièces');
-    assert.equal(subject.readings[0][2],'11/12/2026 · 10:30');
-    assert.equal(withoutReadings.readings.length,0);
-    assert.deepEqual(report.actions,[{actor:'Élodie Martin',subject:subject.name,action:'Contrôler la stabilité du support après redémarrage'}]);
-    assert.equal(report.completedCount,2);
-    assert.equal(report.completedByTargetCount,1);
-    assert.deepEqual(report.remainingThisWeek.map(({action,targetWeek})=>[action,targetWeek]),[
-      ['Valider les réglages de la semaine','2026-W50']
+    assert.equal(subject.actions.length,4);
+    assert.deepEqual(subject.journal,[
+      {date:'07/12/2026',author:'Élodie Martin',text:'Essai de découpe.',photos:0},
+      {date:'13/12/2026',author:'Luc Test',text:'Contrôle du support.',photos:1}
     ]);
+    assert.equal(subject.actions[0].postponedTo,'2026-W51');
+    assert.match(subject.actions[0].comment,/Essai à reprendre lundi.*Motif : Pièce en attente/s);
+    assert.equal(subject.actions[3].text,'Valider les réglages de la semaine');
+    assert.deepEqual(subject.production.progress.map(row=>row.produced),[0,2450]);
+    assert.deepEqual(subject.production.progress.map(row=>row.deadline),['01/01/2027 · 2026-W53','27/01/2027 · 2027-W04']);
+    assert.equal(subject.production.total.target,7000);
+    assert.equal(subject.production.total.produced,2450);
+    assert.deepEqual(subject.production.reminders,[]);
+    assert.match(withoutReadings.production.reminders[0],/Luc Test et Sophie Test/);
+    assert.match(withoutReadings.production.reminders[1],/Sophie Test.*relevé/);
 
     await page.getByRole('button',{name:'Préparer un e-mail',exact:true}).click();
     const chooser = page.getByRole('dialog',{name:'Préparer un e-mail'});
@@ -407,9 +430,9 @@ async function checkWeeklyExport(browser) {
     assert.equal(await chooser.getByRole('radio').count(),0);
     await chooser.getByText('3 sujets inclus dans le compte rendu.',{exact:true}).waitFor();
     await mailScope.selectOption('');
-    await chooser.getByText('4 sujets inclus dans le compte rendu.',{exact:true}).waitFor();
+    await chooser.getByText('6 sujets inclus dans le compte rendu.',{exact:true}).waitFor();
     await mailScope.selectOption('viry');
-    await chooser.getByText('1 sujet inclus dans le compte rendu.',{exact:true}).waitFor();
+    await chooser.getByText('3 sujets inclus dans le compte rendu.',{exact:true}).waitFor();
     await mailScope.selectOption('creil');
     await chooser.getByRole('button',{name:'Continuer',exact:true}).click();
     const draft = page.getByRole('dialog',{name:'Brouillon du compte rendu'});
@@ -440,16 +463,31 @@ async function checkWeeklyExport(browser) {
     assert.equal(decodePart(parts[2]).toString(),'Note ajoutée');
     const attached = await page.evaluate(() => window.attachedWeeklyReport);
     assert.deepEqual(attached.groups.flatMap(group => group.subjects.map(item=>item.name)),['ST24 - Ligne de découpe','Presse sans relevé','Nouveau sujet sans compte rendu']);
-    assert.deepEqual(attached.actions,report.actions);
-    assert.deepEqual(attached.remainingThisWeek,report.remainingThisWeek);
-    assert.equal(attached.completedCount,report.completedCount);
+    assert.deepEqual(attached,report);
 
     await page.getByRole('button',{name:'Périmètre Viry',exact:true}).click();
     await page.getByRole('button',{name:/Exporter le compte rendu/}).click();
     const [withoutPending] = await Promise.all([page.waitForEvent('download'),exportDialog.getByRole('button',{name:'Télécharger le PDF'}).click()]);
     const viryReport = await page.evaluate(() => window.recordedWeeklyReport);
-    assert.deepEqual(viryReport.remainingThisWeek,[]);
-    assert.equal(viryReport.actions.length,1);
+    assert.equal(viryReport.groups[0].subjects[0].journal[0].text,'Journal seul');
+    assert.deepEqual(viryReport.counts,{done:0,unfinished:0,postponed:0});
+    assert.equal(viryReport.nextActions[0].postponed,false);
+    assert.deepEqual(viryReport.nextActions.map(item=>item.subject),['Ligne Viry confidentielle','OB 2','OB 2','OB 10','OB 10']);
+    await page.getByRole('button',{name:'Tous les périmètres',exact:true}).click();
+    await page.getByRole('button',{name:/Exporter le compte rendu/}).click();
+    const [allPlans] = await Promise.all([page.waitForEvent('download'),exportDialog.getByRole('button',{name:'Télécharger le PDF'}).click()]);
+    const allReport = await page.evaluate(() => window.recordedWeeklyReport);
+    assert.deepEqual(allReport.nextActions,[...viryReport.nextActions,...report.nextActions]);
+    assert.deepEqual([...new Set(allReport.nextActions.map(item=>item.perimeter))],['Périmètre Viry','Périmètre Creil']);
+    if (process.env.TM_WEEKLY_REPORT_SAMPLE) {
+      await allPlans.saveAs(process.env.TM_WEEKLY_REPORT_SAMPLE.replace(/\.pdf$/i,'-all.pdf'));
+      const [longReport] = await Promise.all([page.waitForEvent('download'),page.evaluate(sample => {
+        sample.groups.flatMap(group => group.subjects).find(subject => subject.actions.length).actions[0].comment = 'Essai de reprise après intervention. '.repeat(60);
+        sample.nextActions.unshift(...Array.from({length:30},(_,i) => ({...sample.nextActions[0],text:'Contrôle '+(i+1)})));
+        window.WeeklyReportPdf.download(sample);
+      },allReport)]);
+      await longReport.saveAs(process.env.TM_WEEKLY_REPORT_SAMPLE.replace(/\.pdf$/i,'-long.pdf'));
+    }
     if (process.env.TM_WEEKLY_REPORT_SAMPLE) await withoutPending.saveAs(process.env.TM_WEEKLY_REPORT_SAMPLE.replace(/\.pdf$/i,'-empty.pdf'));
   } finally { await context.close(); }
 }
@@ -515,12 +553,13 @@ async function checkUpdate(page, admin = false) {
   origin = 'http://127.0.0.1:' + server.address().port;
   const browser = await chromium.launch({channel:process.env.TM_BROWSER_CHANNEL || 'msedge'});
   const sectionToggle = (page, key) => page.locator(`[data-weekly-toggle-meeting-section="${key}"]`);
-  const checkSubjectCollapsed = async page => {
+  const checkSubjectCollapsed = async (page, production = true) => {
     const toggles = page.locator('[data-weekly-toggle-meeting-section]');
     await sectionToggle(page,'journal').waitFor();
     const panels = await toggles.evaluateAll(nodes => nodes.map(node => ({key:node.dataset.weeklyToggleMeetingSection,
       collapsed:node.getAttribute('aria-expanded') === 'false' && document.getElementById(node.getAttribute('aria-controls'))?.hidden})));
-    for (const key of ['reports','journal','roles','production','flow','problems','actions','planning','expenses']) {
+    assert.equal(panels.some(panel => panel.key === 'production'), production);
+    for (const key of ['reports','journal','roles','flow','problems','actions','planning','expenses']) {
       assert(panels.some(panel => panel.key === key), `Missing section: ${key}`);
     }
     assert.equal(panels.at(-1).key,'conclusion');
@@ -681,13 +720,13 @@ async function checkUpdate(page, admin = false) {
     await targetsEditor.getByRole('button',{name:'Enregistrer',exact:true}).click();
     await targetsEditor.waitFor({state:'hidden'});
     assert.equal(goalWrites.length,0);
-    await production.locator('.weekly-goals').getByText(/Sujet de recette · 800\s000 pièces/).waitFor();
-    await production.locator('.weekly-goals').getByText(/27\/01\/2027 · 2027-W04/).waitFor();
+    const goals = production.locator('.weekly-goals');
+    assert.equal(await goals.innerHTML(),'');
     const orders = production.getByRole('region',{name:'Avancement de la production',exact:true});
     assert.equal(await production.getByText('Commandes par référence',{exact:true}).count(),0);
     assert.equal(await orders.getByRole('button').count(),0);
-    assert.equal(await orders.getByRole('progressbar').getAttribute('value'),'450');
-    assert.equal(await orders.getByRole('progressbar').getAttribute('max'),'800000');
+    await orders.getByText('Aucun objectif de production défini.').waitFor();
+    assert.equal(await orders.getByRole('progressbar').count(),0);
     await production.getByRole('button',{name:'Modifier les exigences',exact:true}).click();
     const fillPlan = async (index,ref,qty,date) => {
       const row = targetsEditor.locator('.weekly-plan-row').nth(index);
@@ -709,7 +748,10 @@ async function checkUpdate(page, admin = false) {
     assert.match(await delivery.evaluate(marker => marker.closest('table').tHead.rows[0].cells[marker.closest('td').cellIndex].textContent),/2027-W03/);
     await orders.getByRole('progressbar',{name:'Production · REF-A'}).waitFor();
     assert.equal(await orders.getByRole('button').count(),0);
-    await production.locator('.weekly-goals').getByText(/1\s450 pièces/).waitFor();
+    const goalFor = ref => goals.locator('dl').filter({hasText:ref});
+    await goalFor('REF-A').getByText(/1\s200 pièces/).waitFor();
+    assert.equal(await goalFor('REF-A').locator('time').getAttribute('datetime'),'2027-01-20');
+    await goalFor('REF-B').getByText('250 pièces',{exact:true}).waitFor();
     await production.getByRole('button',{name:'Modifier les exigences',exact:true}).click();
     await targetsEditor.locator('summary').first().click();
     await targetsEditor.locator('[name=planNote]').first().fill('Emballer séparément.');
@@ -723,7 +765,8 @@ async function checkUpdate(page, admin = false) {
     await fillPlan(1,'REF-B','300','2027-01-21');
     await targetsEditor.getByRole('button',{name:'Enregistrer',exact:true}).click();
     await targetsEditor.waitFor({state:'hidden'});
-    await production.locator('.weekly-goals').getByText(/1\s550 pièces/).waitFor();
+    await goalFor('REF-B').getByText('300 pièces',{exact:true}).waitFor();
+    assert.equal(await goalFor('REF-B').locator('time').getAttribute('datetime'),'2027-01-21');
     await orders.locator('progress[max="300"]').waitFor();
     assert.equal(await deliveryB.locator('time').getAttribute('datetime'),'2027-01-21');
     assert.equal(await deliveryB.evaluate(marker => marker.closest('td').querySelectorAll('[data-delivery]').length),2);
@@ -988,8 +1031,9 @@ async function checkUpdate(page, admin = false) {
       })));
     assert(sectionTitles.slice(1).every(style => JSON.stringify(style) === JSON.stringify(sectionTitles[0])));
     const timeline = planningSection.getByRole('table');
-    await timeline.getByRole('rowheader',{name:'Date limite de production',exact:true}).waitFor();
-    await timeline.locator('time[datetime="2027-01-27"]').waitFor();
+    await timeline.getByRole('rowheader',{name:'Livraisons',exact:true}).waitFor();
+    assert.equal(await timeline.locator('time[datetime="2027-01-27"]').count(),0);
+    await timeline.locator('time[datetime="2027-01-20"]').waitFor();
     const currentColumn = timeline.locator('th[aria-current="date"]');
     assert.equal(await currentColumn.innerText(),'2026-W50 Cette semaine');
     assert.equal(await currentColumn.evaluate(th => getComputedStyle(th).backgroundColor),'rgb(21, 87, 64)');
@@ -1292,10 +1336,68 @@ async function checkUpdate(page, admin = false) {
     await checkSubjectCollapsed(desk.page);
     await sectionToggle(desk.page,'conclusion').click();
     assert.equal(await summary.locator('.weekly-project-conclusion').textContent(),summaryText);
+    const previousOrders = [...referenceOrders];
+    await sectionToggle(desk.page,'production').click();
+    await production.getByRole('button',{name:'Modifier les exigences',exact:true}).click();
+    await Promise.all([desk.page.waitForEvent('dialog').then(prompt => prompt.accept()), targetsEditor.getByRole('button',{name:'Supprimer la commande REF-A'}).click()]);
+    await targetsEditor.locator('[data-delete-plan]').waitFor({state:'detached'});
+    await targetsEditor.getByRole('button',{name:'Annuler'}).click();
+    for (const reopen of [false,true]) {
+      if (reopen) {
+        await desk.page.locator('[data-weekly-back-meetings]').click();
+        await desk.page.getByRole('button',{name:'Sujet de recette',exact:true}).click();
+        await sectionToggle(desk.page,'production').click();
+      }
+      await orders.getByText('Aucun objectif de production défini.').waitFor();
+      assert.equal(await orders.locator('progress').count(),0);
+      assert.equal(await goals.innerHTML(),'');
+      assert.equal(await desk.page.locator('.weekly-production-deadline-marker').count(),0);
+      assert(await productionHistory.locator('tbody tr').count() > 0);
+    }
+    referenceOrders = previousOrders;
     await desk.page.getByRole('button',{name:/Fiche et historique du sujet/}).click();
     await sectionToggle(desk.page,'meetings').waitFor();
     assert.equal(await desk.page.locator('[data-weekly-toggle-meeting-section]').last().getAttribute('data-weekly-toggle-meeting-section'),'conclusion');
     assert.equal(await summary.locator('.weekly-project-conclusion').textContent(),summaryText);
+    await desk.page.locator('[data-weekly-back]').click();
+    await desk.page.locator('#mainAddBtn').click();
+    const newSubject = desk.page.locator('form:visible').filter({has:desk.page.locator('[name="createdOn"]')});
+    await newSubject.locator('[name="name"]').fill('Nouveau sujet sans réunion');
+    await newSubject.locator('[name="perimeter"]').selectOption('creil');
+    await newSubject.locator('[name="projectType"]').selectOption('mould');
+    const sets = newSubject.getByRole('group',{name:'Jeux de pose associés'});
+    const moulds = newSubject.getByRole('group',{name:'Moules associés'});
+    assert.equal(await moulds.locator('[value="JP-TEST"]').count(),0);
+    assert.equal(await sets.locator('[value="MJ-TEST"]').count(),0);
+    await sets.getByRole('searchbox').fill('JP-TEST');
+    await sets.locator('[value="JP-TEST"]').check();
+    await moulds.locator('[value="MJ-TEST"]').check();
+    await newSubject.getByRole('button',{name:'Enregistrer',exact:true}).click();
+    await checkSubjectCollapsed(desk.page, false);
+    await sectionToggle(desk.page,'relations').click();
+    await desk.page.locator('.weekly-relations [data-mould-link="JP-TEST"]').waitFor();
+    await desk.page.locator('[data-weekly-back-meetings]').click();
+    await desk.page.getByRole('button',{name:'Nouveau sujet sans réunion',exact:true}).click();
+    await checkSubjectCollapsed(desk.page, false);
+    await desk.page.locator('[data-weekly-history]').click();
+    for (const [before, after] of [['mould','other'],['other','production']]) {
+      await desk.page.locator('.weekly-project-heading [data-weekly-edit]').click();
+      const type = newSubject.locator('[name="projectType"]');
+      assert.equal(await type.inputValue(), before);
+      assert(await sets.locator('[value="JP-TEST"]').isChecked());
+      assert(await moulds.locator('[value="MJ-TEST"]').isChecked());
+      await type.selectOption(after);
+      await newSubject.getByRole('button',{name:'Enregistrer',exact:true}).click();
+      assert.equal(await sectionToggle(desk.page,'production').count(), after === 'production' ? 1 : 0);
+    }
+    await desk.page.locator('[data-weekly-back]').click();
+    await desk.page.getByRole('button',{name:'Nouveau sujet sans réunion',exact:true}).click();
+    await checkSubjectCollapsed(desk.page);
+    await sectionToggle(desk.page,'problems').click();
+    await desk.page.locator('[data-weekly-add-problem]').click();
+    await desk.page.locator('input[name="issues"]').fill('Premier problème de recette');
+    await desk.page.locator('form:visible').filter({has:desk.page.locator('input[name="issues"]')}).getByRole('button',{name:'Enregistrer',exact:true}).click();
+    await desk.page.getByText('Premier problème de recette',{exact:true}).first().waitFor();
     await desk.context.close();
 
     const phone = await open(browser,'admin',devices['iPhone 13']);

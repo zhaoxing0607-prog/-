@@ -109,89 +109,36 @@
         y += step;
       }
     }
-    function conclusionHeading(problem) {
-      const badge = problem.resolved ? 'Résolu' : 'En cours de résolution';
-      const available = width - margin * 2;
-      const titleLines = wrap(`${problem.number} · ${problem.title}`, available, 11, true);
-      const lastLine = context.measureText(titleLines.at(-1)).width;
-      font(9, true);
-      const badgeWidth = context.measureText(badge).width + 12;
-      const inline = lastLine + 9 + badgeWidth <= available;
-      ensure(Math.min(titleLines.length * 16 + (inline ? 0 : 16) + 22, height - 58 - 124));
-      for (const [index, title] of titleLines.entries()) {
-        ensure(index === titleLines.length - 1 ? (inline ? 36 : 52) : 16);
-        text(title, margin, y, 11, true);
-        y += 16;
-      }
-      const x = inline ? margin + lastLine + 9 : margin;
-      const baseline = inline ? y - 16 : y;
-      context.fillStyle = problem.resolved ? '#e5f1e8' : '#fff0d9';
-      context.fillRect(x, baseline - 10, badgeWidth, 14);
-      text(badge, x + 6, baseline, 9, true, problem.resolved ? green : '#78420c');
-      if (!inline) y += 16;
-    }
-    function schema(operations) {
-      const gap = 18;
-      const perRow = 4;
-      const cardWidth = (width - margin * 2 - gap * (perRow - 1)) / perRow;
-      const rows = [];
-      for (let i = 0; i < operations.length; i += perRow) {
-        rows.push(operations.slice(i, i + perRow).map(operation => {
-          const names = wrap(operation.name, cardWidth - 14, 11, true);
-          const refs = operation.openProblems.length
-            ? wrap(operation.openProblems.join(' · '), cardWidth - 14, 9, true)
-            : ['Sans problème'];
-          return {...operation, names, refs, cardHeight:28 + names.length * 14 + refs.length * 12};
-        }));
-      }
-      const rowHeight = row => Math.max(...row.map(card => card.cardHeight));
-      ensure(rowHeight(rows[0]) + 45);
-      lines('Schéma cinématique', 12, true, green);
-      for (const [rowIndex, row] of rows.entries()) {
-        const cardHeight = rowHeight(row);
-        ensure(cardHeight + 22);
-        if (rowIndex) {
-          text('↓ Suite du schéma', margin, y, 9, true, muted);
-          y += 14;
-        }
-        for (const [column, operation] of row.entries()) {
-          const x = margin + column * (cardWidth + gap);
-          const active = operation.openProblems.length > 0;
-          const color = active ? '#8b2a25' : green;
-          context.fillStyle = active ? '#fbe5e1' : '#e5f1e8';
-          context.fillRect(x, y, cardWidth, cardHeight);
-          text(operation.label, x + 7, y + 13, 9, true, color);
-          operation.names.forEach((name, i) => text(name, x + 7, y + 28 + i * 14, 11, true));
-          operation.refs.forEach((ref, i) => text(ref, x + 7, y + 28 + operation.names.length * 14 + i * 12, 9, true, color));
-          if (column < row.length - 1) text('→', x + cardWidth + 3, y + cardHeight / 2 + 4, 12, true, green);
-        }
-        y += cardHeight + 8;
-      }
-      y += 8;
-    }
-
-    function table(headers, columns, rows) {
+    function table(headers, columns, rows, caption = '') {
       const step = 14;
       const end = height - 58;
-      const wrapped = rows.map(row => row.map((value, index) => wrap(value, columns[index] - 14, 10)));
-      function tableRow(cells, offset, count, background, bold) {
+      const wrapped = rows.map(row => row.map((cell, index) =>
+        wrap(cell.label ?? cell, columns[index] - 14, 10, Boolean(cell.color))));
+      function tableRow(cells, offset, count, background, bold, row = []) {
         const rowHeight = count * step + 10;
         context.fillStyle = background;
         context.fillRect(margin, y, width - margin * 2, rowHeight);
         let x = margin;
         cells.forEach((cell, index) => {
-          cell.slice(offset, offset + count).forEach((value, line) =>
-            text(value, x + 7, y + 15 + line * step, 10, bold, bold ? green : ink));
+          const visible = cell.slice(offset, offset + count);
+          const style = row[index];
+          if (style?.background && visible.length) {
+            context.fillStyle = style.background;
+            context.fillRect(x + 2, y + 2, columns[index] - 4, visible.length * step + 6);
+          }
+          visible.forEach((value, line) =>
+            text(value, x + 7, y + 15 + line * step, 10, bold || Boolean(style?.color), style?.color || (bold ? green : ink)));
           x += columns[index];
         });
         y += rowHeight;
         rule(y);
       }
       function header() {
+        if (caption) lines(caption,11,true,green);
         const cells = headers.map((value, index) => wrap(value, columns[index] - 14, 10, true));
         tableRow(cells, 0, Math.max(...cells.map(cell => cell.length)), '#e3efe7', true);
       }
-      ensure(34 + Math.min(Math.max(...wrapped[0].map(cell => cell.length)), 3) * step);
+      ensure((caption ? 50 : 34) + Math.min(Math.max(...wrapped[0].map(cell => cell.length)), 3) * step);
       header();
       wrapped.forEach((cells, index) => {
         const count = Math.max(...cells.map(cell => cell.length));
@@ -200,7 +147,7 @@
           const available = Math.floor((end - y - 10) / step);
           if (available < 1) { sealPage(); newPage(); header(); continue; }
           const part = Math.min(count - offset, available);
-          tableRow(cells, offset, part, index % 2 ? '#f4f8f5' : '#fff', false);
+          tableRow(cells, offset, part, index % 2 ? '#f4f8f5' : '#fff', false, rows[index]);
           offset += part;
         }
       });
@@ -208,71 +155,95 @@
     }
 
     newPage();
-    lines('Synthèse des actions', 15, true, green);
-    const statWidth = (width - margin * 2 - 12) / 2;
-    const stats = [
-      [report.completedCount, 'Terminées cette semaine', report.week],
-      [report.actions.length, 'À terminer la semaine prochaine', report.nextWeek]
-    ];
-    stats.forEach(([count, label, week], index) => {
-      const x = margin + index * (statWidth + 12);
-      context.fillStyle = '#e5f1e8';
-      context.fillRect(x, y, statWidth, 55);
-      text(String(count), x + 11, y + 24, 21, true, green);
-      text(label, x + 11, y + 40, 10, true);
-      text(week, x + statWidth - 66, y + 20, 9, true, muted);
+    const area = width - 2 * margin;
+    const states = {
+      done:['Terminée', green, '#e3f3eb'],
+      unfinished:['Non réalisée', '#b42318', '#fee4e2'],
+      postponed:['Reportée', '#a34300', '#ffe6c2']
+    };
+    const size = (area - 16) / 3;
+    Object.entries(states).forEach(([key,[label,color,background]],index) => {
+      const x = margin + index * (size + 8);
+      context.fillStyle = background;
+      context.fillRect(x,y-8,size,34);
+      text(report.counts[key],x+9,y+15,16,true,color);
+      text(label+'s',x+48,y+13,10,true,color);
     });
-    y += 71;
-    if (report.completedByTargetCount) {
-      const count = report.completedByTargetCount;
-      lines(`Dont ${count} sans date de clôture : comptée${count === 1 ? '' : 's'} selon la semaine cible.`, 9, false, muted);
-    }
+    y += 52;
+    if (!report.groups.length) lines('Aucune action cette semaine.',11,false,muted);
     for (const group of report.groups) {
-      ensure(78);
-      y += 7;
-      lines(group.label, 17, true, green);
-      rule(y - 9);
-      y += 4;
+      if (report.groups.length > 1) {
+        ensure(150);
+        lines(group.label,15,true,green);
+        y += 6;
+      }
       for (const subject of group.subjects) {
-        ensure(subject.schema.length ? 148 : 100);
-        lines(subject.name, 14, true);
-        if (subject.date) lines(`Compte rendu du ${subject.date}`, 10, false, muted);
-        y += 4;
-        if (subject.schema.length) schema(subject.schema);
-        if (subject.conclusions.length) {
-          ensure(66);
-          lines('Conclusions des points de discussion', 12, true, green);
-          for (const problem of subject.conclusions) {
-            conclusionHeading(problem);
-            lines(problem.conclusion, 10, false, ink, 10);
-            y += 5;
+        ensure(subject.actions.length || subject.journal.length ? 125 : 76);
+        lines(subject.name,13,true,green);
+        if (subject.actions.length) {
+          lines('Actions de la semaine',11,true,ink);
+          table(['Action','Responsable','État','Commentaire'],[165,98,84,area-347],
+            subject.actions.map(item => {
+              const [name,color,background] = states[item.status];
+              const label = name + (item.postponedTo ? '\nà '+item.postponedTo : '');
+              return [item.text,item.actor,{label,color,background},item.comment || '—'];
+            }));
+        }
+        if (subject.journal.length) {
+          if (y + 98 > height - 58) { sealPage(); newPage(); lines(subject.name,13,true,green); }
+          lines('Journal de la semaine',11,true,ink);
+          table(['Date','Rédacteur','Événement'],[80,115,area-195],subject.journal.map(entry => [
+            entry.date,entry.author,[entry.text,entry.photos ? `${entry.photos} photo${entry.photos > 1 ? 's' : ''} dans le journal` : ''].filter(Boolean).join('\n')
+          ]));
+        }
+        if (subject.production) {
+          const {progress, reminders, total} = subject.production;
+          if (y + 60 > height - 58) { sealPage(); newPage(); lines(subject.name,13,true,green); }
+          lines('Production',11,true,ink);
+          for (const row of total ? [total, ...progress] : progress) {
+            const ratio = row.produced !== null && row.target > 0 ? row.produced / row.target : null;
+            const quantity = row.produced === null ? 'Sans relevé' : row.produced.toLocaleString('fr-FR');
+            const percent = ratio === null ? '' : '   ·   '+ratio.toLocaleString('fr-FR',{style:'percent',maximumFractionDigits:1});
+            const label = row.reference+'   ·   '+quantity+' / '+row.target.toLocaleString('fr-FR')+' pièces'+percent;
+            const deadline = row.deadline ? 'Délai : ' + row.deadline : '';
+            font(10,true);
+            const deadlineWidth = context.measureText(deadline).width;
+            const captions = wrap(label,deadline ? area - deadlineWidth - 14 : area,10,true);
+            ensure(captions.length * 15 + 18);
+            if (deadline) text(deadline,width-margin-deadlineWidth,y,10,true,'#24567c');
+            for (const caption of captions) {
+              text(caption,margin,y,10,true,ink);
+              y += 15;
+            }
+            context.fillStyle = '#e3efe7';
+            context.fillRect(margin,y-6,area,7);
+            if (ratio > 0) {
+              context.fillStyle = '#16835e';
+              context.fillRect(margin,y-6,area * Math.min(1,ratio),7);
+            }
+            y += 18;
           }
+          for (const reminder of reminders) lines(reminder,10,true,'#894506');
         }
-        if (subject.readings.length) {
-          ensure(89);
-          lines('Relevés de production', 12, true, green);
-          table(['Référence', 'Quantité produite', 'Date et heure'], [190, 145, width - margin * 2 - 335], subject.readings);
-        }
-        y += 9;
+        y += 8;
+        rule(y-5);
+        y += 16;
       }
     }
-    if (report.remainingThisWeek.length) {
-      ensure(108);
-      lines('Actions non terminées cette semaine', 15, true, green);
-      lines(`Semaine cible : ${report.week}`, 10, true, muted);
-      table(['Responsable', 'Sujet', 'Action non terminée'], [119, 131, width - margin * 2 - 250],
-        report.remainingThisWeek.map(item => [item.actor, item.subject, item.action]));
-      y += 6;
-    }
-    ensure(108);
-    lines('Actions à réaliser la semaine prochaine', 15, true, green);
-    lines(`${report.nextWeek}  ·  du ${report.nextPeriod}`, 10, true, muted);
-    if (report.actions.length) {
-      table(['Responsable', 'Sujet', 'Action à réaliser'], [119, 131, width - margin * 2 - 250],
-        report.actions.map(item => [item.actor, item.subject, item.action]));
-    } else {
-      lines('Aucune action à réaliser pour cette semaine.', 10, false, muted);
-    }
+    ensure(report.nextActions.length ? 135 : 56);
+    lines('Planning des actions de la semaine prochaine',14,true,green);
+    lines(`${report.nextWeek}  ·  du ${report.nextPeriod}  ·  ${report.nextActions.length} action${report.nextActions.length > 1 ? 's' : ''}`,10,true,muted);
+    if (report.nextActions.length) {
+      const byPerimeter = new Map();
+      for (const item of report.nextActions) {
+        if (!byPerimeter.has(item.perimeter)) byPerimeter.set(item.perimeter, []);
+        byPerimeter.get(item.perimeter).push([item.text,item.actor,item.subject,item.postponed
+          ? {label:'Reportée',color:states.postponed[1],background:states.postponed[2]} : 'À faire']);
+      }
+      for (const [label, rows] of byPerimeter) {
+        table(['Action','Responsable','Projet','État'],[190,108,124,area-422],rows,label);
+      }
+    } else lines('Aucune action prévue pour la semaine prochaine.',10,false,muted);
     sealPage();
     return encodePdf(pages);
   }
