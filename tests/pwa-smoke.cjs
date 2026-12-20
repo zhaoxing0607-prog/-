@@ -90,6 +90,7 @@ const commentUploads = [];
 const chatSender = 'aaaa0000-0000-0000-0000-000000000001';
 const chatPeer = 'bbbb0000-0000-0000-0000-000000000002';
 const chatFiles = new Map(), chatMessages = [];
+let failChatSend = false;
 let failCommentPhoto = false;
 let referenceOrders = [], orderRevision = 0;
 let productionReadings = [{id:3,reference:'PROD-TEST',quantity:450,recorded_at:'2026-12-11T16:31:00Z'}];
@@ -121,6 +122,11 @@ const server = http.createServer(async (req, res) => {
     if (uri.pathname.endsWith('/toolmanager_messages') && req.method === 'POST') {
       let payload = '';
       for await (const chunk of req) payload += chunk;
+      if (failChatSend) {
+        res.writeHead(503, {'content-type':'application/json'});
+        res.end(JSON.stringify({message:'Envoi refusé'}));
+        return;
+      }
       const row = {...JSON.parse(payload), id:chatMessages.length+1, created_at:revision};
       chatMessages.push(row);
       response = [row];
@@ -155,6 +161,7 @@ const server = http.createServer(async (req, res) => {
         : [{user_id:'colleague-fixture',display_name:'Collègue de recette'}];
       if (!uri.searchParams.has('user_id') && ['Bearer '+chatSender,'Bearer '+chatPeer].includes(req.headers.authorization)) {
         response = [{user_id:req.headers.authorization === 'Bearer '+chatSender ? chatPeer : chatSender,display_name:'Test chat'}];
+        response.push({user_id:'cccc0000-0000-0000-0000-000000000003',display_name:'Autre contact'});
       }
       if (req.headers.authorization === 'Bearer report') {
         const filter = uri.searchParams.get('user_id') || '';
@@ -365,6 +372,28 @@ async function checkChatFiles(browser) {
           assert.deepEqual(file.bytes,bytes);
         }
         assert.match(chatMessages[1].attachment_path,/\.bin$/);
+        const message = page.locator('[data-chat-message="1"]');
+        const reply = page.getByRole('button',{name:'Répondre',exact:true});
+        assert.equal(await page.locator('.chat-bubble [data-chat-reply]').count(),0);
+        await message.click({button:'right'});
+        await reply.waitFor();
+        await page.keyboard.press('Escape');
+        await reply.waitFor({state:'hidden'});
+        await message.click({button:'right'});
+        await reply.click();
+        const draft = page.locator('[data-chat-reply-draft]');
+        assert.match(await draft.innerText(),/Plan été.TIF/);
+        await page.locator('#chatBody').fill('Vérifier <plan> & cote 12');
+        await page.getByRole('button',{name:'Annuler la réponse'}).click();
+        assert(await draft.isHidden());
+        assert.equal(await page.locator('#chatBody').inputValue(),'Vérifier <plan> & cote 12');
+        await message.press('Shift+F10');
+        await reply.click();
+        await page.locator('#chatBody').press('Enter');
+        await page.locator('[data-chat-message="3"] .chat-quote').waitFor();
+        assert.equal(chatMessages[2].reference_id,'chat:1');
+        assert.equal(chatMessages[2].attachment_path,undefined);
+        assert(await draft.isHidden());
         assert.deepEqual(await page.evaluate(() => [MoldCloud.chatFileType({size:10485760}),MoldCloud.chatFileType({size:0}),
           MoldCloud.chatFileType({size:7000000,type:'image/png'}),MoldCloud.chatFileType({size:100,type:'image/png'})]),['document','','document','photo']);
       } else {
@@ -372,6 +401,34 @@ async function checkChatFiles(browser) {
         assert.equal(download.suggestedFilename(),'Plan été.TIF');
         assert.deepEqual(await fs.readFile(await download.path()),tif);
         assert.equal(await page.locator('[data-chat-download]').count(),2);
+        const quote = page.locator('[data-chat-message="3"] .chat-quote');
+        assert.match(await quote.innerText(),/Plan été.TIF/);
+        await quote.click();
+        assert.equal(await page.evaluate(() => document.activeElement.dataset.chatMessage),'1');
+        const received = page.locator('[data-chat-message="3"]');
+        await received.dispatchEvent('touchstart',{touches:[{identifier:1,clientX:100,clientY:300}]});
+        await page.locator('[data-chat-reply="3"]').waitFor();
+        await received.dispatchEvent('touchend',{touches:[]});
+        await page.locator('[data-chat-reply="3"]').click();
+        const draft = page.locator('[data-chat-reply-draft]');
+        assert.match(await draft.innerText(),/Vérifier <plan> & cote 12/);
+        await page.getByRole('button',{name:'Retour aux contacts'}).click();
+        await page.getByRole('button',{name:'Autre contact',exact:true}).click();
+        assert(await draft.isHidden());
+        await page.getByRole('button',{name:'Retour aux contacts'}).click();
+        await page.getByRole('button',{name:'Test chat',exact:true}).click();
+        assert(await draft.isVisible());
+        await page.locator('#chatBody').fill('Validé');
+        failChatSend = true;
+        await page.getByRole('button',{name:'Envoyer',exact:true}).click();
+        await page.locator('[data-chat-error]').getByText('Envoi refusé').waitFor();
+        failChatSend = false;
+        assert(await draft.isVisible());
+        await page.getByRole('button',{name:'Envoyer',exact:true}).click();
+        await page.locator('[data-chat-message="4"] .chat-quote').waitFor();
+        assert.equal(chatMessages[3].reference_id,'chat:3');
+        assert.equal(chatMessages[3].body,'Validé');
+        assert(await draft.isHidden());
       }
       assert.deepEqual(errors,[]);
     } finally { await context.close(); }

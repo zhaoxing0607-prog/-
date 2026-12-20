@@ -13,13 +13,15 @@
   let generation = 0, selection = 0, hasOlder = false, historyLoading = false, olderLoading = false, sending = false;
   let summaryRequest = 0, readWatermark = 0, initialLoad = false;
   const messages = new Map(), drafts = new Map(), attachmentDrafts = new Map(), photoUrls = new Map();
-  window.ToolManagerUpdate?.addGuard(() => sending || attachmentDrafts.size > 0 || [...drafts.values()].some(draft => draft.trim()));
+  const replyDrafts = new Map();
+  window.ToolManagerUpdate?.addGuard(() => sending || attachmentDrafts.size > 0 || replyDrafts.size > 0 || [...drafts.values()].some(draft => draft.trim()));
   const attachmentHelp = 'Pièce jointe · 10 Mo maximum';
   const hiddenContactNames = new Set(['anne coustal', 'bruno', 'julien denize', 'patrick fauconnier']);
   const isHiddenContact = name => hiddenContactNames.has(String(name ?? '').normalize('NFD')
     .replace(/\p{Diacritic}/gu, '').trim().replace(/\s+/g, ' ').toLowerCase());
 
   function closeMailbox() {
+    dismissReplyMenu();
     generation++;
     stream?.();
     stream = null;
@@ -39,6 +41,7 @@
     messages.clear();
     drafts.clear();
     attachmentDrafts.clear();
+    replyDrafts.clear();
     photoUrls.clear();
     batchRead = null;
     sending = false;
@@ -99,8 +102,15 @@
     thread.innerHTML = `<div class="chat-thread-head"><button type="button" class="chat-mobile-back secondary" data-chat-back aria-label="Retour aux contacts">← Retour</button><h3 data-chat-name>${escape(peer.name)}</h3><span>Conversation privée</span></div>
       <button type="button" class="link-btn chat-older" data-chat-older hidden>Charger les messages précédents</button>
       <div class="chat-history" data-chat-history role="log" aria-label="Messages de la conversation" aria-live="polite" tabindex="0"></div>
+      <div class="chat-reply-menu" popover="auto">
+        <button type="button" data-chat-reply><span aria-hidden="true">↩</span> Répondre</button>
+      </div>
       <p class="message-error" data-chat-error role="alert"></p>
       <form id="chatForm"${peer.active ? '' : ' hidden'}>
+        <div class="chat-reply-draft" data-chat-reply-draft hidden>
+          <div aria-live="polite" data-chat-reply-copy></div>
+          <button type="button" class="link-btn" data-chat-cancel-reply aria-label="Annuler la réponse">×</button>
+        </div>
         <div class="chat-photo-draft" data-chat-photo-draft hidden><span data-chat-photo-name></span><button type="button" class="link-btn" data-chat-clear-photo>Retirer la pièce jointe</button></div>
         <input type="file" data-chat-photo-input hidden>
         <button type="button" class="secondary chat-photo-pick" data-chat-pick-photo aria-label="Joindre un fichier" title="${attachmentHelp}">📎</button>
@@ -108,8 +118,48 @@
         <button type="submit" class="primary"${sending ? ' disabled' : ''}>${sending ? 'Envoi…' : 'Envoyer'}</button>
         <small class="chat-file-help">${attachmentHelp}</small>
       </form>`;
+    renderReplyDraft();
     renderAttachmentDraft();
     renderHistory('bottom');
+  }
+
+  function replyExcerpt(message) {
+    const media = message.photo_path ? 'Photo' : message.attachment_name || '';
+    const text = [media, message.body].filter(Boolean).join(' · ').replace(/\s+/g,' ').trim();
+    const chars = Array.from(text);
+    return chars.length > 160 ? chars.slice(0,159).join('') + '…' : text || 'Message';
+  }
+
+  // Keep a short snapshot for older messages outside the loaded history page.
+  function replyTo(message) {
+    const author = (message.sender_name || 'Collègue').replace(/\s+/g,' ').trim();
+    return {referenceId:'chat:' + message.id, referenceLabel:author + '\n' + replyExcerpt(message)};
+  }
+
+  function quoteCopy(label) {
+    const [author, excerpt] = label.split('\n', 2);
+    return `<strong>${escape(author)}</strong><span>${escape(excerpt)}</span>`;
+  }
+
+  function renderReplyDraft() {
+    const panel = content.querySelector('[data-chat-reply-draft]');
+    if (!panel) return;
+    const reply = replyDrafts.get(selected);
+    panel.hidden = !reply;
+    panel.querySelector('[data-chat-reply-copy]').innerHTML = reply ? quoteCopy('Réponse à ' + reply.referenceLabel) : '';
+  }
+
+  function replyId(message) {
+    return !message.subject_type && /^chat:(\d+)$/.exec(message.reference_id)?.[1];
+  }
+
+  function renderQuote(message) {
+    const id = replyId(message);
+    if (!id) return '';
+    const original = messages.get(id);
+    if (!original) return `<blockquote class="chat-quote">${quoteCopy(message.reference_label || 'Message indisponible')}</blockquote>`;
+    return `<button type="button" class="chat-quote" data-chat-jump="${id}" title="Voir le message d’origine">
+      ${quoteCopy(replyTo(original).referenceLabel)}</button>`;
   }
 
   function renderAttachmentDraft() {
@@ -198,12 +248,14 @@
     const {scrollHeight, scrollTop, clientHeight} = log;
     const bottom = scrollHeight - scrollTop - clientHeight < 60;
     const rows = [...messages.values()].sort((a,b) => Number(a.id) - Number(b.id));
-    log.innerHTML = rows.map(message => `<article class="chat-bubble${message.sender_id === userId ? ' sent' : ''}">
+    log.innerHTML = rows.map(message => `<article class="chat-bubble${message.sender_id === userId ? ' sent' : ''}" tabindex="0" aria-keyshortcuts="Shift+F10" data-chat-message="${escape(message.id)}">
+      ${renderQuote(message)}
       ${message.photo_path ? `<button class="chat-photo-thumb" type="button" data-chat-open-photo="${escape(message.id)}" aria-label="Agrandir la photo"><img alt="" hidden><span>Chargement de la photo…</span></button>` : ''}
       ${message.attachment_path ? `<button class="secondary chat-file-download" type="button" data-chat-download="${escape(message.id)}" aria-label="Télécharger ${escape(message.attachment_name || 'le document')}">↓ ${escape(message.attachment_name || 'Télécharger le document')}</button>` : ''}
-      ${message.body ? `<p>${escape(message.body)}</p>` : ''}<time datetime="${escape(message.created_at)}">${escape(date(message.created_at))}</time>
+      ${message.body ? `<p>${escape(message.body)}</p>` : ''}
+      ${message.reference_label && !replyId(message) ? `<span class="chat-reference">${escape(message.reference_label)}</span>` : ''}
+      <time datetime="${escape(message.created_at)}">${escape(date(message.created_at))}</time>
       ${message.sender_id === userId && message.read_at ? '<span class="chat-read"> · Lu</span>' : ''}
-      ${message.reference_label ? `<span class="chat-reference">${escape(message.reference_label)}</span>` : ''}
     </article>`).join('') || `<p class="empty">${historyLoading ? 'Chargement…' : 'Aucun message dans cette conversation.'}</p>`;
     if (position === 'prepend') log.scrollTop = scrollTop + log.scrollHeight - scrollHeight;
     else if (bottom || position === 'bottom') log.scrollTop = log.scrollHeight;
@@ -365,6 +417,7 @@
   window.closeMailbox = closeMailbox;
 
   function selectPeer(peer) {
+    dismissReplyMenu();
     selected = peer;
     selection++;
     messages.clear();
@@ -382,9 +435,81 @@
     [...content.querySelectorAll('[data-chat-peer]')].find(button => button.dataset.chatPeer === previous)?.focus();
   }
 
+  let longPressTimer;
+  function dismissReplyMenu() {
+    clearTimeout(longPressTimer);
+    content.querySelector('.chat-reply-menu:popover-open')?.hidePopover();
+  }
+
+  function openReplyMenu(bubble, x, y) {
+    if (!bubble?.isConnected || !isActive() || content.querySelector('#chatForm')?.hidden) return;
+    const menu = content.querySelector('.chat-reply-menu');
+    const button = menu.querySelector('button');
+    button.dataset.chatReply = bubble.dataset.chatMessage;
+    if (!menu.matches(':popover-open')) menu.showPopover();
+    menu.style.left = Math.max(8, Math.min(x, innerWidth - menu.offsetWidth - 8)) + 'px';
+    menu.style.top = Math.max(8, Math.min(y, innerHeight - menu.offsetHeight - 8)) + 'px';
+    button.focus({preventScroll:true});
+  }
+
+  content.addEventListener('contextmenu', event => {
+    const bubble = event.target.closest('[data-chat-message]');
+    if (!bubble || !isActive() || content.querySelector('#chatForm')?.hidden) return;
+    event.preventDefault();
+    clearTimeout(longPressTimer);
+    openReplyMenu(bubble, event.clientX, event.clientY);
+  });
+  content.addEventListener('keydown', event => {
+    if (event.key !== 'ContextMenu' && !(event.shiftKey && event.key === 'F10')) return;
+    const bubble = event.target.closest('[data-chat-message]');
+    if (!bubble) return;
+    event.preventDefault();
+    const rect = bubble.getBoundingClientRect();
+    openReplyMenu(bubble, rect.left + 12, rect.bottom);
+  });
+  // Touch fallback for browsers that don't dispatch contextmenu on a long press.
+  content.addEventListener('touchstart', event => {
+    clearTimeout(longPressTimer);
+    const bubble = event.target.closest('[data-chat-message]');
+    if (!bubble || event.touches.length !== 1) return;
+    const {clientX, clientY} = event.touches[0];
+    longPressTimer = setTimeout(() => openReplyMenu(bubble, clientX, clientY), 500);
+  }, {passive:true});
+  for (const type of ['touchmove','touchcancel']) {
+    content.addEventListener(type, () => clearTimeout(longPressTimer), {passive:true});
+  }
+  content.addEventListener('touchend', event => {
+    clearTimeout(longPressTimer);
+    if (event.cancelable && event.target.closest('[data-chat-message]') && content.querySelector('.chat-reply-menu:popover-open')) {
+      event.preventDefault();
+    }
+  }, {passive:false});
+  content.addEventListener('scroll', event => {
+    if (event.target.matches('[data-chat-history]')) dismissReplyMenu();
+  }, true);
+  window.addEventListener('resize', dismissReplyMenu);
+
   content.addEventListener('click', event => {
     if (!isActive()) return;
     if (event.target.closest('[data-chat-back]')) { backToContacts(); return; }
+    const jump = event.target.closest('[data-chat-jump]');
+    if (jump) {
+      const target = content.querySelector(`[data-chat-message="${jump.dataset.chatJump}"]`);
+      target?.focus({preventScroll:true});
+      target?.scrollIntoView({block:'center'});
+      return;
+    }
+    const reply = event.target.closest('[data-chat-reply]');
+    if (reply || event.target.closest('[data-chat-cancel-reply]')) {
+      dismissReplyMenu();
+      if (!selected || content.querySelector('#chatForm')?.hidden) return;
+      const original = reply && messages.get(reply.dataset.chatReply);
+      if (original) replyDrafts.set(selected,replyTo(original));
+      else replyDrafts.delete(selected);
+      renderReplyDraft();
+      content.querySelector('#chatBody')?.focus();
+      return;
+    }
     const photo = event.target.closest('[data-chat-open-photo]');
     if (photo) { void openPhoto(photo); return; }
     const attachment = event.target.closest('[data-chat-download]');
@@ -441,6 +566,7 @@
     const input = form.elements.body, original = input.value, body = original.trim();
     const file = attachmentDrafts.get(peer?.id);
     if (!isActive() || !peer?.active || (!body && !file) || sending) return;
+    const reply = replyDrafts.get(peer.id);
     const sender = userId;
     const button = form.querySelector('[type=submit]');
     sending = button.disabled = true;
@@ -452,14 +578,16 @@
       if (type === 'photo') photoPath = await cloud.uploadChatPhoto(peer.id,file);
       if (type === 'document') attachment = await cloud.uploadChatFile(peer.id,file);
       if (sender !== userId || sender !== me()) return;
-      const row = await cloud.sendMessage({recipientId:peer.id, recipientName:peer.name, body, photoPath, attachment});
+      const row = await cloud.sendMessage({recipientId:peer.id, recipientName:peer.name, body, photoPath, attachment, ...reply});
       if (sender !== userId || sender !== me()) return;
       if (drafts.get(peer.id) === original) drafts.delete(peer.id);
       if (attachmentDrafts.get(peer.id) === file) attachmentDrafts.delete(peer.id);
+      if (replyDrafts.get(peer.id) === reply) replyDrafts.delete(peer.id);
       if (isActive()) {
         if (selected === peer.id) {
           const currentInput = content.querySelector('#chatBody');
           if (currentInput?.value === original) currentInput.value = '';
+          renderReplyDraft();
           renderAttachmentDraft();
           if (row && merge([row])) renderHistory('bottom');
           currentInput?.focus();
