@@ -233,6 +233,9 @@
     .weekly-action-actor-entry input {flex:1 1 155px;min-width:0}
     .weekly-options {display:grid;gap:5px;max-height:185px;overflow:auto;margin-top:8px}
     .weekly-options label {display:flex;align-items:baseline;gap:8px;overflow-wrap:anywhere}
+    .weekly-form .export-choice,.weekly-form .export-actors label {display:flex;align-items:center;gap:8px;min-height:36px;cursor:pointer}
+    .weekly-form .export-actors label[hidden] {display:none}
+    .weekly-form :is(.export-choice,.export-actors) input[type=checkbox] {width:18px;height:18px;flex:none;accent-color:#155740}
     .weekly-dialog {width:min(760px,calc(100% - 28px));max-height:90dvh;padding:22px;border:1px solid #d9e5de;border-radius:16px;color:inherit}
     .weekly-dialog::backdrop {background:#102e25a8}
     .weekly-operation-flow-list {display:flex;align-items:stretch;gap:26px;list-style:none;padding:6px 6px 10px;margin:0;overflow-x:auto}
@@ -342,6 +345,9 @@
     .weekly-global-items li {min-width:0}
     .weekly-global-item {display:grid;gap:2px;width:100%;padding:5px 7px;border:0;border-radius:5px;background:#fbe5e3;color:#8b2b24;font:inherit;text-align:left;cursor:pointer;overflow-wrap:anywhere}
     .weekly-global-item[data-done] {background:#e2f2e7;color:#165636}
+    .weekly-global-item[data-plan-status="todo"] {background:#e3efff;color:#164e89}
+    .weekly-global-item:is([data-plan-status="postponed"],[data-plan-status="late"]) {background:#ffe8c7;color:#853900}
+    .weekly-global-item[data-plan-status="unfinished"] {background:#b42324;color:#fff}
     .weekly-global-item[data-resolution]:not([data-done],[data-overdue]) {background:#fff0d7;color:#76420c}
     .weekly-global-item[data-overdue] {box-shadow:inset 3px 0 #b54035}
     .weekly-global-item small {font-size:11px}
@@ -963,21 +969,30 @@
     });
   }
 
+  const planningStatusLabels = {done:'Terminée', unfinished:'Non réalisée', late:'Action retardée', postponed:'Reportée', todo:'À faire'};
+  function planningStatus(action) {
+    if (action.completed === true) return 'done';
+    if (action.notCompleted === true) return 'unfinished';
+    if (showsActionDelay(action)) return 'late';
+    return action.postponedToWeek ? 'postponed' : 'todo';
+  }
+
   function globalPlanningItemList(items, currentWeek = '') {
     if (!items?.length) return '';
     return `<ul class="weekly-global-items">${items.map(({type, project, problem, action, week, duration}) => {
       if (type === 'subjects') {
         return `<li><button type="button" class="weekly-global-item" data-weekly-from-dashboard="${escape(project.id)}" data-weekly-dashboard-subject><strong>${escape(project.name)}</strong><small>${subjectStates.get('blocked')} · ${escape(duration)}</small></button></li>`;
       }
-      const done = action ? action.completed === true : problemStateLabel(problem.problemState) === 'Terminé';
-      const overdue = action ? showsActionDelay(action) : !done && week && week < currentWeek;
+      const status = action && planningStatus(action);
+      const done = action ? status === 'done' : problemStateLabel(problem.problemState) === 'Terminé';
+      const overdue = action ? status === 'late' : !done && week && week < currentWeek;
       const title = action ? action.text || 'Action à préciser' : problem.issues || 'Problème';
       const note = action
         ? [project.name, actionActors(action).join(', ') || 'Non attribué',
-          done ? 'Terminée' : action.notCompleted === true ? 'Non réalisée' : overdue ? 'Action retardée' : 'À faire'].join(' · ')
+          planningStatusLabels[status]].join(' · ')
         : `${project.name} · ${done ? 'Résolu' : overdue ? 'En retard' : 'Résolution prévue'}`;
       const comment = action ? '' : String(problem.comment ?? '').trim();
-      return `<li><button type="button" class="weekly-global-item" data-weekly-from-dashboard="${escape(project.id)}"${action ? '' : ' data-resolution'}${done ? ' data-done' : ''}${overdue ? ' data-overdue' : ''}${comment ? ` data-weekly-problem-comment="${escape(comment)}"` : ''}><strong>${escape(title)}</strong><small>${escape(note)}</small></button></li>`;
+      return `<li><button type="button" class="weekly-global-item" data-weekly-from-dashboard="${escape(project.id)}"${action ? ` data-plan-status="${status}"` : ' data-resolution'}${done ? ' data-done' : ''}${overdue ? ' data-overdue' : ''}${comment ? ` data-weekly-problem-comment="${escape(comment)}"` : ''}><strong>${escape(title)}</strong><small>${escape(note)}</small></button></li>`;
     }).join('')}</ul>`;
   }
 
@@ -1024,16 +1039,15 @@
     return weeks;
   }
 
-  function globalPlanningMonth(year, month, currentWeek, weeks, heading, nearby, includeAdjacent = false) {
-    const label = globalMonthName.format(Date.UTC(year, month, 1));
+  function globalPlanningMonth(year, month, currentWeek, weeks, heading, nearby) {
+    const label = month === 'nearby' ? '3 semaines' : globalMonthName.format(Date.UTC(year, month, 1));
     let rows = '';
     let count = 0;
-    const labels = new Set(globalPlanningMonthWeeks(year, month));
-    if (includeAdjacent) for (const week of nearby.keys()) labels.add(week);
-    for (const week of [...labels].sort()) {
+    const labels = month === 'nearby' ? nearby.keys() : globalPlanningMonthWeeks(year, month);
+    for (const week of labels) {
       const items = weeks.get(week) || [];
       count += items.length;
-      const open = planningWeekOverrides.get(week) ?? nearby.has(week);
+      const open = planningWeekOverrides.get(week) ?? true;
       rows += `<tr><th scope="row"${week === currentWeek ? ' aria-current="true"' : ''}>
         <button type="button" data-plan-week="${week}" aria-expanded="${open}" aria-controls="plan-${week}">${week}${nearby.has(week) ? `<small>${nearby.get(week)}</small>` : ''}</button>
         </th><td><span class="sub"${open ? ' hidden' : ''}>${items.length} action${items.length > 1 ? 's' : ''}</span>
@@ -1072,7 +1086,7 @@
     return {items, people, actor, perimeter, type, filtered};
   }
 
-  function dashboardGlobalPlanning(openMonths) {
+  function planningPeriod() {
     const day = today();
     const currentWeek = weekLabel(day);
     const thursday = new Date(`${day}T00:00:00Z`);
@@ -1086,9 +1100,92 @@
     }));
     const {year: selectedYear, layout = 'list'} = dashboardPlanningFilters;
     const grid = layout === 'grid';
-    const month = dashboardPlanningFilters.month ?? (grid ? '' : String(currentMonth));
+    const month = dashboardPlanningFilters.month ?? (grid ? '' : selectedYear ? String(currentMonth) : 'nearby');
     const requestedYear = Number(selectedYear || currentYear);
     const year = requestedYear === hiddenPlanningYear ? hiddenPlanningYear + 1 : requestedYear;
+    return {day, currentWeek, currentMonth, currentYear, nearby, layout, grid, month, year};
+  }
+
+  function exportPlanning() {
+    const {nearby, month, year} = planningPeriod();
+    const months = Array.from({length:12}, (_, i) => globalPlanningMonthWeeks(year, i));
+    const yearWeeks = months.flat();
+    const periods = new Map();
+    const periodOption = (key, label, weeks, title = label) => {
+      periods.set(key, {weeks, period:title});
+      return `<option value="${key}"${key === month ? ' selected' : ''}>${escape(label)}</option>`;
+    };
+    const recent = [...nearby.keys()];
+    const periodOptions = `
+      ${periodOption('nearby', '3 semaines · ' + recent.join(' · '), recent, recent.join(' · '))}
+      ${recent.map(week => periodOption(week, nearby.get(week) + ' · ' + week, [week], week)).join('')}
+      ${periodOption('', 'Toute l’année ' + year, yearWeeks, String(year))}
+      <optgroup label="Mois de ${year}">${months.map((weeks,i) => periodOption(String(i),
+        globalMonthName.format(Date.UTC(year,i,1)) + ' ' + year, weeks)).join('')}</optgroup>
+      <optgroup label="Autres semaines de ${year}">${yearWeeks.filter(week => !nearby.has(week))
+        .map(week => periodOption(week, week, [week])).join('')}</optgroup>`;
+    const {items, people} = globalPlanningItems();
+    const filter = key => content.querySelector(`select[data-weekly-global-filter="${key}"]`);
+    const choices = key => Array.from(filter(key).options, o =>
+      `<option value="${escape(o.value)}"${o.selected ? ' selected' : ''}>${escape(o.text)}</option>`).join('');
+    showForm('Exporter les actions', `
+      <label>Période<select name="period">${periodOptions}</select></label>
+      <label>Périmètre<select name="scope">${choices('perimeter')}</select></label>
+      <details class="weekly-action-actors export-actors">
+        <summary>Acteurs <span class="sub" data-export-summary></span></summary>
+        ${checklistOption('allActors','all','Tous les acteurs',!filter('actor').value)}
+        <input type="search" data-weekly-filter aria-label="Rechercher un acteur" placeholder="Rechercher un acteur">
+        <div class="weekly-options">${Array.from(filter('actor').options).filter(o => o.value)
+          .map(o => checklistOption('actor',o.value,o.text,o.selected)).join('')}</div>
+      </details>
+      <label class="export-choice"><input type="checkbox" name="unscheduled"> Inclure les actions sans échéance</label>
+      <p class="sub">Planning par acteur, puis par échéance. Une action partagée figure sous chaque responsable.</p>`,
+    form => {
+      const {weeks, period} = periods.get(form.get('period'));
+      const scope = form.get('scope');
+      const selectedActors = new Set(form.getAll('actor'));
+      const allActors = form.has('allActors');
+      if (!allActors && !selectedActors.size) throw new Error('Sélectionnez au moins un acteur ou « Tous les acteurs ».');
+      const groups = new Map();
+      for (const item of items) {
+        const {project, action, week, actors} = item;
+        if (!action || (week ? !weeks.includes(week) : !form.has('unscheduled'))) continue;
+        const zone = perimeters.has(project.perimeter) ? project.perimeter : 'unclassified';
+        if (scope && zone !== scope) continue;
+        const status = planningStatus(action);
+        for (const key of actors.size ? actors : ['']) {
+          if (!allActors && !selectedActors.has(key)) continue;
+          if (!groups.has(key)) groups.set(key, {name:people.get(key) || 'Non attribué', rows:[]});
+          groups.get(key).rows.push({week, start:action.startWeek, project:project.name,
+            text:action.text || 'Action à préciser', status});
+        }
+      }
+      if (!groups.size) throw new Error('Aucune action pour cette période et ces filtres. Modifiez la sélection.');
+      const compare = new Intl.Collator('fr', {numeric:true, sensitivity:'base'}).compare;
+      const schedule = [...groups.values()].sort((a,b) => compare(a.name,b.name));
+      for (const group of schedule) group.rows.sort((a,b) =>
+        (a.week || '9999').localeCompare(b.week || '9999') || compare(a.project,b.project) || compare(a.text,b.text));
+      window.WeeklyReportPdf.download({schedule, week:period, fileTag:`${scope || 'tous'}-${weeks.length === 1 ? weeks[0] : weeks[0] + '-' + weeks.at(-1)}`,
+        scope:perimeters.get(scope) || (scope ? 'À classer' : 'Tous les périmètres')});
+    }, {readOnly:true, submitLabel:'Télécharger le PDF', success:'Planning téléchargé', lockDuringSave:true});
+    const picker = dialog.querySelector('.export-actors');
+    const all = picker.querySelector('[name=allActors]');
+    const boxes = [...picker.querySelectorAll('[name=actor]')];
+    function updateSummary() {
+      const names = boxes.filter(box => box.checked).map(box => box.parentElement.textContent.trim());
+      picker.querySelector('[data-export-summary]').textContent = all.checked ? 'Tous les acteurs'
+        : names.join(', ') || 'Aucun acteur sélectionné';
+    }
+    picker.addEventListener('change', ({target}) => {
+      if (target === all && all.checked) boxes.forEach(box => { box.checked = false; });
+      if (target.name === 'actor' && target.checked) all.checked = false;
+      updateSummary();
+    });
+    updateSummary();
+  }
+
+  function dashboardGlobalPlanning(openMonths) {
+    const {day, currentWeek, currentMonth, currentYear, nearby, layout, grid, month, year} = planningPeriod();
     const {items, people, actor, perimeter, type, filtered} = dashboardPlanningData(day);
     const [, heading, itemLabel, unscheduledLabel] = globalPlanningTypes.find(([key]) => key === type);
     const weeks = new Map();
@@ -1112,15 +1209,15 @@
       const calendar = globalPlanningMonth(year, index, currentWeek, weeks, heading, nearby);
       const open = openMonths ? openMonths.has(String(index)) : year === currentYear && index === currentMonth;
       return `<details class="weekly-global-month" data-month="${index}"${open ? ' open' : ''}><summary>${calendar.label} <span class="sub">${calendar.count} ${itemLabel}${calendar.count > 1 ? 's' : ''}</span></summary>${calendar.table}</details>`;
-    }).join('') : globalPlanningMonth(year, Number(month), currentWeek, weeks, heading, nearby,
-      dashboardPlanningFilters.month == null && !selectedYear).table;
+    }).join('') : globalPlanningMonth(year, month === 'nearby' ? month : Number(month), currentWeek, weeks, heading, nearby).table;
     return `<section class="weekly-role-summary weekly-global-planning" aria-labelledby="weekly-global-title">
       <div class="card-head"><h4 id="weekly-global-title">Planning global</h4>
         <div class="weekly-global-filters">
           <label class="weekly-week-filter">Année <select data-weekly-global-filter="year">${years.map(value => option(value, value, year)).join('')}</select></label>
-          <label class="weekly-week-filter">Mois <select data-weekly-global-filter="month">${option('', 'Toute l’année', month)}${months.map((label, index) => option(index, label, month)).join('')}</select></label>
+          <label class="weekly-week-filter">${grid ? 'Mois' : 'Période'} <select data-weekly-global-filter="month">${grid ? '' : option('nearby', '3 semaines', month)}${option('', 'Toute l’année', month)}${months.map((label, index) => option(index, label, month)).join('')}</select></label>
           <label class="weekly-week-filter">Acteur <select data-weekly-global-filter="actor">${actors.map(([key, label]) => option(key, label, actor)).join('')}</select></label>
           <label class="weekly-week-filter">Périmètre <select data-weekly-global-filter="perimeter">${scopes.map(([key, label]) => option(key, label, perimeter)).join('')}</select></label>
+          <button type="button" class="link-btn" data-export-planning>Exporter les actions</button>
         </div>
       </div>
       <div class="weekly-global-types" role="radiogroup" aria-label="Affichage">${[['list', 'Liste'], ['grid', 'Grille']].map(([key, label]) =>
@@ -3566,6 +3663,10 @@
       topicsToggle.closest('.weekly-personal').querySelector('[data-weekly-personal-body]').hidden = personalTopicsCollapsed;
       return;
     }
+    if (view === 'dashboard' && event.target.closest('[data-export-planning]')) {
+      exportPlanning();
+      return;
+    }
     const toggleWeek = event.target.closest('[data-plan-week]');
     if (view === 'dashboard' && toggleWeek) {
       const open = toggleWeek.getAttribute('aria-expanded') !== 'true';
@@ -3885,7 +3986,12 @@
       const openMonths = ['actor', 'perimeter'].includes(field)
         ? new Set(Array.from(planning.querySelectorAll('.weekly-global-month[open]'), month => month.dataset.month))
         : undefined;
-      dashboardPlanningFilters[field] = event.target.value;
+      if (field === 'month' && event.target.value === 'nearby') {
+        delete dashboardPlanningFilters.year;
+        delete dashboardPlanningFilters.month;
+      } else {
+        dashboardPlanningFilters[field] = event.target.value;
+      }
       planning.outerHTML = dashboardGlobalPlanning(openMonths);
       const control = event.target.type === 'radio' ? `input[data-weekly-global-filter="${field}"]:checked` : `select[data-weekly-global-filter="${field}"]`;
       content.querySelector(control)?.focus();

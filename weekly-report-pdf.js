@@ -66,7 +66,7 @@
       context.fillStyle = green;
       context.fillRect(0, 0, width, 8);
       text('EXPEDIT TOOLMANAGER', margin, 37, 10, true, green);
-      text('Compte rendu hebdomadaire', margin, 66, 23, true);
+      text(report.schedule ? 'Planning des actions par acteur' : 'Compte rendu hebdomadaire', margin, 66, 23, true);
       text(`${report.week}  ·  ${report.scope}`, margin, 90, 12, true, green);
       rule(103);
       y = 124;
@@ -161,6 +161,20 @@
       unfinished:['Non réalisée', '#b42318', '#fee4e2'],
       postponed:['Reportée', '#a34300', '#ffe6c2']
     };
+    if (report.schedule) {
+      states.late = ['En retard', '#a34300', '#ffe6c2'];
+      states.todo = ['À faire', ink, '#edf1f5'];
+      for (const {name, rows} of report.schedule) {
+        if (y > 124) y += 12;
+        table(['Début','Échéance','Projet','Action','État'], [70,73,108,area-334,83],
+          rows.map(row => {
+            const [label,color,background] = states[row.status];
+            return [row.start || '—',row.week || '—',row.project,row.text,{label,color,background}];
+          }), name);
+      }
+      sealPage();
+      return encodePdf(pages);
+    }
     const size = (area - 16) / 3;
     Object.entries(states).forEach(([key,[label,color,background]],index) => {
       const x = margin + index * (size + 8);
@@ -253,7 +267,7 @@
     const url = URL.createObjectURL(pdf);
     const link = document.createElement('a');
     link.href = url;
-    link.download = `EXPEDIT-Compte-rendu-${report.week}.pdf`;
+    link.download = report.schedule ? `EXPEDIT-Planning-${report.fileTag}.pdf` : `EXPEDIT-Compte-rendu-${report.week}.pdf`;
     document.body.append(link);
     link.click();
     link.remove();
