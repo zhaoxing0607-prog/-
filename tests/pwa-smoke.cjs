@@ -448,10 +448,19 @@ async function checkWeeklyExport(browser) {
     for (const [status,label] of Object.entries({todo:'À faire',done:'Terminée',postponed:'Reportée',unfinished:'Non réalisée'})) {
       const card = plan.locator(`[data-plan-status="${status}"]`).first();
       await card.waitFor();
-      assert((await card.locator('small').innerText()).endsWith(label));
+      assert((await card.innerText()).includes(label));
       colors.add(await card.evaluate(node => getComputedStyle(node).backgroundColor));
     }
     assert.equal(colors.size,4);
+    const original = plan.locator('#plan-2026-W50 [data-plan-status="moved-out"]').filter({hasText:'Contrôler la stabilité du support'});
+    const shifted = plan.locator('#plan-2026-W51 [data-plan-status="postponed"]').filter({hasText:'Contrôler la stabilité du support'});
+    assert.equal(await original.locator('.plan-transfer').innerText(),'Reportée vers 2026-W51');
+    assert.equal(await shifted.locator('.plan-transfer').innerText(),'Reportée depuis 2026-W50');
+    for (const attr of ['data-plan-meeting','data-plan-action','data-weekly-from-dashboard']) {
+      assert.equal(await original.getAttribute(attr),await shifted.getAttribute(attr));
+    }
+    await plan.locator('[data-plan-week="2026-W50"]').click();
+    assert.match(await plan.locator('#plan-2026-W50').evaluate(el => el.previousElementSibling.innerText),/1 report/);
     await page.getByRole('button',{name:'Suivi hebdomadaire',exact:true}).click();
     assert.equal(await page.locator('[data-weekly-filter-week]').count(),0);
     await page.getByRole('button',{name:'Périmètre Creil',exact:true}).click();

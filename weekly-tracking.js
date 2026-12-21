@@ -347,6 +347,8 @@
     .weekly-global-item[data-plan-status="todo"] {background:#e3efff;color:#164e89}
     .weekly-global-item:is([data-plan-status="postponed"],[data-plan-status="late"]) {background:#ffe8c7;color:#853900}
     .weekly-global-item[data-plan-status="unfinished"] {background:#b42324;color:#fff}
+    .weekly-global-item[data-plan-status="moved-out"] {background:#f4efff;color:#56338a;outline:1px dashed #8461b5;outline-offset:-1px}
+    .weekly-global-item .plan-transfer {font-size:11px;font-weight:700;line-height:1.4}
     .weekly-global-item[data-resolution]:not([data-done],[data-overdue]) {background:#fff0d7;color:#76420c}
     .weekly-global-item[data-overdue] {box-shadow:inset 3px 0 #b54035}
     .weekly-global-item small {font-size:11px}
@@ -985,21 +987,22 @@
 
   function globalPlanningItemList(items, currentWeek = '') {
     if (!items?.length) return '';
-    return `<ul class="weekly-global-items">${items.map(({type, project, problem, action, week, duration, meetingId, actionIndex}) => {
+    return `<ul class="weekly-global-items">${items.map(({type, project, problem, action, week, duration, meetingId, actionIndex, movedTo, movedFrom}) => {
       if (type === 'subjects') {
         return `<li><button type="button" class="weekly-global-item" data-weekly-from-dashboard="${escape(project.id)}" data-weekly-dashboard-subject><strong>${escape(project.name)}</strong><small>${subjectStates.get('blocked')} · ${escape(duration)}</small></button></li>`;
       }
-      const status = action && planningStatus(action);
+      const status = movedTo ? 'moved-out' : action && planningStatus(action);
+      const transfer = movedTo ? 'Reportée vers ' + movedTo : movedFrom ? 'Reportée depuis ' + movedFrom : '';
       const done = action ? status === 'done' : problemStateLabel(problem.problemState) === 'Terminé';
       const overdue = action ? status === 'late' : !done && week && week < currentWeek;
       const title = action ? action.text || 'Action à préciser' : problem.issues || 'Problème';
       const note = action
         ? [project.name, actionActors(action).join(', ') || 'Non attribué',
-          planningStatusLabels[status]].join(' · ')
+          movedFrom && status === 'postponed' ? '' : planningStatusLabels[status]].filter(Boolean).join(' · ')
         : `${project.name} · ${done ? 'Résolu' : overdue ? 'En retard' : 'Résolution prévue'}`;
       const comment = action ? '' : String(problem.comment ?? '').trim();
       const target = action ? `data-plan-status="${status}" ${planningActionTarget(meetingId, actionIndex)}` : 'data-resolution';
-      return `<li><button type="button" class="weekly-global-item" data-weekly-from-dashboard="${escape(project.id)}" ${target}${done ? ' data-done' : ''}${overdue ? ' data-overdue' : ''}${comment ? ` data-weekly-problem-comment="${escape(comment)}"` : ''}><strong>${escape(title)}</strong><small>${escape(note)}</small></button></li>`;
+      return `<li><button type="button" class="weekly-global-item" data-weekly-from-dashboard="${escape(project.id)}" ${target}${done ? ' data-done' : ''}${overdue ? ' data-overdue' : ''}${comment ? ` data-weekly-problem-comment="${escape(comment)}"` : ''}>${transfer ? `<span class="plan-transfer">${escape(transfer)}</span>` : ''}<strong>${escape(title)}</strong><small>${escape(note)}</small></button></li>`;
     }).join('')}</ul>`;
   }
 
@@ -1046,6 +1049,12 @@
     return weeks;
   }
 
+  function planningCount(items, label = 'action') {
+    const moved = items.filter(item => item.movedTo).length;
+    const active = items.length - moved;
+    return `${active} ${label}${active > 1 ? 's' : ''}` + (moved ? ` · ${moved} report${moved > 1 ? 's' : ''}` : '');
+  }
+
   function globalPlanningMonth(year, month, currentWeek, weeks, heading, nearby) {
     const label = month === 'nearby' ? '3 semaines' : globalMonthName.format(Date.UTC(year, month, 1));
     let rows = '';
@@ -1053,11 +1062,11 @@
     const labels = month === 'nearby' ? nearby.keys() : globalPlanningMonthWeeks(year, month);
     for (const week of labels) {
       const items = weeks.get(week) || [];
-      count += items.length;
+      count += items.filter(item => !item.movedTo).length;
       const open = planningWeekOverrides.get(week) ?? true;
       rows += `<tr><th scope="row"${week === currentWeek ? ' aria-current="true"' : ''}>
         <button type="button" data-plan-week="${week}" aria-expanded="${open}" aria-controls="plan-${week}">${week}${nearby.has(week) ? `<small>${nearby.get(week)}</small>` : ''}</button>
-        </th><td><span class="sub"${open ? ' hidden' : ''}>${items.length} action${items.length > 1 ? 's' : ''}</span>
+        </th><td><span class="sub"${open ? ' hidden' : ''}>${planningCount(items)}</span>
         <div id="plan-${week}"${open ? '' : ' hidden'}>${globalPlanningItemList(items, currentWeek) || '<span class="sub">Aucune action</span>'}</div></td></tr>`;
     }
     const table = `<div class="weekly-global-table-wrap"><table class="weekly-global-calendar" aria-label="${label} ${year}"><thead><tr><th scope="col">Semaine</th><th scope="col">${heading}</th></tr></thead><tbody>${rows}</tbody></table></div>`;
@@ -1074,7 +1083,7 @@
         return `<li class="weekly-global-grid-week" data-week="${week}"><div class="weekly-global-grid-header">
           <strong${week === currentWeek ? ' aria-current="true"' : ''}>${week}</strong>
           ${items.length ? `<button type="button" class="weekly-global-grid-more" data-weekly-global-expand="${week}" aria-label="Agrandir la semaine ${week}">+${hidden || ''}</button>` : ''}
-        </div><span class="sub">${items.length} ${itemLabel}${items.length > 1 ? 's' : ''}</span>${globalPlanningItemList(preview, currentWeek)}</li>`;
+        </div><span class="sub">${planningCount(items, itemLabel)}</span>${globalPlanningItemList(preview, currentWeek)}</li>`;
       }).join('');
       return `<section class="weekly-global-grid-month"><h5>${label}</h5><ul class="weekly-global-grid-weeks">${tiles}</ul></section>`;
     }).join('')}</div>`;
@@ -1082,6 +1091,16 @@
 
   function dashboardPlanningData(day) {
     const {items, people} = globalPlanningItems();
+    // Display the original slot without duplicating the action in exports or personal totals.
+    const transfers = [];
+    for (const item of items) {
+      if (!item.action?.postponedToWeek || !item.week) continue;
+      const original = actionDueWeek({targetWeek:item.action.targetWeek});
+      if (!original || original >= item.week) continue;
+      transfers.push({...item, week:original, movedTo:item.week});
+      item.movedFrom = original;
+    }
+    items.push(...transfers);
     for (const item of blockedPlanningSubjects(people, day)) items.push(item);
     const {actor: selectedActor, perimeter = '', type = 'actions'} = dashboardPlanningFilters;
     const actor = people.has(selectedActor) ? selectedActor : '';
