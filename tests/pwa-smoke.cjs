@@ -1203,6 +1203,9 @@ async function checkUpdate(page, admin = false) {
     const planningSection = desk.page.getByRole('region',{name:'Planning des actions',exact:true});
     await sectionToggle(desk.page,'planning').click();
     await sectionToggle(desk.page,'actions').click();
+    assert.equal(await actionSection.locator('[data-weekly-action-filter="week"]').inputValue(),'2026-W50');
+    assert.equal(await actionList.locator('li:visible:not([data-weekly-action-week="2026-W50"])').count(),0);
+    await actionSection.locator('[data-weekly-action-filter="week"]').selectOption('');
     const sectionTitles = await Promise.all([flow, frequentProblems, actionSection, planningSection].map(section =>
       section.locator(':scope > .card-head > h4').evaluate(title => {
         const style = getComputedStyle(title);
@@ -1236,6 +1239,7 @@ async function checkUpdate(page, admin = false) {
     assert(await timeline.isHidden());
     const filterWeek = actionSection.getByRole('combobox',{name:'Semaine',exact:true});
     const filterStatus = actionSection.getByRole('combobox',{name:'État',exact:true});
+    assert.equal(await filterWeek.inputValue(),'2026-W50');
     assert.equal(await filterWeek.locator('option[value="2026-W50"]').textContent(),'2026-W50 · Cette semaine');
     assert.equal(await filterWeek.locator('option[value="2026-W51"]').textContent(),'2026-W51');
     await filterWeek.selectOption('2026-W48');
@@ -1785,6 +1789,9 @@ async function checkUpdate(page, admin = false) {
     await android.page.getByRole('button',{name:'Sujet de recette',exact:true}).click();
     await checkSubjectCollapsed(android.page);
     await tapSectionToggle(sectionToggle(android.page,'actions'));
+    const mobileActionWeek = android.page.locator('[data-weekly-action-filter="week"]');
+    assert.equal(await mobileActionWeek.inputValue(),'2026-W49');
+    await mobileActionWeek.selectOption('');
     const viewerComment = android.page.locator('.weekly-action-comment').first();
     await viewerComment.getByRole('img',{name:'photo.png',exact:true}).waitFor();
     assert.equal(await viewerComment.getByRole('button').count(),0);

@@ -192,6 +192,7 @@
     .weekly-action-filters select[data-weekly-current-selection] {border-color:#155740;background:#dcefe4;color:#11452f;font-weight:800}
     [data-weekly-action-filter-result] {margin:0 0 6px}
     .weekly-action-list {display:grid;gap:8px;margin:0 0 8px;padding-left:18px;min-width:150px}
+    .weekly-action-list[hidden],.weekly-action-list > li[hidden] {display:none}
     .weekly-action-list li::marker {font-weight:700;color:#155740}
     .weekly-action-list .weekly-actor-role {white-space:normal}
     .weekly-action-list > li {padding:8px 0;border-bottom:1px solid #dce7e0;overflow-wrap:anywhere}
@@ -1277,7 +1278,10 @@
       return true;
     }
     openSubject(project, meeting);
-    if (isAction) expandedWeeklySections.add(weeklySectionKey(meeting.id, 'actions'));
+    if (isAction) {
+      meetingActionFilters.week = actionDueWeek(meetingActions(meeting)[actionIndex].action) || 'unscheduled';
+      expandedWeeklySections.add(weeklySectionKey(meeting.id, 'actions'));
+    }
     selectedWeek = '';
     activePerimeter = '';
     view = 'reports';
@@ -2730,6 +2734,7 @@
     const actions = meetingActions(meeting);
     const currentWeek = parisActionWeek();
     const weeks = new Set(actions.map(({action}) => actionDueWeek(action) || 'unscheduled'));
+    weeks.add(currentWeek);
     if (meetingActionFilters.week) weeks.add(meetingActionFilters.week);
     let visible = 0;
     const items = actions.map(({action, problem}, index) => {
@@ -3784,6 +3789,23 @@
       const editing = body.querySelector('.weekly-cell-form [data-weekly-field-input], .weekly-production-inline input');
       if (!body.hidden && editing) { editing.focus(); return; }
       body.hidden = !body.hidden;
+      if (!body.hidden && toggleMeetingSection.dataset.weeklyToggleMeetingSection === 'actions') {
+        meetingActionFilters = {week:parisActionWeek(), status:''};
+        const week = body.querySelector('[data-weekly-action-filter="week"]');
+        if (week) {
+          if (![...week.options].some(option => option.value === meetingActionFilters.week)) {
+            week.add(new Option(meetingActionFilters.week, meetingActionFilters.week));
+          }
+          for (const option of week.options) {
+            if (option.value && option.value !== 'unscheduled') {
+              option.text = option.value + (option.value === meetingActionFilters.week ? ' · Cette semaine' : '');
+            }
+          }
+          week.value = meetingActionFilters.week;
+          body.querySelector('[data-weekly-action-filter="status"]').value = '';
+          week.dispatchEvent(new Event('change', {bubbles:true}));
+        }
+      }
       const stateKey = weeklySectionKey(section.dataset.weeklyMeetingSection, toggleMeetingSection.dataset.weeklyToggleMeetingSection);
       if (body.hidden) expandedWeeklySections.delete(stateKey);
       else expandedWeeklySections.add(stateKey);
