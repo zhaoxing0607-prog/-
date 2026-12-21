@@ -152,8 +152,6 @@
     .weekly-production-table-wrap table {min-width:0}
     .weekly-production-table-wrap :is(th,td) {padding:8px 10px}
     .weekly-reading-actions {display:flex;align-items:flex-start;flex-wrap:wrap;gap:8px 12px}
-    .weekly-reading-edit summary {cursor:pointer;color:#155740;font-weight:700}
-    .weekly-reading-edit-menu {display:grid;justify-items:start;gap:6px;padding:8px 0}
     .weekly-production-inline {display:grid;gap:6px}
     .weekly-production-inline input {width:100%;min-width:0;padding:5px 7px;border:1px solid #acc6b7;border-radius:6px;font:inherit}
     .weekly-production-inline-actions {display:flex;gap:6px;flex-wrap:wrap}
@@ -198,6 +196,7 @@
     .weekly-action-list .weekly-actor-role {white-space:normal}
     .weekly-action-list > li {padding:8px 0;border-bottom:1px solid #dce7e0;overflow-wrap:anywhere}
     .weekly-action-list > li:last-child {border-bottom:0}
+    .weekly-action-list > li:focus {outline:2px solid #197354;outline-offset:3px;border-radius:6px;background:#e6f6ed}
     .weekly-action-period {display:flex;flex-wrap:wrap;gap:6px 12px;margin:6px 0}
     .weekly-action-period-fields {display:grid;grid-template-columns:repeat(auto-fit,minmax(min(150px,100%),1fr));gap:8px 12px}
     .weekly-action-line {display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,260px),1fr));gap:8px 18px}
@@ -861,11 +860,10 @@
     const personalActions = personalProjects.flatMap(project => {
       const latest = sortedMeetings(project)[0];
       if (!latest || !ownActor) return [];
-      return meetingActions(latest)
-        .filter(({action}) => actionActors(action).some(name => personKey(name) === ownActor))
-        .map(({action, problem}) => {
-          return {project, problem, action, week:actionDueWeek(action)};
-        });
+      return meetingActions(latest).flatMap(({action, problem}, actionIndex) => {
+        if (!actionActors(action).some(name => personKey(name) === ownActor)) return [];
+        return [{project, problem, action, meetingId:latest.id, actionIndex, week:actionDueWeek(action)}];
+      });
     });
     const current = personalActions.filter(entry => entry.week === thisWeek);
     const done = personalActions.filter(({action, week}) => action.completed === true &&
@@ -873,8 +871,8 @@
     const next = personalActions.filter(entry => entry.week === nextWeek && isActionPending(entry.action)).length;
     const overdue = personalActions.filter(entry => isActionLate(entry.action, thisWeek))
       .sort((a, b) => a.week.localeCompare(b.week));
-    const overdueRows = overdue.map(({project, problem, action, week}) =>
-      `<li><button type="button" class="link-btn" data-weekly-from-dashboard="${escape(project.id)}"><strong>${escape(action.text || 'Action à préciser')}</strong><small>${escape([week, project.name, problem?.issues].filter(Boolean).join(' · '))}</small></button></li>`).join('');
+    const overdueRows = overdue.map(({project, problem, action, week, meetingId, actionIndex}) =>
+      `<li><button type="button" class="link-btn" data-weekly-from-dashboard="${escape(project.id)}" ${planningActionTarget(meetingId, actionIndex)}><strong>${escape(action.text || 'Action à préciser')}</strong><small>${escape([week, project.name, problem?.issues].filter(Boolean).join(' · '))}</small></button></li>`).join('');
     const count = (id, label, value, note = '') => `<div data-personal-count="${id}"><dt>${label}</dt><dd>${value}${note ? `<small>${note}</small>` : ''}</dd></div>`;
     return `<section class="card tm-personal-overview" aria-labelledby="tm-personal-name">
       <h2 id="tm-personal-name">${escape(currentMemberName)}</h2>
@@ -924,6 +922,8 @@
     for (const project of projects()) {
       const meeting = sortedMeetings(project)[0];
       if (!meeting) continue;
+      // Match the full meetingActions order before filtering or grouping cards by week.
+      let actionIndex = 0;
       for (const {problem, actions} of meetingActionGroups(meeting)) {
         const actors = new Set();
         for (const action of actions) {
@@ -934,7 +934,9 @@
             actionActorKeys.add(actor);
             actors.add(actor);
           }
-          items.push({type: 'actions', project, problem, action, week:actionDueWeek(action), actors: actionActorKeys});
+          items.push({type: 'actions', project, problem, action, meetingId:meeting.id, actionIndex,
+            week:actionDueWeek(action), actors: actionActorKeys});
+          actionIndex++;
         }
         const date = problem?.resolutionDueDate;
         if (Number.isFinite(utcDay(date))) {
@@ -977,9 +979,13 @@
     return action.postponedToWeek ? 'postponed' : 'todo';
   }
 
+  function planningActionTarget(meetingId, actionIndex) {
+    return `data-plan-meeting="${escape(meetingId)}" data-plan-action="${actionIndex}"`;
+  }
+
   function globalPlanningItemList(items, currentWeek = '') {
     if (!items?.length) return '';
-    return `<ul class="weekly-global-items">${items.map(({type, project, problem, action, week, duration}) => {
+    return `<ul class="weekly-global-items">${items.map(({type, project, problem, action, week, duration, meetingId, actionIndex}) => {
       if (type === 'subjects') {
         return `<li><button type="button" class="weekly-global-item" data-weekly-from-dashboard="${escape(project.id)}" data-weekly-dashboard-subject><strong>${escape(project.name)}</strong><small>${subjectStates.get('blocked')} · ${escape(duration)}</small></button></li>`;
       }
@@ -992,7 +998,8 @@
           planningStatusLabels[status]].join(' · ')
         : `${project.name} · ${done ? 'Résolu' : overdue ? 'En retard' : 'Résolution prévue'}`;
       const comment = action ? '' : String(problem.comment ?? '').trim();
-      return `<li><button type="button" class="weekly-global-item" data-weekly-from-dashboard="${escape(project.id)}"${action ? ` data-plan-status="${status}"` : ' data-resolution'}${done ? ' data-done' : ''}${overdue ? ' data-overdue' : ''}${comment ? ` data-weekly-problem-comment="${escape(comment)}"` : ''}><strong>${escape(title)}</strong><small>${escape(note)}</small></button></li>`;
+      const target = action ? `data-plan-status="${status}" ${planningActionTarget(meetingId, actionIndex)}` : 'data-resolution';
+      return `<li><button type="button" class="weekly-global-item" data-weekly-from-dashboard="${escape(project.id)}" ${target}${done ? ' data-done' : ''}${overdue ? ' data-overdue' : ''}${comment ? ` data-weekly-problem-comment="${escape(comment)}"` : ''}><strong>${escape(title)}</strong><small>${escape(note)}</small></button></li>`;
     }).join('')}</ul>`;
   }
 
@@ -1242,12 +1249,28 @@
     if (!link || !['dashboard', 'mine'].includes(view)) return false;
     if (dialog.open) dialog.close();
     const project = findProject(link.dataset.weeklyFromDashboard);
-    const latest = project && !link.hasAttribute('data-weekly-dashboard-subject') ? sortedMeetings(project)[0] : null;
-    openSubject(project, latest);
+    const actionIndex = Number(link.dataset.planAction);
+    const isAction = Number.isInteger(actionIndex) && actionIndex >= 0;
+    const meeting = isAction ? meetingFor(project, link.dataset.planMeeting)
+      : project && !link.hasAttribute('data-weekly-dashboard-subject') ? sortedMeetings(project)[0] : null;
+    if (isAction && (!meeting || !meetingActions(meeting)[actionIndex])) {
+      toast('Cette action est introuvable. Actualisez le planning.');
+      return true;
+    }
+    openSubject(project, meeting);
+    if (isAction) expandedWeeklySections.add(weeklySectionKey(meeting.id, 'actions'));
     selectedWeek = '';
     activePerimeter = '';
     view = 'reports';
     render();
+    if (isAction) {
+      const row = content.querySelector('.weekly-action-list')?.children[actionIndex];
+      if (row) {
+        row.tabIndex = -1;
+        row.focus({preventScroll:true});
+        row.scrollIntoView({block:'center', inline:'nearest'});
+      }
+    }
     return true;
   }
 
@@ -1900,8 +1923,8 @@
           ['actualRecordedAt', 'Date du relevé', recorded], ['actualTime', 'Heure du relevé (Paris)', time]];
         const cell = (field, label, value) => `<td${editable && reading.id != null ? ` data-weekly-production-field="${field}" data-weekly-reading-id="${escape(reading.id)}" data-weekly-production-label="${label}" tabindex="0" title="Cliquez ou appuyez sur Entrée pour modifier"` : ''}><span data-weekly-production-value>${value}</span></td>`;
         const remove = reading.id != null ? `<button type="button" class="relation-link weekly-remove-problem" style="color:#9b352e !important" data-weekly-delete-production="${escape(reading.id)}">Supprimer</button>` : '';
-        const edit = editable && reading.id != null ? `<details class="weekly-reading-edit"><summary>Modifier</summary>
-          <div class="weekly-reading-edit-menu">${fields.map(([field, label]) => `<button type="button" class="relation-link" data-weekly-edit-reading-field="${field}">${label}</button>`).join('')}</div></details>` : '';
+        const edit = editable && reading.id != null
+          ? `<button type="button" class="relation-link" data-weekly-edit-reading="${escape(reading.id)}">Modifier</button>` : '';
         return `<tr>${fields.map(args => cell(...args)).join('')}${editable ? `<td><div class="weekly-reading-actions">${edit}${remove}</div></td>` : ''}</tr>`;
       }).join('')}</tbody></table>`;
   }
@@ -3373,24 +3396,66 @@
     input.focus();
   }
 
-  function addActualProduction(projectId, focusField = 'actualReference') {
+  function productionReadingForm(projectId, readingId) {
     const project = findProject(projectId);
     if (view !== 'reports' || selectedId !== projectId || !canEditActualProduction(project) || dialog.open) return;
-    const allowed = () => canEditActualProduction(findProject(projectId));
+    const activeEditor = content.querySelector('.weekly-production-inline input');
+    if (activeEditor) { activeEditor.focus(); return; }
+    const cloud = window.MoldCloud;
+    const userId = cloud.getUserId();
+    const allowed = () => cloud.getUserId() === userId && canEditActualProduction(findProject(projectId));
+    const currentReading = () => actualProductionByProject.get(projectId)?.find(row =>
+      row.id != null && String(row.id) === readingId);
+    let reading = currentReading();
+    if (readingId !== undefined && !reading) {
+      toast('Ce relevé est introuvable. Actualisez la page.');
+      return;
+    }
+    const initial = reading ? productionDateTime(reading.recordedAt) : {date:productionDateTime(new Date(), false).date, time:''};
     const references = (referenceOrdersByProject.get(projectId)?.rows || []).map(order => `<option value="${escape(order.reference)}"></option>`).join('');
-    showForm('Ajouter un relevé de production', `
-      <label>Référence<input name="actualReference" maxlength="120"${references ? ' list="weekly-production-references"' : ''}></label>
+    showForm(reading ? 'Modifier le relevé de production' : 'Ajouter un relevé de production', `
+      <label>Référence<input name="actualReference" maxlength="120" value="${escape(reading?.reference)}"${references ? ' list="weekly-production-references"' : ''}></label>
       ${references ? `<datalist id="weekly-production-references">${references}</datalist>` : ''}
-      <label>Quantité produite (pièces)<input name="actualQuantity" type="number" min="0" max="9007199254740991" step="1" required></label>
-      <label>Date du relevé<input name="actualRecordedAt" type="date" value="${productionDateTime(new Date(), false).date}" required></label>
-      <label>Heure du relevé (Paris, facultative)<input name="actualTime" type="time"></label>`, async fields => {
+      <label>Quantité produite (pièces)<input name="actualQuantity" type="number" min="0" max="9007199254740991" step="1" value="${escape(reading?.quantity)}" required></label>
+      <label>Date du relevé<input name="actualRecordedAt" type="date" value="${escape(initial.date)}" required></label>
+      <label>Heure du relevé (Paris, facultative)<input name="actualTime" type="time" value="${escape(initial.time)}"></label>`, async fields => {
       if (!allowed()) throw new Error('Vous ne pouvez pas modifier la production de ce projet.');
       const quantity = Number(fields.get('actualQuantity'));
       const date = fields.get('actualRecordedAt');
+      const time = fields.get('actualTime') || '';
       const reference = String(fields.get('actualReference') || '').trim();
       if (!fields.get('actualQuantity') || !Number.isSafeInteger(quantity) || quantity < 0) throw new Error('Saisissez une quantité entière positive ou nulle.');
-      const next = {reference, quantity, recordedAt: productionTimestamp(date, fields.get('actualTime') || '')};
-      try { await window.MoldCloud.addWeeklyProductionReading(projectId, next); }
+      const next = {reference, quantity, recordedAt: reading && date === initial.date && time === initial.time
+        ? reading.recordedAt : productionTimestamp(date, time)};
+      if (reading) {
+        const latest = currentReading();
+        if (!latest || Object.keys(next).some(key => latest[key] !== reading[key])) {
+          throw new Error('Ce relevé a changé. Fermez puis rouvrez le formulaire.');
+        }
+        let saved = false;
+        try {
+          // The existing API updates one field per request. Keep successful changes for retries.
+          for (const [field, value] of Object.entries(next)) {
+            if (value === reading[field]) continue;
+            const updated = await cloud.updateWeeklyProductionReading(projectId, reading.id, field, value);
+            if (!allowed()) throw new Error('Votre session a changé.');
+            reading = updated;
+            saved = true;
+            const rows = actualProductionByProject.get(projectId).map(row => row.id === updated.id ? updated : row);
+            rows.sort((a,b) => Date.parse(b.recordedAt) - Date.parse(a.recordedAt) || b.id - a.id);
+            actualProductionByProject.set(projectId, rows);
+          }
+        } catch (error) {
+          const message = error.code === '23505' ? 'Un relevé identique existe déjà.' : error.message;
+          if (saved && allowed()) {
+            updateProductionHistory(projectId, actualProductionByProject.get(projectId));
+            throw new Error('Modification partielle. Vérifiez les champs et réessayez. ' + message);
+          }
+          throw new Error(message);
+        }
+        return;
+      }
+      try { await cloud.addWeeklyProductionReading(projectId, next); }
       catch (error) {
         if (['PGRST202', '42883'].includes(error.code)) throw new Error('Un administrateur doit installer la migration de l’historique de production dans Supabase.');
         throw error;
@@ -3402,8 +3467,8 @@
         actualProductionByProject.set(projectId, [next, ...history].sort((a, b) => Date.parse(b.recordedAt) - Date.parse(a.recordedAt)));
       }
       await refreshActualProduction(projectId).catch(() => {});
-    }, {canSubmit: allowed});
-    dialog.querySelector('form').elements.namedItem(focusField)?.focus();
+    }, {canSubmit: allowed, lockDuringSave:true, success:reading ? 'Relevé modifié' : 'Enregistrement effectué'});
+    dialog.querySelector('form').elements.namedItem(reading ? 'actualQuantity' : 'actualReference')?.focus();
   }
 
   function projectForm(project, returnToList = false, weekDate) {
@@ -3764,15 +3829,9 @@
       return;
     }
     const productionField = event.target.closest('[data-weekly-production-field]');
-    const editReading = event.target.closest('[data-weekly-edit-reading-field]');
+    const editReading = event.target.closest('[data-weekly-edit-reading]');
     if (editReading) {
-      const row = editReading.closest('tr');
-      const field = [...(row?.querySelectorAll('[data-weekly-production-field]') || [])]
-        .find(cell => cell.dataset.weeklyProductionField === editReading.dataset.weeklyEditReadingField);
-      if (field && canEditActualProduction(project)) {
-        editReading.closest('details').open = false;
-        editActualProductionField(field);
-      }
+      if (project) productionReadingForm(project.id, editReading.dataset.weeklyEditReading);
       return;
     }
     const deleteProduction = event.target.closest('[data-weekly-delete-production]');
@@ -3787,7 +3846,7 @@
       return;
     }
     if (event.target.closest('[data-weekly-edit-production]')) {
-      if (project) addActualProduction(project.id);
+      if (project) productionReadingForm(project.id);
       return;
     }
     if (event.target.closest('[data-weekly-edit-requirements]')) {

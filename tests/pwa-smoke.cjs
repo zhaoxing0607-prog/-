@@ -255,9 +255,11 @@ const server = http.createServer(async (req, res) => {
       for await (const chunk of req) payload += chunk;
       const {p_project_id, p_reading_id, p_field, p_value} = JSON.parse(payload);
       assert.equal(p_project_id,'SUJET-TEST');
-      assert.equal(p_field,'quantity');
       const reading = productionReadings.find(row => row.id === p_reading_id);
-      reading.quantity = Number(p_value);
+      assert(['quantity','reference','recordedAt'].includes(p_field));
+      if (p_field === 'quantity') reading.quantity = Number(p_value);
+      if (p_field === 'reference') reading.reference = p_value;
+      if (p_field === 'recordedAt') reading.recorded_at = p_value;
       response = {id:reading.id,reference:reading.reference,quantity:reading.quantity,recordedAt:reading.recorded_at};
     }
     if (uri.pathname.endsWith('/rpc/toolmanager_save_weekly_requirements')) {
@@ -664,6 +666,18 @@ async function checkUpdate(page, admin = false) {
     await deskFirstCard.getByRole('heading', {name:'Test Mobile', exact:true}).waitFor();
     const globalPlan = desk.page.getByRole('region',{name:'Planning global',exact:true});
     await globalPlan.getByRole('columnheader',{name:'Actions',exact:true}).waitFor();
+    const checkPlanningJump = async (container, title, actionIndex) => {
+      await container.getByText(title,{exact:true}).click();
+      const row = desk.page.locator('.weekly-action-list > li').nth(actionIndex);
+      await row.getByText(title,{exact:true}).waitFor();
+      assert.equal(await sectionToggle(desk.page,'actions').getAttribute('aria-expanded'), 'true');
+      assert(await row.evaluate(node => {
+        const bounds = node.getBoundingClientRect();
+        return node === document.activeElement && bounds.top >= 0 && bounds.top < innerHeight;
+      }));
+      await sidebarNav.locator('[data-view="dashboard"]').click();
+    };
+    await checkPlanningJump(globalPlan, 'Préparer les pièces', 4);
     assert.equal(await globalPlan.getByRole('radio').count(),2);
     assert.equal(await globalPlan.getByRole('combobox').count(),4);
     await globalPlan.getByRole('button',{name:'Exporter les actions'}).click();
@@ -738,8 +752,8 @@ async function checkUpdate(page, admin = false) {
     await globalPlan.getByRole('radio',{name:'Grille'}).check();
     await globalPlan.getByRole('button',{name:'Agrandir la semaine 2026-W49'}).click();
     const weekDialog = desk.page.getByRole('dialog',{name:'Actions · 2026-W49'});
-    await weekDialog.getByText('Vérifier le montage',{exact:true}).waitFor();
-    await weekDialog.getByRole('button',{name:'Fermer'}).click();
+    await checkPlanningJump(weekDialog, 'Vérifier le montage', 0);
+    assert(!await weekDialog.isVisible());
     await globalPlan.getByRole('radio',{name:'Liste'}).check();
     await globalPlan.getByText('Vérifier le montage',{exact:true}).waitFor();
     const appCard = desk.page.getByRole('region',{name:'Application mobile ToolManager'});
@@ -924,6 +938,24 @@ async function checkUpdate(page, admin = false) {
     await producedCell('REF-A').filter({hasText:/^720 pièces$/}).waitFor();
     assert.equal(await producedCell('REF-B').textContent(),'0 pièces');
     const latestRefA = productionHistory.locator('tr').filter({has:desk.page.locator('[data-weekly-reading-id="6"]')});
+    const editReading = desk.page.getByRole('dialog',{name:'Modifier le relevé de production'});
+    await latestRefA.getByRole('button',{name:'Modifier',exact:true}).click();
+    assert.equal(await editReading.locator('[name=actualReference]').inputValue(),'ref-a');
+    assert.equal(await editReading.locator('[name=actualQuantity]').inputValue(),'720');
+    assert.equal(await editReading.locator('[name=actualRecordedAt]').inputValue(),'2026-12-11');
+    assert.equal(await editReading.locator('[name=actualTime]').inputValue(),'');
+    await editReading.locator('[name=actualReference]').fill('REF-A');
+    await editReading.locator('[name=actualQuantity]').fill('810');
+    await editReading.locator('[name=actualRecordedAt]').fill('2026-12-12');
+    await editReading.locator('[name=actualTime]').fill('14:30');
+    await desk.page.evaluate(() => dispatchEvent(new Event('focus')));
+    await editReading.getByRole('button',{name:'Enregistrer',exact:true}).click();
+    await editReading.waitFor({state:'hidden'});
+    await producedCell('REF-A').filter({hasText:/^810 pièces$/}).waitFor();
+    await latestRefA.getByText('REF-A',{exact:true}).waitFor();
+    await latestRefA.getByText('12/12/2026',{exact:true}).waitFor();
+    await latestRefA.getByText('14:30',{exact:true}).waitFor();
+    assert.equal(productionReadings.filter(row => row.id === 6).length,1);
     const readingQuantity = latestRefA.locator('[data-weekly-production-field="actualQuantity"]');
     await readingQuantity.click();
     await readingQuantity.getByRole('spinbutton').fill('0');
