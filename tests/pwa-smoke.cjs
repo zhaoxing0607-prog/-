@@ -194,7 +194,7 @@ const server = http.createServer(async (req, res) => {
         {reference:'ST24-B',quantity:5000,delivery_date:'2027-01-27'}];
     }
     if (uri.pathname.endsWith('toolmanager_weekly_production_readings') && uri.searchParams.get('project_id') === 'eq.PDF-CREIL') {
-      response = [{id:1,reference:'ST24-A',quantity:0,recorded_at:'2026-12-11T09:30:00Z'},{id:2,reference:'ST24-B',quantity:2450,recorded_at:'2026-12-10'}];
+      response = [{id:1,reference:'ST24-A',quantity:0,recorded_at:'2026-12-11T09:30:00Z'},{id:2,reference:'st 24-B',quantity:2450,recorded_at:'2026-12-10'}];
     }
     if (uri.pathname.endsWith('/rpc/toolmanager_save_production_plan')) {
       let payload = '';
@@ -481,6 +481,37 @@ async function checkMultiweekPlanning(browser) {
   }
 }
 
+async function checkProductionReferences(browser) {
+  const savedOrders = referenceOrders, savedReadings = productionReadings;
+  referenceOrders = [{id:'ob',reference:'ob 16',quantity:400000,delivery_date:'2027-01-01'}];
+  productionReadings = [{id:1,reference:'ob 16',quantity:48000,recorded_at:'2026-12-18T08:00:00Z'}];
+  const {context,page,errors} = await open(browser,'admin');
+  try {
+    await page.locator('.weekly-global-planning').getByText('Préparer les pièces',{exact:true}).click();
+    await page.locator('[data-weekly-toggle-meeting-section="production"]').click();
+    const outputs = page.locator('.weekly-reference-orders .weekly-output');
+    const progress = ref => outputs.getByRole('progressbar',{name:'Production · ' + ref,exact:true});
+    await progress('ob 16').waitFor();
+    assert.equal(await progress('ob 16').getAttribute('value'),'48000');
+    productionReadings.unshift({id:2,reference:'ob16',quantity:72300,recorded_at:'2026-12-23'});
+    await page.evaluate(() => dispatchEvent(new Event('focus')));
+    await outputs.getByText('18,1 %',{exact:true}).waitFor();
+    assert.equal(await progress('ob 16').getAttribute('value'),'72300');
+    assert.equal(await outputs.count(),1);
+    assert.equal(await page.locator('[data-weekly-production-history] tbody tr').count(),2);
+    referenceOrders.push({id:'separate',reference:'OB16',quantity:90000,delivery_date:'2027-01-02'});
+    await page.evaluate(() => dispatchEvent(new Event('focus')));
+    await progress('OB16').waitFor();
+    assert.equal(await progress('OB16').getAttribute('value'),'72300');
+    assert.equal(await progress('ob 16').getAttribute('value'),'48000');
+    assert.deepEqual(errors,[]);
+  } finally {
+    await context.close();
+    referenceOrders = savedOrders;
+    productionReadings = savedReadings;
+  }
+}
+
 async function checkWeeklyExport(browser) {
   const {context,page} = await open(browser,'report',{acceptDownloads:true});
   try {
@@ -696,6 +727,7 @@ async function checkUpdate(page, admin = false) {
     await checkChatFiles(browser);
     await checkWeeklyExport(browser);
     await checkMultiweekPlanning(browser);
+    await checkProductionReferences(browser);
     const desk = await open(browser,'admin',{viewport:{width:1366,height:900}});
     await desk.page.waitForFunction(() => window.MoldCloud.getRole() === 'admin');
     assert(await desk.page.locator('.sidebar').isVisible());

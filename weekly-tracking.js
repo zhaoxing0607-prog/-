@@ -1355,7 +1355,7 @@
     ]).catch(() => { throw new Error(`Production indisponible pour « ${project.name} ». Relancez l’export.`); })
       : [referenceOrdersByProject.get(project.id)?.rows, actualProductionByProject.get(project.id)];
     if (!orders || !readings) throw new Error(`Production indisponible pour « ${project.name} ».`);
-    const latest = latestProductionQuantities(readings);
+    const latest = latestProductionQuantities(readings, orders);
     const reminders = [];
     const pilot = project.pilot?.trim() || 'Pilote production';
     const lead = project.projectLead?.trim() || 'Chef de projet';
@@ -2028,7 +2028,7 @@
     if (!state.rows.length) return title + '<p class="sub">Aucun objectif de production défini.</p>';
     const readings = actualProductionByProject.get(project.id);
     if (!readings) return title + '<p class="sub">Relevés de production indisponibles.</p>';
-    const produced = latestProductionQuantities(readings);
+    const produced = latestProductionQuantities(readings, state.rows);
     const progress = (name, amount, target, order) => {
       const percent = target > 0 ? amount / target * 100 : null;
       const ratio = percent === null ? 'Objectif non défini' :
@@ -2058,10 +2058,19 @@
 
   const productionReferenceKey = value => String(value ?? '').trim().normalize('NFC').toLowerCase();
 
-  function latestProductionQuantities(readings) {
+  function latestProductionQuantities(readings, orders) {
+    // Match "ob16" to "ob 16" only if the project has one unambiguous target.
+    // When two targets differ only by spacing, keep their exact matches separate.
+    const byCompactReference = new Map();
+    for (const order of orders) {
+      const key = productionReferenceKey(order.reference);
+      const compact = key.replace(/\s+/g, '');
+      byCompactReference.set(compact, byCompactReference.has(compact) ? null : key);
+    }
     const latest = new Map();
     for (const reading of readings) {
-      const key = productionReferenceKey(reading.reference);
+      const reference = productionReferenceKey(reading.reference);
+      const key = byCompactReference.get(reference.replace(/\s+/g, '')) ?? reference;
       const time = Date.parse(reading.recordedAt);
       const quantity = Number(reading.quantity);
       if (!key || !Number.isFinite(time) || reading.quantity == null || !Number.isSafeInteger(quantity) || quantity < 0) continue;
