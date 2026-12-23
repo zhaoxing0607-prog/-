@@ -153,7 +153,8 @@
     .weekly-production-table-wrap :is(th,td) {padding:8px 10px}
     .weekly-reading-actions {display:flex;align-items:flex-start;flex-wrap:wrap;gap:8px 12px}
     .weekly-production-inline {display:grid;gap:6px}
-    .weekly-production-inline input {width:100%;min-width:0;padding:5px 7px;border:1px solid #acc6b7;border-radius:6px;font:inherit}
+    .weekly-production-inline :is(input,select) {width:100%;min-width:0;padding:5px 7px;border:1px solid #acc6b7;border-radius:6px;font:inherit}
+    .weekly-form select[name="actualReference"] {min-width:0;max-width:100%}
     .weekly-production-inline-actions {display:flex;gap:6px;flex-wrap:wrap}
     .weekly-production-inline-error {color:#8f2924}
     .weekly-meeting-roles .weekly-fields {grid-template-columns:repeat(auto-fit,minmax(min(195px,100%),1fr));gap:10px}
@@ -2127,7 +2128,7 @@
     const cloud = window.MoldCloud;
     const userId = cloud?.getUserId?.();
     if (!userId || !canEditRequirements(project, false) || !order || button.disabled) return;
-    const activeReading = content.querySelector('.weekly-production-inline input');
+    const activeReading = content.querySelector('.weekly-production-inline :is(input,select)');
     if (activeReading) { activeReading.focus(); return; }
     if (!confirm(`Supprimer la commande « ${order.reference} » ? Les relevés de production seront conservés.`)) return;
     button.disabled = true;
@@ -3386,10 +3387,32 @@
     }
   }
 
+  function readingReferenceControl(projectId, reading) {
+    const orders = referenceOrdersByProject.get(projectId)?.rows;
+    if (!orders) {
+      toast('Références indisponibles. Réessayez après le chargement.');
+      void refreshReferenceOrders(projectId);
+      return '';
+    }
+    const current = reading?.reference || '';
+    if (!orders.length) return `<input name="actualReference" maxlength="120" value="${escape(current)}">`;
+    const references = orders.map(order => order.reference);
+    const selected = reading ? current : references.length === 1 ? references[0] : '';
+    const options = references.map(ref =>
+      `<option value="${escape(ref)}"${ref === selected ? ' selected' : ''}>${escape(ref)}</option>`);
+    // Keep an old reference intact when only the quantity or date is edited.
+    if (reading && !references.includes(current)) {
+      options.unshift(`<option value="${escape(current)}" selected>${escape(current || 'Non renseignée')} · valeur actuelle</option>`);
+    } else if (!selected) {
+      options.unshift('<option value="" selected disabled>Choisir une référence</option>');
+    }
+    return `<select name="actualReference"${reading && !current ? '' : ' required'}>${options.join('')}</select>`;
+  }
+
   function editActualProductionField(card) {
     const project = findProject(selectedId);
     if (!canEditActualProduction(project) || dialog.open || card.querySelector('form')) return;
-    const activeEditor = content.querySelector('.weekly-production-inline input');
+    const activeEditor = content.querySelector('.weekly-production-inline :is(input,select)');
     if (activeEditor) { activeEditor.focus(); return; }
     const reading = actualProductionByProject.get(project.id)?.find(row => String(row.id) === card.dataset.weeklyReadingId);
     if (!reading || reading.id == null) return;
@@ -3404,15 +3427,17 @@
     const original = card.querySelector('[data-weekly-production-value]');
     const form = document.createElement('form');
     form.className = 'weekly-production-inline';
-    form.innerHTML = `<input type="${settings.type}" value="${escape(settings.value)}">
+    const control = settings.field === 'reference' ? readingReferenceControl(project.id, reading)
+      : `<input type="${settings.type}" value="${escape(settings.value)}">`;
+    if (!control) return;
+    form.innerHTML = `${control}
       <div class="weekly-production-inline-actions"><button type="submit" class="secondary">Enregistrer</button><button type="button" class="link-btn">Annuler</button></div>
       <span class="weekly-production-inline-error" role="alert" hidden></span>`;
-    const input = form.querySelector('input');
+    const input = form.querySelector('input,select');
     const submit = form.querySelector('[type=submit]');
     const cancel = form.querySelector('[type=button]');
     input.setAttribute('aria-label', card.dataset.weeklyProductionLabel);
-    input.required = settings.type === 'number' || settings.type === 'date';
-    if (settings.type === 'text') input.maxLength = 120;
+    if (settings.type === 'number' || settings.type === 'date') input.required = true;
     if (settings.type === 'number') { input.min = '0'; input.max = String(Number.MAX_SAFE_INTEGER); input.step = '1'; }
     const close = () => { form.remove(); original.hidden = false; card.focus(); };
     cancel.addEventListener('click', close);
@@ -3459,7 +3484,7 @@
   function productionReadingForm(projectId, readingId) {
     const project = findProject(projectId);
     if (view !== 'reports' || selectedId !== projectId || !canEditActualProduction(project) || dialog.open) return;
-    const activeEditor = content.querySelector('.weekly-production-inline input');
+    const activeEditor = content.querySelector('.weekly-production-inline :is(input,select)');
     if (activeEditor) { activeEditor.focus(); return; }
     const cloud = window.MoldCloud;
     const userId = cloud.getUserId();
@@ -3472,10 +3497,10 @@
       return;
     }
     const initial = reading ? productionDateTime(reading.recordedAt) : {date:productionDateTime(new Date(), false).date, time:''};
-    const references = (referenceOrdersByProject.get(projectId)?.rows || []).map(order => `<option value="${escape(order.reference)}"></option>`).join('');
+    const referenceControl = readingReferenceControl(projectId, reading);
+    if (!referenceControl) return;
     showForm(reading ? 'Modifier le relevé de production' : 'Ajouter un relevé de production', `
-      <label>Référence<input name="actualReference" maxlength="120" value="${escape(reading?.reference)}"${references ? ' list="weekly-production-references"' : ''}></label>
-      ${references ? `<datalist id="weekly-production-references">${references}</datalist>` : ''}
+      <label>Référence${referenceControl}</label>
       <label>Quantité produite (pièces)<input name="actualQuantity" type="number" min="0" max="9007199254740991" step="1" value="${escape(reading?.quantity)}" required></label>
       <label>Date du relevé<input name="actualRecordedAt" type="date" value="${escape(initial.date)}" required></label>
       <label>Heure du relevé (Paris, facultative)<input name="actualTime" type="time" value="${escape(initial.time)}"></label>`, async fields => {
@@ -3528,7 +3553,8 @@
       }
       await refreshActualProduction(projectId).catch(() => {});
     }, {canSubmit: allowed, lockDuringSave:true, success:reading ? 'Relevé modifié' : 'Enregistrement effectué'});
-    dialog.querySelector('form').elements.namedItem(reading ? 'actualQuantity' : 'actualReference')?.focus();
+    const fields = dialog.querySelector('form').elements;
+    fields.namedItem(reading || fields.actualReference.value ? 'actualQuantity' : 'actualReference')?.focus();
   }
 
   function projectForm(project, returnToList = false, weekDate) {
@@ -3822,7 +3848,7 @@
     if (toggleMeetingSection) {
       const section = toggleMeetingSection.closest('[data-weekly-meeting-section]');
       const body = section.querySelector('.weekly-meeting-section-body');
-      const editing = body.querySelector('.weekly-cell-form [data-weekly-field-input], .weekly-production-inline input');
+      const editing = body.querySelector('.weekly-cell-form [data-weekly-field-input], .weekly-production-inline :is(input,select)');
       if (!body.hidden && editing) { editing.focus(); return; }
       body.hidden = !body.hidden;
       if (!body.hidden && toggleMeetingSection.dataset.weeklyToggleMeetingSection === 'actions') {
@@ -3913,7 +3939,7 @@
     }
     const deleteProduction = event.target.closest('[data-weekly-delete-production]');
     if (deleteProduction) {
-      const editor = content.querySelector('.weekly-production-inline input');
+      const editor = content.querySelector('.weekly-production-inline :is(input,select)');
       if (editor) editor.focus();
       else if (project) void deleteActualProductionReading(project, deleteProduction.dataset.weeklyDeleteProduction, deleteProduction);
       return;
