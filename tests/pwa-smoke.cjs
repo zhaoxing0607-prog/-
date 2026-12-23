@@ -1275,16 +1275,16 @@ async function checkUpdate(page, admin = false) {
     assert(positions.every((rect, index) => !index || (rect.x === positions[0].x && rect.y > positions[index-1].y)));
     const comment = problemRow.locator('td[data-weekly-note="comment"]');
     await comment.click();
-    assert.equal(await comment.getAttribute('data-field-label'),'Conclusion');
-    const commentDialog = desk.page.getByRole('dialog',{name:'Modifier · Conclusion'});
-    await commentDialog.getByRole('textbox',{name:'Conclusion'}).fill('Conclusion de recette');
+    assert.equal(await comment.getAttribute('data-field-label'),'Commentaire');
+    const commentDialog = desk.page.getByRole('dialog',{name:'Modifier · Commentaire'});
+    await commentDialog.getByRole('textbox',{name:'Commentaire'}).fill('Conclusion de recette');
     await commentDialog.getByRole('button',{name:'Enregistrer',exact:true}).click();
     await comment.getByText('Dernière modification : 11/12/2026 à 13:00',{exact:true}).waitFor();
     await desk.page.getByText('Synchronisé · Administrateur',{exact:true}).waitFor();
     assert.equal(writes.at(-1).data.weeklyTrackingProjects[0].meetings[0].conclusionUpdatedAt,'2026-12-11T12:00:00.000Z');
     await desk.page.clock.setFixedTime(new Date('2026-12-11T12:45:00Z'));
     await comment.click();
-    await commentDialog.getByRole('textbox',{name:'Conclusion'}).fill('Conclusion modifiée');
+    await commentDialog.getByRole('textbox',{name:'Commentaire'}).fill('Conclusion modifiée');
     await commentDialog.getByRole('button',{name:'Enregistrer',exact:true}).click();
     await comment.getByText('Dernière modification : 11/12/2026 à 13:45',{exact:true}).waitFor();
     const problemToggle = problemRow.locator('[data-weekly-toggle-problem]');
@@ -1294,7 +1294,7 @@ async function checkUpdate(page, admin = false) {
     const editReport = desk.page.getByRole('dialog',{name:'Modifier le problème'});
     const excludedProblemFields = '[name="date"], [name="attendees"], .weekly-attendees, [name="priority"], [name="resolutionDueDate"]';
     assert.equal(await editReport.locator(excludedProblemFields).count(),0);
-    for (const field of ['Description','Analyse','Solution','Conclusion']) {
+    for (const field of ['Description','Analyse','Solution','Commentaire']) {
       assert.equal(await editReport.getByRole('textbox',{name:field,exact:true}).count(),0);
     }
     const editChoice = editReport.getByRole('combobox',{name:'Opération du schéma'});

@@ -21,7 +21,7 @@
   const meetingFields = [
     ['issues', problemTitleLabel], ['operation', 'Opération'], ['description', 'Description'], ['priority', 'Priorité'],
     ['resolutionDueDate', 'Date de résolution prévue'], ['problemState', discussionPointStateLabel], ['analysis', 'Analyse'], ['solutions', 'Solution'],
-    ['comment', 'Conclusion']
+    ['comment', 'Commentaire']
   ];
   const problemEditorFields = meetingFields.filter(([key]) => ['issues', 'operation', 'problemState'].includes(key));
   const priorityOptions = ['Normale', 'Élevée', 'Urgente'];
