@@ -201,7 +201,11 @@
     [data-weekly-action-status="late"] {--status-color:#a34506;--status-bg:#fff5e6}
     [data-weekly-action-status="unfinished"] {--status-color:#b42324;--status-bg:#fff1f1}
     [data-weekly-action-status="postponed"] {--status-color:#7042a0;--status-bg:#f7f3ff}
+    [data-weekly-moved-in], [data-weekly-moved-in] .weekly-action-state {--status-color:#b54b00;--status-bg:#ffe8c7}
     .weekly-action-list > li {min-width:0;padding:10px 12px;border-left:4px solid var(--status-color);border-radius:8px;background:var(--status-bg);overflow-wrap:anywhere}
+    .weekly-action-list > li[data-weekly-moved-out] {border:2px dashed var(--status-color);padding:8px 10px 8px 14px}
+    .weekly-action-list > li[data-weekly-moved-out] [data-weekly-new-deadline] {border-color:var(--status-color);color:var(--status-color);font-weight:800}
+    .weekly-action-period [data-report-again] {color:var(--status-color);font-weight:700;text-decoration:underline;text-underline-offset:3px}
     .weekly-action-list > li:focus {outline:2px solid var(--status-color);outline-offset:2px}
     .weekly-action-period {display:flex;flex-wrap:wrap;gap:5px 8px;margin-top:8px}
     .weekly-action-reason {margin:8px 0 0;padding:7px 10px;border:1px solid #d6dfda;border-radius:6px;background:#fff;color:#1c2935;font-size:15px;line-height:1.45;white-space:pre-line;overflow-wrap:anywhere}
@@ -353,6 +357,7 @@
     .weekly-global-item[data-plan-status="todo"] {background:#e3efff;color:#164e89}
     .weekly-global-item[data-plan-status="late"] {background:#ffe8c7;color:#853900}
     .weekly-global-item[data-plan-status="postponed"] {background:#ede2ff;color:#56338a}
+    .weekly-global-item[data-weekly-moved-in] {background:var(--status-bg);color:#803300;box-shadow:inset 4px 0 #e67712}
     .weekly-global-item[data-plan-status="unfinished"] {background:#b42324;color:#fff}
     .weekly-global-item[data-plan-status="moved-out"] {background:#f4efff;color:#56338a;outline:1px dashed #8461b5;outline-offset:-1px}
     .weekly-global-item .plan-transfer {font-size:11px;font-weight:700;line-height:1.4}
@@ -610,8 +615,10 @@
   function actionDueWeek(action) {
     return validActionWeek(action.postponedToWeek) || validActionWeek(action.targetWeek);
   }
-  function actionPlanningWeeks(action, due = actionDueWeek(action)) {
-    const start = validActionWeek(action.startWeek);
+  function actionPlanningWeeks(action, due = actionDueWeek(action), includeTransfers = false) {
+    // Include displaced weeks for display, not in exports of actions without a start.
+    const start = validActionWeek(action.startWeek) ||
+      (includeTransfers && action.postponedToWeek && isActionPending(action) && validActionWeek(action.targetWeek));
     if (!start || !due || start >= due) return [due];
     const weeks = [];
     const firstYear = Number(start.slice(0, 4));
@@ -623,6 +630,15 @@
       for (let n = first; n <= last; n++) weeks.push(`${year}-W${String(n).padStart(2, '0')}`);
     }
     return weeks;
+  }
+  const isTransferWeek = (week, original, due) => Boolean(original && week >= original && week < due);
+  const isTransferDestination = (week, original, due) => Boolean(original && original < due && week === due);
+  function planningSlot(item, week) {
+    const original = item.action.postponedToWeek && validActionWeek(item.action.targetWeek);
+    if (isTransferWeek(week, original, item.week) && (week === original || isActionPending(item.action))) {
+      return {...item, week, movedTo:item.week};
+    }
+    return {...item, week, movedFrom:isTransferDestination(week, original, item.week) ? original : ''};
   }
   function completedActionWeek(action, dueWeek) {
     const {date} = productionDateTime(action.completedAt, false);
@@ -921,11 +937,12 @@
     const pending = items.filter(item => item.action && isActionPending(item.action) && (!current || item.actors.has(current)));
     const group = (title, week, status) => {
       // Last week's carry-over list only includes actions that actually fell due.
-      const actions = pending.filter(item => week === thisWeek ? item.plannedWeeks.includes(week) : item.week === week);
-      const label = `${actions.length} action${actions.length === 1 ? '' : 's'} ${status}`;
+      const actions = pending.filter(item => week === thisWeek ? item.plannedWeeks.includes(week) : item.week === week)
+        .map(item => planningSlot(item, week));
+      const label = planningCount(actions, 'action', status);
       return `<div class="weekly-dashboard-action-group" data-week="${week}">
         <h5>${title} <span class="sub">· ${week}</span></h5>
-        ${actions.length ? `<details class="weekly-timeline-marker" data-pending${expandedDashboardWeeks.has(week) ? ' open' : ''}><summary>${label}</summary>${globalPlanningItemList(actions.map(item => ({...item, week})))}</details>` : `<p class="sub">${label}</p>`}
+        ${actions.length ? `<details class="weekly-timeline-marker" data-pending${expandedDashboardWeeks.has(week) ? ' open' : ''}><summary>${label}</summary>${globalPlanningItemList(actions)}</details>` : `<p class="sub">${label}</p>`}
       </div>`;
     };
     const options = [...people].sort((a, b) => a[1].localeCompare(b[1], 'fr')).map(([key, name]) =>
@@ -958,7 +975,7 @@
           }
           const week = actionDueWeek(action);
           items.push({type: 'actions', project, problem, action, meetingId:meeting.id, actionIndex,
-            week, plannedWeeks:actionPlanningWeeks(action, week), actors: actionActorKeys});
+            week, plannedWeeks:actionPlanningWeeks(action, week, true), actors: actionActorKeys});
           actionIndex++;
         }
         const date = problem?.resolutionDueDate;
@@ -1022,7 +1039,7 @@
           movedFrom && status === 'postponed' ? '' : planningStatusLabels[status]].filter(Boolean).join(' · ')
         : `${project.name} · ${done ? 'Résolu' : overdue ? 'En retard' : 'Résolution prévue'}`;
       const comment = action ? '' : String(problem.comment ?? '').trim();
-      const target = action ? `data-plan-status="${status}" ${planningActionTarget(meetingId, actionIndex, movedTo || week)}` : 'data-resolution';
+      const target = action ? `data-plan-status="${status}"${movedFrom && status === 'postponed' ? ' data-weekly-moved-in' : ''} ${planningActionTarget(meetingId, actionIndex, week)}` : 'data-resolution';
       return `<li><button type="button" class="weekly-global-item" data-weekly-from-dashboard="${escape(project.id)}" ${target}${done ? ' data-done' : ''}${overdue ? ' data-overdue' : ''}${comment ? ` data-weekly-problem-comment="${escape(comment)}"` : ''}>${transfer ? `<span class="plan-transfer">${escape(transfer)}</span>` : ''}<strong>${escape(title)}</strong><small>${escape(note)}</small></button></li>`;
     }).join('')}</ul>`;
   }
@@ -1070,10 +1087,10 @@
     return weeks;
   }
 
-  function planningCount(items, label = 'action') {
+  function planningCount(items, label = 'action', suffix = '') {
     const moved = items.filter(item => item.movedTo).length;
     const active = items.length - moved;
-    return `${active} ${label}${active > 1 ? 's' : ''}` + (moved ? ` · ${moved} report${moved > 1 ? 's' : ''}` : '');
+    return `${active} ${label}${active > 1 ? 's' : ''}${suffix ? ' ' + suffix : ''}` + (moved ? ` · ${moved} report${moved > 1 ? 's' : ''}` : '');
   }
 
   function globalPlanningMonth(year, month, currentWeek, weeks, heading, nearby) {
@@ -1112,7 +1129,7 @@
 
   function dashboardPlanningData(day) {
     const {items: entries, people} = globalPlanningItems();
-    // Expand only for display. A transfer marker replaces the original deadline's card.
+    // Show one card per week, including a marker for any displaced deadline.
     const items = [];
     for (const item of entries) {
       if (!item.action) {
@@ -1120,12 +1137,10 @@
         continue;
       }
       const original = item.action.postponedToWeek && validActionWeek(item.action.targetWeek);
-      const moved = original && original < item.week;
-      for (const week of item.plannedWeeks) {
-        if (moved && week === original) continue;
-        items.push({...item, week, movedFrom:moved && week === item.week ? original : ''});
+      for (const week of item.plannedWeeks) items.push(planningSlot(item, week));
+      if (original && original < item.week && !item.plannedWeeks.includes(original)) {
+        items.push(planningSlot(item, original));
       }
-      if (moved) items.push({...item, week:original, movedTo:item.week});
     }
     for (const item of blockedPlanningSubjects(people, day)) items.push(item);
     const {actor: selectedActor, perimeter = '', type = 'actions'} = dashboardPlanningFilters;
@@ -1201,7 +1216,7 @@
       const groups = new Map();
       for (const item of items) {
         const {project, action, week, actors} = item;
-        if (!action || (week ? !item.plannedWeeks.some(w => weeks.includes(w)) : !form.has('unscheduled'))) continue;
+        if (!action || (week ? !actionPlanningWeeks(action, week).some(w => weeks.includes(w)) : !form.has('unscheduled'))) continue;
         const zone = perimeters.has(project.perimeter) ? project.perimeter : 'unclassified';
         if (scope && zone !== scope) continue;
         const status = planningStatus(action);
@@ -1306,7 +1321,8 @@
     if (isAction) {
       const action = meetingActions(meeting)[actionIndex].action;
       const week = link.dataset.planActionWeek;
-      meetingActionFilters.week = week && actionPlanningWeeks(action).includes(week) ? week : actionDueWeek(action) || 'unscheduled';
+      const due = actionDueWeek(action);
+      meetingActionFilters.week = week && actionPlanningWeeks(action, due, true).includes(week) ? week : due || 'unscheduled';
       expandedWeeklySections.add(weeklySectionKey(meeting.id, 'actions'));
     }
     selectedWeek = '';
@@ -2214,8 +2230,11 @@
       const title = escape(problem.issues || 'Problème');
       return `<button type="button" class="weekly-timeline-problem-link" data-weekly-jump-problem="${problemIndexes.get(problem)}">${title}</button>`;
     };
-    const taskList = tasks => `<ul class="weekly-timeline-tasks">${tasks.map(([action, problem]) =>
-      `<li>${escape(action.text || 'Action à préciser')}${problem?.issues ? ` <span class="sub">· ${problemLink(problem)}${doneBadge(problem)}</span>` : ''}${action.startWeek ? ` <span class="sub">Début prévu : ${escape(action.startWeek)}</span>` : ''} ${actionState(planningStatus(action))}</li>`).join('')}</ul>`;
+    const taskList = (tasks, week) => `<ul class="weekly-timeline-tasks">${tasks.map(([action, problem]) => {
+      const status = planningStatus(action);
+      const incoming = status === 'postponed' && isTransferDestination(week, validActionWeek(action.targetWeek), actionDueWeek(action));
+      return `<li${incoming ? ' data-weekly-moved-in' : ''}>${escape(action.text || 'Action à préciser')}${problem?.issues ? ` <span class="sub">· ${problemLink(problem)}${doneBadge(problem)}</span>` : ''}${action.startWeek ? ` <span class="sub">Début prévu : ${escape(action.startWeek)}</span>` : ''} ${actionState(status)}</li>`;
+    }).join('')}</ul>`;
     const deadlineRow = byWeek.size ? `<tr><th scope="row">Livraisons</th>${orderedWeeks.map(week =>
       `<td${currentColumn(week)}>
         ${(byWeek.get(week) || []).map(order => `<div class="weekly-production-deadline-marker" data-delivery><span>Livraison · ${escape(order.reference)}</span><time datetime="${escape(order.delivery_date)}">${escape(shortDate(order.delivery_date))}</time></div>`).join('')}</td>`).join('')}</tr>` : '';
@@ -2228,7 +2247,7 @@
         const pending = tasks.filter(([action]) => isActionPending(action)).length;
         const failed = tasks.filter(([action]) => action.notCompleted === true && action.completed !== true).length;
         const status = [failed ? `${failed} non réalisée${failed === 1 ? '' : 's'}` : '', pending ? `${pending} à faire` : ''].filter(Boolean).join(' · ') || '✓ Terminées';
-        return `<td${currentColumn(week)}><details class="weekly-timeline-marker"${pending ? ' data-pending' : ''}${failed ? ' data-failed' : ''}><summary aria-label="${escape(`${actor} · ${week} · ${tasks.length} action(s) · ${status}`)}">${tasks.length} action${tasks.length > 1 ? 's' : ''} · ${status}</summary>${taskList(tasks)}</details></td>`;
+        return `<td${currentColumn(week)}><details class="weekly-timeline-marker"${pending ? ' data-pending' : ''}${failed ? ' data-failed' : ''}><summary aria-label="${escape(`${actor} · ${week} · ${tasks.length} action(s) · ${status}`)}">${tasks.length} action${tasks.length > 1 ? 's' : ''} · ${status}</summary>${taskList(tasks, week)}</details></td>`;
       }).join('')}</tr>`).join('')}</tbody></table></div>` : '';
     return `${timeline}${!weeks.size ? '<p class="sub">Aucune action enregistrée.</p>' : ''}
       ${unplanned ? `<details class="weekly-timeline-unplanned"><summary>Actions non planifiées</summary>${[...unplanned].map(([actor, tasks]) => `<div><strong>${escape(actor)}</strong>${taskList(tasks)}</div>`).join('')}</details>` : ''}`;
@@ -2774,9 +2793,12 @@
     let visible = 0;
     const items = actions.map(({action, problem}, index) => {
       const week = actionDueWeek(action);
-      const plannedWeeks = actionPlanningWeeks(action, week).map(w => w || 'unscheduled');
+      const plannedWeeks = actionPlanningWeeks(action, week, true).map(w => w || 'unscheduled');
       for (const planned of plannedWeeks) weeks.add(planned);
       const status = planningStatus(action);
+      const original = status === 'postponed' ? validActionWeek(action.targetWeek) : '';
+      const moved = isTransferWeek(meetingActionFilters.week, original, week);
+      const incoming = isTransferDestination(meetingActionFilters.week, original, week);
       const matches = matchesActionFilters(plannedWeeks, status);
       if (matches) visible++;
       const assigned = actionActors(action).map(name => {
@@ -2785,10 +2807,11 @@
       });
       const comment = action.comment?.trim() || actionCommentPhotos(action).length;
       const mine = assignedMember(project, action);
-      return `<li value="${index + 1}" data-weekly-action-week="${escape(week)}" data-weekly-action-weeks="${plannedWeeks.join(' ')}" data-weekly-action-status="${status}"${matches ? '' : ' hidden'}><div class="weekly-action-line"><div>${actionState(status)}<strong>${escape(action.text || 'Action à préciser')}</strong><span class="sub weekly-actor-role">Acteurs : ${escape(assigned.join(', ') || 'Non attribué')}</span>
+      return `<li value="${index + 1}" data-weekly-action-week="${escape(week)}" data-weekly-action-weeks="${plannedWeeks.join(' ')}" data-weekly-action-status="${status}" data-weekly-report-from="${original}"${moved ? ' data-weekly-moved-out' : ''}${incoming ? ' data-weekly-moved-in' : ''}${matches ? '' : ' hidden'}><div class="weekly-action-line"><div>${actionState(status)}<strong>${escape(action.text || 'Action à préciser')}</strong><span class="sub weekly-actor-role">Acteurs : ${escape(assigned.join(', ') || 'Non attribué')}</span>
         <span class="sub">Point de discussion : ${problem ? `<button type="button" class="weekly-timeline-problem-link" data-weekly-jump-problem="${problems.indexOf(problem)}">${escape(problem.issues || 'Sans intitulé')}</button>` : 'Non associé'}</span>
         <div class="weekly-action-period"><span class="weekly-action-week"${action.startWeek ? '' : ' data-unset'}>Début prévu : ${escape(action.startWeek || 'Non défini')}</span><span class="weekly-action-week"${action.targetWeek ? '' : ' data-unset'}>Fin prévue : ${escape(action.targetWeek || 'Non définie')}</span>
-          ${action.postponedToWeek ? `<span class="weekly-action-week">Décalée à : ${escape(action.postponedToWeek)}</span>` : ''}</div>
+          ${action.postponedToWeek ? `<span class="weekly-action-week" data-weekly-new-deadline>Décalée à : ${escape(action.postponedToWeek)}</span>` : ''}
+          ${action.postponedToWeek && isActionPending(action) && (editable || mine) ? `<button type="button" class="link-btn" data-report-again="${index}">Reporter à nouveau</button>` : ''}</div>
         ${action.delayReason ? `<p class="weekly-action-reason"><b>Motif :</b> ${escape(action.delayReason)}</p>` : ''}</div>
         ${comment || editable || mine ? `<div class="weekly-action-side"><div class="weekly-action-comment">${actionCommentMarkup(action, index, editable)}</div>
           ${mine ? `<button type="button" class="relation-link weekly-problem-edit" data-weekly-progress="${index}">État et commentaire</button>` : ''}
@@ -2926,7 +2949,7 @@
     const checkbox = (name, checked = false) => checklistOption('actor', name, name, checked);
     const title = selected ? 'Modifier l’action' : 'Ajouter une action';
     const status = initial.completed === true ? 'done' : initial.notCompleted === true ? 'failed'
-      : initial.delayed === true || isActionLate(initial) ? 'delayed' : 'pending';
+      : initial.postponedToWeek || initial.delayed === true || isActionLate(initial) ? 'delayed' : 'pending';
     const showDelayFields = status === 'delayed';
 
     showForm(title, `<div class="weekly-action-editor">
@@ -3921,6 +3944,18 @@
       if (project) editProjectConclusion(project);
       return;
     }
+    const reportAgain = event.target.closest('[data-report-again]');
+    if (reportAgain && project && !dialog.open) {
+      const editor = content.querySelector('.weekly-cell-form [data-weekly-field-input]');
+      if (editor) { editor.focus(); return; }
+      const meeting = meetingFor(project);
+      const index = Number(reportAgain.dataset.reportAgain);
+      if (!meeting || pendingPhotoUploads.has(meeting.id)) return;
+      if (canEdit()) editMeetingAction(project, meeting, index);
+      else memberProgress(project, index);
+      dialog.querySelector('[name=actionPostponement], [name=reportWeek]')?.focus();
+      return;
+    }
     const progressButton = event.target.closest('[data-weekly-progress]');
     if (progressButton && project) {
       memberProgress(project, Number(progressButton.dataset.weeklyProgress));
@@ -4135,6 +4170,10 @@
       let visible = 0;
       for (const row of list.children) {
         row.hidden = !matchesActionFilters(row.dataset.weeklyActionWeeks.split(' '), row.dataset.weeklyActionStatus);
+        row.toggleAttribute('data-weekly-moved-out', isTransferWeek(meetingActionFilters.week,
+          row.dataset.weeklyReportFrom, row.dataset.weeklyActionWeek));
+        row.toggleAttribute('data-weekly-moved-in', isTransferDestination(meetingActionFilters.week,
+          row.dataset.weeklyReportFrom, row.dataset.weeklyActionWeek));
         if (!row.hidden) visible++;
       }
       list.hidden = !visible;

@@ -481,6 +481,66 @@ async function checkMultiweekPlanning(browser) {
   }
 }
 
+async function checkRepeatedPostponement(browser) {
+  const actions = fixture.weeklyTrackingProjects[0].meetings[0].actions;
+  const text = 'Identifier les dimensions ST22';
+  actions.push({text,actor:'Test Mobile',startWeek:'2026-W51',targetWeek:'2026-W51',postponedToWeek:'2026-W52',delayReason:'Plans à corriger'});
+  const {context,page,errors} = await open(browser,'admin',{},'2026-12-22T12:00:00Z');
+  try {
+    const card = week => page.locator('.weekly-global-planning #plan-' + week + ' button').filter({hasText:text});
+    const row = page.locator('.weekly-action-list > li').filter({hasText:text});
+    const dashed = () => row.evaluate(el => getComputedStyle(el).borderTopStyle === 'dashed');
+    const background = locator => locator.evaluate(el => getComputedStyle(el).backgroundColor);
+    const orange = 'rgb(255, 232, 199)';
+    const badge = row.locator('.weekly-action-state');
+    const week = page.locator('[data-weekly-action-filter=week]');
+    assert.equal(await background(card('2026-W52')),orange);
+    await card('2026-W52').click();
+    assert(!await dashed());
+    assert.equal(await background(row),orange);
+    await row.getByRole('button',{name:'Reporter à nouveau'}).click();
+    const editor = page.getByRole('dialog',{name:'Modifier l’action'});
+    const target = editor.getByRole('combobox',{name:'Décaler à la semaine'});
+    assert.equal(await target.inputValue(),'2026-W52');
+    assert(await target.evaluate(el => document.activeElement === el));
+    await target.selectOption('2026-W53');
+    await editor.getByRole('button',{name:'Enregistrer'}).click();
+    await row.getByText('Décalée à : 2026-W53').waitFor();
+    assert.equal(await week.inputValue(),'2026-W52');
+    assert(await dashed());
+    assert.equal(await background(badge),'rgb(112, 66, 160)');
+    await row.getByText('Motif : Plans à corriger').waitFor();
+    await week.selectOption('2026-W53');
+    assert(!await dashed());
+    assert.equal(await background(row),orange);
+    assert.equal(await background(badge),'rgb(181, 75, 0)');
+    assert.equal(await badge.innerText(),'Reportée');
+    await week.selectOption('2026-W51');
+    assert(await dashed());
+    assert.equal(await background(badge),'rgb(112, 66, 160)');
+    await week.selectOption('');
+    assert(!await dashed());
+    await page.getByText('Synchronisé · Administrateur',{exact:true}).waitFor();
+    await page.locator('#nav [data-view="dashboard"]').click();
+    for (const w of ['2026-W51','2026-W52']) {
+      assert.equal(await card(w).count(),1);
+      assert.equal(await card(w).getAttribute('data-plan-status'),'moved-out');
+      assert.equal(await card(w).evaluate(el => getComputedStyle(el).outlineStyle),'dashed');
+      assert.equal(await card(w).locator('.plan-transfer').innerText(),'Reportée vers 2026-W53');
+    }
+    assert.equal(await card('2026-W53').getAttribute('data-plan-status'),'postponed');
+    assert.equal(await background(card('2026-W53')),orange);
+    assert.equal(await card('2026-W53').locator('.plan-transfer').innerText(),'Reportée depuis 2026-W51');
+    await card('2026-W52').click();
+    assert.equal(await week.inputValue(),'2026-W52');
+    assert(await dashed());
+    assert.deepEqual(errors,[]);
+  } finally {
+    actions.pop();
+    await context.close();
+  }
+}
+
 async function checkProductionReferences(browser) {
   const savedOrders = referenceOrders, savedReadings = productionReadings;
   referenceOrders = [{id:'ob',reference:'ob 16',quantity:400000,delivery_date:'2027-01-01'}];
@@ -736,6 +796,7 @@ async function checkUpdate(page, admin = false) {
     await checkChatFiles(browser);
     await checkWeeklyExport(browser);
     await checkMultiweekPlanning(browser);
+    await checkRepeatedPostponement(browser);
     await checkProductionReferences(browser);
     const desk = await open(browser,'admin',{viewport:{width:1366,height:900}});
     await desk.page.waitForFunction(() => window.MoldCloud.getRole() === 'admin');
@@ -1933,8 +1994,14 @@ async function checkUpdate(page, admin = false) {
     await memberWeek.selectOption('2026-W51');
     await progressDialog.locator('[name=reason]').fill('Pièce manquante');
     await progressDialog.getByRole('button',{name:'Enregistrer'}).click();
-    await android.page.locator('[data-weekly-progress="0"]').click();
+    await mobileActionWeek.selectOption('2026-W49');
+    await android.page.locator('[data-weekly-moved-out] [data-report-again="0"]').click();
     assert.equal(await memberWeek.inputValue(),'2026-W51');
+    await memberWeek.selectOption('2026-W52');
+    await progressDialog.getByRole('button',{name:'Enregistrer'}).click();
+    await mobileActionWeek.selectOption('');
+    await android.page.locator('[data-weekly-progress="0"]').click();
+    assert.equal(await memberWeek.inputValue(),'2026-W52');
     await progressDialog.locator('[name=done]').selectOption('failed');
     assert(await memberWeek.isHidden());
     await progressDialog.getByRole('button',{name:'Enregistrer'}).click();
