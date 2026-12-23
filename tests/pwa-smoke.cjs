@@ -317,7 +317,7 @@ const server = http.createServer(async (req, res) => {
   catch { res.writeHead(404); res.end(); }
 });
 
-async function open(browser, role, options = {}) {
+async function open(browser, role, options = {}, now = '2026-12-04T12:00:00Z') {
   const context = await browser.newContext(options);
   await context.route('**/*', route => route.request().url().startsWith(origin + '/') ? route.continue() : route.abort());
   await context.addInitScript(token => {
@@ -327,7 +327,7 @@ async function open(browser, role, options = {}) {
     }
   }, role);
   const page = await context.newPage();
-  await page.clock.setFixedTime(new Date('2026-12-04T12:00:00Z'));
+  await page.clock.setFixedTime(new Date(now));
   page.setDefaultTimeout(7500);
   const errors = [];
   page.on('pageerror', error => errors.push(error.message));
@@ -434,6 +434,50 @@ async function checkChatFiles(browser) {
       }
       assert.deepEqual(errors,[]);
     } finally { await context.close(); }
+  }
+}
+
+async function checkMultiweekPlanning(browser) {
+  const actions = fixture.weeklyTrackingProjects[0].meetings[0].actions;
+  const text = 'Identifier la forme de couteaux';
+  actions.push({text,actor:'Test Mobile',startWeek:'2026-W51',targetWeek:'2027-W03'});
+  const {context,page,errors} = await open(browser,'admin',{},'2026-12-22T12:00:00Z');
+  try {
+    const plan = page.locator('.weekly-global-planning');
+    await plan.locator('#plan-2026-W52').getByText(text).waitFor();
+    const weeks = ['2026-W51','2026-W52','2026-W53','2027-W01','2027-W02','2027-W03'];
+    const cards = () => plan.getByText(text,{exact:true}).evaluateAll(nodes =>
+      nodes.map(node => node.closest('[id^="plan-"]').id.slice(5)));
+    assert.deepEqual(await cards(),weeks.slice(0,3));
+    const personal = page.locator('.weekly-dashboard-action-group');
+    assert.equal(await personal.getByText(text).count(),1);
+    assert.equal(await page.locator('.weekly-dashboard-action-group[data-week="2026-W52"]').getByText(text).count(),1);
+    await page.evaluate(() => { window.WeeklyReportPdf.download = report => { window.schedule = report.schedule; }; });
+    await plan.locator('[data-export-planning]').click();
+    await page.getByText('Télécharger le PDF',{exact:true}).click();
+    const rows = await page.evaluate(() => window.schedule.flatMap(group => group.rows));
+    assert.deepEqual(rows.filter(row => row.text === text).map(row => row.week),['2027-W03']);
+    await plan.locator('[data-weekly-global-filter=month]').selectOption('');
+    assert.deepEqual(await cards(),weeks.slice(0,3));
+    await plan.locator('[data-weekly-global-filter=year]').selectOption('2027');
+    assert.deepEqual(await cards(),weeks.slice(3));
+    assert.match(await plan.locator('[data-month="0"] summary').innerText(),/1 action$/);
+    await plan.locator('[data-weekly-global-filter=month]').selectOption('nearby');
+    await plan.locator('#plan-2026-W52').getByText(text).click();
+    const filter = page.locator('[data-weekly-action-filter=week]');
+    const row = page.locator('.weekly-action-list > li').filter({hasText:text});
+    assert.equal(await filter.inputValue(),'2026-W52');
+    assert(await row.evaluate(node => node === document.activeElement));
+    await filter.selectOption('2026-W50');
+    assert(await row.isHidden());
+    for (const week of weeks) {
+      await filter.selectOption(week);
+      assert(await row.isVisible());
+    }
+    assert.deepEqual(errors,[]);
+  } finally {
+    actions.pop();
+    await context.close();
   }
 }
 
@@ -651,6 +695,7 @@ async function checkUpdate(page, admin = false) {
   try {
     await checkChatFiles(browser);
     await checkWeeklyExport(browser);
+    await checkMultiweekPlanning(browser);
     const desk = await open(browser,'admin',{viewport:{width:1366,height:900}});
     await desk.page.waitForFunction(() => window.MoldCloud.getRole() === 'admin');
     assert(await desk.page.locator('.sidebar').isVisible());
@@ -1239,6 +1284,21 @@ async function checkUpdate(page, admin = false) {
     assert(await timeline.isHidden());
     const filterWeek = actionSection.getByRole('combobox',{name:'Semaine',exact:true});
     const filterStatus = actionSection.getByRole('combobox',{name:'État',exact:true});
+    const statusColors = new Set();
+    const checkStatusBadge = async (row, label) => {
+      const badge = row.locator('.weekly-action-state');
+      assert.equal(await badge.innerText(),label);
+      const color = await badge.evaluate(node => {
+        const row = node.closest('li');
+        const bg = getComputedStyle(node).backgroundColor;
+        if (!node.querySelector('svg') || !node.nextElementSibling.matches('strong') ||
+            getComputedStyle(row).borderLeftColor !== bg) return null;
+        return bg;
+      });
+      assert(color && color !== 'rgba(0, 0, 0, 0)');
+      statusColors.add(color);
+    };
+    await checkStatusBadge(actionList.locator('li:visible').first(),'À faire');
     assert.equal(await filterWeek.inputValue(),'2026-W50');
     assert.equal(await filterWeek.locator('option[value="2026-W50"]').textContent(),'2026-W50 · Cette semaine');
     assert.equal(await filterWeek.locator('option[value="2026-W51"]').textContent(),'2026-W51');
@@ -1326,6 +1386,8 @@ async function checkUpdate(page, admin = false) {
     await inlineComment.getByRole('img',{name:'controle.png',exact:true}).waitFor();
     const lateAction = actionList.locator(':scope > li').filter({hasText:'Rattraper le contrôle'});
     await lateAction.getByText('Action retardée',{exact:true}).waitFor();
+    await checkStatusBadge(lateAction,'Action retardée');
+    await checkStatusBadge(firstAction,'Terminée');
     assert.equal(await firstAction.getByText('Action retardée',{exact:true}).count(),0);
     await lateAction.getByRole('button',{name:'Modifier',exact:true}).click();
     const postpone = editActions.getByRole('combobox',{name:'Décaler à la semaine'});
@@ -1340,7 +1402,17 @@ async function checkUpdate(page, admin = false) {
     await lateAction.getByText('Décalée à : 2026-W50',{exact:true}).waitFor();
     await lateAction.getByText('Fin prévue : 2026-W48',{exact:true}).waitFor();
     await lateAction.getByText('Motif : Pièces indisponibles.',{exact:true}).waitFor();
+    assert(await lateAction.locator('.weekly-action-reason').evaluate(reason => {
+      const style = getComputedStyle(reason);
+      return parseFloat(style.fontSize) >= 15 && style.overflowWrap === 'anywhere' &&
+        Number(getComputedStyle(reason.querySelector('b')).fontWeight) >= 700;
+    }));
     assert.equal(await lateAction.getByText('Action retardée',{exact:true}).count(),0);
+    await filterStatus.selectOption({label:'Reportée'});
+    await checkStatusBadge(lateAction,'Reportée');
+    await filterStatus.selectOption({label:'Retardée'});
+    assert(await lateAction.isHidden());
+    await filterStatus.selectOption('');
     await lateAction.getByRole('button',{name:'Modifier',exact:true}).click();
     assert.equal(await progress.inputValue(),'delayed');
     await progress.selectOption('pending');
@@ -1364,6 +1436,8 @@ async function checkUpdate(page, admin = false) {
     await editActions.getByRole('combobox',{name:'État de l’action'}).selectOption('failed');
     await editActions.getByRole('button',{name:'Enregistrer',exact:true}).click();
     await lateAction.getByText('Non réalisée',{exact:true}).waitFor();
+    await checkStatusBadge(lateAction,'Non réalisée');
+    assert.equal(statusColors.size,5);
     await desk.page.getByText('Synchronisé · Administrateur',{exact:true}).waitFor();
     const failedAction = writes.at(-1).data.weeklyTrackingProjects[0].meetings[0].actions.find(action=>action.text==='Rattraper le contrôle');
     assert.equal(failedAction.notCompleted,true);
@@ -1678,6 +1752,9 @@ async function checkUpdate(page, admin = false) {
         assert(await mobileActions.getByText('Essai terminé',{exact:true}).isVisible());
         assert(await mobileActions.getByText('Vérifier le montage',{exact:true}).isHidden());
         await mobileStatus.selectOption('');
+        assert(await mobileActions.locator('.weekly-action-list').evaluate(list =>
+          [...list.querySelectorAll('.weekly-action-state')].every(badge =>
+            badge.getBoundingClientRect().right <= list.getBoundingClientRect().right + 1)));
         await p.locator('.weekly-timeline-marker summary[aria-label*="Test Mobile · 2026-W49"]').click();
         await p.locator('.weekly-timeline-tasks').getByText(/Vérifier le montage/).waitFor();
         await p.locator('.weekly-timeline-tasks:visible [data-weekly-jump-problem]').first().click();

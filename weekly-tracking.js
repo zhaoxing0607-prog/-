@@ -191,14 +191,20 @@
     .weekly-action-filters select {min-height:44px;min-width:0;max-width:100%}
     .weekly-action-filters select[data-weekly-current-selection] {border-color:#155740;background:#dcefe4;color:#11452f;font-weight:800}
     [data-weekly-action-filter-result] {margin:0 0 6px}
-    .weekly-action-list {display:grid;gap:8px;margin:0 0 8px;padding-left:18px;min-width:150px}
+    .weekly-action-list {display:grid;gap:8px;margin:0 0 8px;padding-left:24px;min-width:150px}
     .weekly-action-list[hidden],.weekly-action-list > li[hidden] {display:none}
-    .weekly-action-list li::marker {font-weight:700;color:#155740}
+    .weekly-action-list > li::marker {font-weight:700;color:#45574f}
     .weekly-action-list .weekly-actor-role {white-space:normal}
-    .weekly-action-list > li {padding:8px 0;border-bottom:1px solid #dce7e0;overflow-wrap:anywhere}
-    .weekly-action-list > li:last-child {border-bottom:0}
-    .weekly-action-list > li:focus {outline:2px solid #197354;outline-offset:3px;border-radius:6px;background:#e6f6ed}
-    .weekly-action-period {display:flex;flex-wrap:wrap;gap:6px 12px;margin:6px 0}
+    [data-weekly-action-status="done"] {--status-color:#126644;--status-bg:#f1faf5}
+    [data-weekly-action-status="todo"] {--status-color:#1b589b;--status-bg:#f1f7ff}
+    [data-weekly-action-status="late"] {--status-color:#a34506;--status-bg:#fff5e6}
+    [data-weekly-action-status="unfinished"] {--status-color:#b42324;--status-bg:#fff1f1}
+    [data-weekly-action-status="postponed"] {--status-color:#7042a0;--status-bg:#f7f3ff}
+    .weekly-action-list > li {min-width:0;padding:10px 12px;border-left:4px solid var(--status-color);border-radius:8px;background:var(--status-bg);overflow-wrap:anywhere}
+    .weekly-action-list > li:focus {outline:2px solid var(--status-color);outline-offset:2px}
+    .weekly-action-period {display:flex;flex-wrap:wrap;gap:5px 8px;margin-top:8px}
+    .weekly-action-reason {margin:8px 0 0;padding:7px 10px;border:1px solid #d6dfda;border-radius:6px;background:#fff;color:#1c2935;font-size:15px;line-height:1.45;white-space:pre-line;overflow-wrap:anywhere}
+    .weekly-action-reason b {color:var(--status-color);font-weight:800;white-space:nowrap}
     .weekly-action-period-fields {display:grid;grid-template-columns:repeat(auto-fit,minmax(min(150px,100%),1fr));gap:8px 12px}
     .weekly-action-line {display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,260px),1fr));gap:8px 18px}
     .weekly-action-side {display:flex;align-items:flex-start;justify-content:space-between;flex-wrap:wrap;gap:8px 12px;min-width:0}
@@ -215,13 +221,11 @@
     .weekly-action-comment .weekly-cell-form textarea {min-height:80px;border:1px solid #b5cfc2;border-radius:8px}
     .weekly-action-comment .weekly-cell-form .sub {margin:0}
     .weekly-action-comment .weekly-error {margin:0;color:#9b352e}
-    .weekly-action-week {display:table;max-width:100%;margin-top:5px;padding:4px 8px;border:1px solid #a9ccba;border-radius:8px;background:#e1f1e8;color:#11452f;font-weight:700;line-height:1.35;white-space:normal}
-    .weekly-action-week[data-unset] {border-color:#d6dfda;background:#f1f4f2;color:#43554c}
-    .weekly-action-state {display:inline-block;margin:4px 0 0;padding:2px 6px;border-radius:6px;background:#fde7e5;color:#8f2924;font-size:11px;font-weight:700;white-space:nowrap}
-    .weekly-action-state[data-completed] {background:#dcefe4;color:#165636}
-    .weekly-action-state[data-action-tone="late"] {background:#b9372d;color:white}
-    .weekly-action-state[data-action-tone="failed"] {background:#a91f1f;color:#fff;font-weight:800}
-    .weekly-action-state[data-action-tone="postponed"] {background:#fff0d9;color:#78420c}
+    .weekly-action-week {max-width:100%;padding:3px 7px;border:1px solid #d6dfda;border-radius:6px;background:#fff;color:#34453e;font-size:13px;font-weight:600;line-height:1.35;white-space:normal}
+    .weekly-action-week[data-unset] {background:transparent;color:#53645c;font-weight:400}
+    .weekly-action-state {display:inline-flex;align-items:center;gap:5px;padding:4px 9px;border-radius:6px;background:var(--status-color);color:#fff;font-size:13px;font-weight:700;line-height:1.3;white-space:nowrap;vertical-align:middle}
+    .weekly-action-line .weekly-action-state {margin-right:8px}
+    .weekly-action-line strong {vertical-align:middle}
     .weekly-action-editor,.weekly-action-editor fieldset {display:grid;gap:8px}
     .weekly-action-editor fieldset {border:1px solid #d9e5de;border-radius:8px;padding:10px;min-width:0}
     .weekly-action-editor fieldset[hidden] {display:none}
@@ -346,7 +350,8 @@
     .weekly-global-item {display:grid;gap:2px;width:100%;padding:5px 7px;border:0;border-radius:5px;background:#fbe5e3;color:#8b2b24;font:inherit;text-align:left;cursor:pointer;overflow-wrap:anywhere}
     .weekly-global-item[data-done] {background:#e2f2e7;color:#165636}
     .weekly-global-item[data-plan-status="todo"] {background:#e3efff;color:#164e89}
-    .weekly-global-item:is([data-plan-status="postponed"],[data-plan-status="late"]) {background:#ffe8c7;color:#853900}
+    .weekly-global-item[data-plan-status="late"] {background:#ffe8c7;color:#853900}
+    .weekly-global-item[data-plan-status="postponed"] {background:#ede2ff;color:#56338a}
     .weekly-global-item[data-plan-status="unfinished"] {background:#b42324;color:#fff}
     .weekly-global-item[data-plan-status="moved-out"] {background:#f4efff;color:#56338a;outline:1px dashed #8461b5;outline-offset:-1px}
     .weekly-global-item .plan-transfer {font-size:11px;font-weight:700;line-height:1.4}
@@ -597,14 +602,26 @@
   }
   const isActionPending = action => action.completed !== true && action.notCompleted !== true;
   const parisActionWeek = () => weekLabel(productionDateTime(new Date(), false).date);
+  function validActionWeek(value) {
+    try { return parseActionWeek(value); }
+    catch { return ''; } // Ignore invalid weeks in legacy records.
+  }
   function actionDueWeek(action) {
-    for (const value of [action.postponedToWeek, action.targetWeek]) {
-      try {
-        const week = parseActionWeek(value);
-        if (week) return week;
-      } catch { /* An invalid legacy week does not define an échéance. */ }
+    return validActionWeek(action.postponedToWeek) || validActionWeek(action.targetWeek);
+  }
+  function actionPlanningWeeks(action, due = actionDueWeek(action)) {
+    const start = validActionWeek(action.startWeek);
+    if (!start || !due || start >= due) return [due];
+    const weeks = [];
+    const firstYear = Number(start.slice(0, 4));
+    const lastYear = Number(due.slice(0, 4));
+    for (let year = firstYear; year <= lastYear; year++) {
+      const first = year === firstYear ? Number(start.slice(-2)) : 1;
+      // December 28 always belongs to the year's last ISO week (52 or 53).
+      const last = Number((year === lastYear ? due : weekLabel(`${year}-12-28`)).slice(-2));
+      for (let n = first; n <= last; n++) weeks.push(`${year}-W${String(n).padStart(2, '0')}`);
     }
-    return '';
+    return weeks;
   }
   function completedActionWeek(action, dueWeek) {
     const {date} = productionDateTime(action.completedAt, false);
@@ -902,11 +919,12 @@
     const current = dashboardActor === '' || people.has(dashboardActor) ? dashboardActor : ownActor;
     const pending = items.filter(item => item.action && isActionPending(item.action) && (!current || item.actors.has(current)));
     const group = (title, week, status) => {
-      const actions = pending.filter(item => item.week === week);
+      // Last week's carry-over list only includes actions that actually fell due.
+      const actions = pending.filter(item => week === thisWeek ? item.plannedWeeks.includes(week) : item.week === week);
       const label = `${actions.length} action${actions.length === 1 ? '' : 's'} ${status}`;
       return `<div class="weekly-dashboard-action-group" data-week="${week}">
         <h5>${title} <span class="sub">· ${week}</span></h5>
-        ${actions.length ? `<details class="weekly-timeline-marker" data-pending${expandedDashboardWeeks.has(week) ? ' open' : ''}><summary>${label}</summary>${globalPlanningItemList(actions)}</details>` : `<p class="sub">${label}</p>`}
+        ${actions.length ? `<details class="weekly-timeline-marker" data-pending${expandedDashboardWeeks.has(week) ? ' open' : ''}><summary>${label}</summary>${globalPlanningItemList(actions.map(item => ({...item, week})))}</details>` : `<p class="sub">${label}</p>`}
       </div>`;
     };
     const options = [...people].sort((a, b) => a[1].localeCompare(b[1], 'fr')).map(([key, name]) =>
@@ -937,8 +955,9 @@
             actionActorKeys.add(actor);
             actors.add(actor);
           }
+          const week = actionDueWeek(action);
           items.push({type: 'actions', project, problem, action, meetingId:meeting.id, actionIndex,
-            week:actionDueWeek(action), actors: actionActorKeys});
+            week, plannedWeeks:actionPlanningWeeks(action, week), actors: actionActorKeys});
           actionIndex++;
         }
         const date = problem?.resolutionDueDate;
@@ -982,8 +1001,8 @@
     return action.postponedToWeek ? 'postponed' : 'todo';
   }
 
-  function planningActionTarget(meetingId, actionIndex) {
-    return `data-plan-meeting="${escape(meetingId)}" data-plan-action="${actionIndex}"`;
+  function planningActionTarget(meetingId, actionIndex, week = '') {
+    return `data-plan-meeting="${escape(meetingId)}" data-plan-action="${actionIndex}" data-plan-action-week="${escape(week)}"`;
   }
 
   function globalPlanningItemList(items, currentWeek = '') {
@@ -1002,7 +1021,7 @@
           movedFrom && status === 'postponed' ? '' : planningStatusLabels[status]].filter(Boolean).join(' · ')
         : `${project.name} · ${done ? 'Résolu' : overdue ? 'En retard' : 'Résolution prévue'}`;
       const comment = action ? '' : String(problem.comment ?? '').trim();
-      const target = action ? `data-plan-status="${status}" ${planningActionTarget(meetingId, actionIndex)}` : 'data-resolution';
+      const target = action ? `data-plan-status="${status}" ${planningActionTarget(meetingId, actionIndex, movedTo || week)}` : 'data-resolution';
       return `<li><button type="button" class="weekly-global-item" data-weekly-from-dashboard="${escape(project.id)}" ${target}${done ? ' data-done' : ''}${overdue ? ' data-overdue' : ''}${comment ? ` data-weekly-problem-comment="${escape(comment)}"` : ''}>${transfer ? `<span class="plan-transfer">${escape(transfer)}</span>` : ''}<strong>${escape(title)}</strong><small>${escape(note)}</small></button></li>`;
     }).join('')}</ul>`;
   }
@@ -1059,11 +1078,11 @@
   function globalPlanningMonth(year, month, currentWeek, weeks, heading, nearby) {
     const label = month === 'nearby' ? '3 semaines' : globalMonthName.format(Date.UTC(year, month, 1));
     let rows = '';
-    let count = 0;
+    const active = new Set();
     const labels = month === 'nearby' ? nearby.keys() : globalPlanningMonthWeeks(year, month);
     for (const week of labels) {
       const items = weeks.get(week) || [];
-      count += items.filter(item => !item.movedTo).length;
+      for (const item of items) if (!item.movedTo) active.add(item.action || item);
       const open = planningWeekOverrides.get(week) ?? true;
       rows += `<tr><th scope="row"${week === currentWeek ? ' aria-current="true"' : ''}>
         <button type="button" data-plan-week="${week}" aria-expanded="${open}" aria-controls="plan-${week}">${week}${nearby.has(week) ? `<small>${nearby.get(week)}</small>` : ''}</button>
@@ -1071,7 +1090,7 @@
         <div id="plan-${week}"${open ? '' : ' hidden'}>${globalPlanningItemList(items, currentWeek) || '<span class="sub">Aucune action</span>'}</div></td></tr>`;
     }
     const table = `<div class="weekly-global-table-wrap"><table class="weekly-global-calendar" aria-label="${label} ${year}"><thead><tr><th scope="col">Semaine</th><th scope="col">${heading}</th></tr></thead><tbody>${rows}</tbody></table></div>`;
-    return {label, count, table};
+    return {label, count:active.size, table};
   }
 
   function globalPlanningGrid(year, months, selectedMonth, currentWeek, weeks, itemLabel) {
@@ -1091,17 +1110,22 @@
   }
 
   function dashboardPlanningData(day) {
-    const {items, people} = globalPlanningItems();
-    // Display the original slot without duplicating the action in exports or personal totals.
-    const transfers = [];
-    for (const item of items) {
-      if (!item.action?.postponedToWeek || !item.week) continue;
-      const original = actionDueWeek({targetWeek:item.action.targetWeek});
-      if (!original || original >= item.week) continue;
-      transfers.push({...item, week:original, movedTo:item.week});
-      item.movedFrom = original;
+    const {items: entries, people} = globalPlanningItems();
+    // Expand only for display. A transfer marker replaces the original deadline's card.
+    const items = [];
+    for (const item of entries) {
+      if (!item.action) {
+        items.push(item);
+        continue;
+      }
+      const original = item.action.postponedToWeek && validActionWeek(item.action.targetWeek);
+      const moved = original && original < item.week;
+      for (const week of item.plannedWeeks) {
+        if (moved && week === original) continue;
+        items.push({...item, week, movedFrom:moved && week === item.week ? original : ''});
+      }
+      if (moved) items.push({...item, week:original, movedTo:item.week});
     }
-    items.push(...transfers);
     for (const item of blockedPlanningSubjects(people, day)) items.push(item);
     const {actor: selectedActor, perimeter = '', type = 'actions'} = dashboardPlanningFilters;
     const actor = people.has(selectedActor) ? selectedActor : '';
@@ -1176,7 +1200,7 @@
       const groups = new Map();
       for (const item of items) {
         const {project, action, week, actors} = item;
-        if (!action || (week ? !weeks.includes(week) : !form.has('unscheduled'))) continue;
+        if (!action || (week ? !item.plannedWeeks.some(w => weeks.includes(w)) : !form.has('unscheduled'))) continue;
         const zone = perimeters.has(project.perimeter) ? project.perimeter : 'unclassified';
         if (scope && zone !== scope) continue;
         const status = planningStatus(action);
@@ -1279,7 +1303,9 @@
     }
     openSubject(project, meeting);
     if (isAction) {
-      meetingActionFilters.week = actionDueWeek(meetingActions(meeting)[actionIndex].action) || 'unscheduled';
+      const action = meetingActions(meeting)[actionIndex].action;
+      const week = link.dataset.planActionWeek;
+      meetingActionFilters.week = week && actionPlanningWeeks(action).includes(week) ? week : actionDueWeek(action) || 'unscheduled';
       expandedWeeklySections.add(weeklySectionKey(meeting.id, 'actions'));
     }
     selectedWeek = '';
@@ -2152,13 +2178,14 @@
     const weeks = new Map();
     for (const {problem, actions} of meetingActionGroups(meeting)) {
       for (const action of actions) {
-        const week = actionDueWeek(action);
         const names = actionActors(action);
-        if (!weeks.has(week)) weeks.set(week, new Map());
-        const people = weeks.get(week);
-        for (const actor of names.length ? names : ['Non attribué']) {
-          if (!people.has(actor)) people.set(actor, []);
-          people.get(actor).push([action, problem]);
+        for (const week of actionPlanningWeeks(action)) {
+          if (!weeks.has(week)) weeks.set(week, new Map());
+          const people = weeks.get(week);
+          for (const actor of names.length ? names : ['Non attribué']) {
+            if (!people.has(actor)) people.set(actor, []);
+            people.get(actor).push([action, problem]);
+          }
         }
       }
     }
@@ -2178,7 +2205,7 @@
       return `<button type="button" class="weekly-timeline-problem-link" data-weekly-jump-problem="${problemIndexes.get(problem)}">${title}</button>`;
     };
     const taskList = tasks => `<ul class="weekly-timeline-tasks">${tasks.map(([action, problem]) =>
-      `<li>${escape(action.text || 'Action à préciser')}${problem?.issues ? ` <span class="sub">· ${problemLink(problem)}${doneBadge(problem)}</span>` : ''}${action.startWeek ? ` <span class="sub">Début prévu : ${escape(action.startWeek)}</span>` : ''} ${actionState(action)}</li>`).join('')}</ul>`;
+      `<li>${escape(action.text || 'Action à préciser')}${problem?.issues ? ` <span class="sub">· ${problemLink(problem)}${doneBadge(problem)}</span>` : ''}${action.startWeek ? ` <span class="sub">Début prévu : ${escape(action.startWeek)}</span>` : ''} ${actionState(planningStatus(action))}</li>`).join('')}</ul>`;
     const deadlineRow = byWeek.size ? `<tr><th scope="row">Livraisons</th>${orderedWeeks.map(week =>
       `<td${currentColumn(week)}>
         ${(byWeek.get(week) || []).map(order => `<div class="weekly-production-deadline-marker" data-delivery><span>Livraison · ${escape(order.reference)}</span><time datetime="${escape(order.delivery_date)}">${escape(shortDate(order.delivery_date))}</time></div>`).join('')}</td>`).join('')}</tr>` : '';
@@ -2636,18 +2663,17 @@
     return `<select name="${name}"><option value="">Non définie</option>${groups}</select>`;
   }
 
-  function actionState(action) {
-    if (action.completed === true) return '<span class="weekly-action-state" data-completed>✓ Terminée</span>';
-    if (action.notCompleted === true) return '<span class="weekly-action-state" data-action-tone="failed">Non réalisée</span>';
-    if (showsActionDelay(action)) return '<span class="weekly-action-state" data-action-tone="late">Action retardée</span>';
-    if (action.postponedToWeek) return '<span class="weekly-action-state" data-action-tone="postponed">Décalée</span>';
-    return '<span class="weekly-action-state">À faire</span>';
+  const actionStatusIcons = {
+    done:'M7 12l3 3 7-7', todo:'M8 12h8', late:'M12 6v6l4 2',
+    unfinished:'M9 9l6 6m0-6-6 6', postponed:'M7 12h10m-4-4 4 4-4 4'
+  };
+  function actionState(status) {
+    return `<span class="weekly-action-state" data-weekly-action-status="${status}"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="10"/><path d="${actionStatusIcons[status]}"/></svg>${planningStatusLabels[status]}</span>`;
   }
 
-  const actionFilterStatuses = [['pending','À faire'], ['delayed','Retardée'], ['failed','Non réalisée'], ['done','Terminée']];
-  const actionFilterStatus = action => action.completed === true ? 'done' : action.notCompleted === true ? 'failed'
-    : showsActionDelay(action) || action.postponedToWeek ? 'delayed' : 'pending';
-  const matchesActionFilters = (week, status) => (!meetingActionFilters.week || meetingActionFilters.week === (week || 'unscheduled')) &&
+  const actionFilterStatuses = ['todo','late','postponed','unfinished','done']
+    .map(status => [status, status === 'late' ? 'Retardée' : planningStatusLabels[status]]);
+  const matchesActionFilters = (weeks, status) => (!meetingActionFilters.week || weeks.includes(meetingActionFilters.week)) &&
     (!meetingActionFilters.status || meetingActionFilters.status === status);
   const actionFilterResult = (visible, total) => visible === 0 ? 'Aucune action ne correspond aux filtres.'
     : `${visible} action${visible === 1 ? '' : 's'} affichée${visible === 1 ? '' : 's'} sur ${total}.`;
@@ -2733,14 +2759,15 @@
     const problems = problemsForMeeting(meeting);
     const actions = meetingActions(meeting);
     const currentWeek = parisActionWeek();
-    const weeks = new Set(actions.map(({action}) => actionDueWeek(action) || 'unscheduled'));
-    weeks.add(currentWeek);
+    const weeks = new Set([currentWeek]);
     if (meetingActionFilters.week) weeks.add(meetingActionFilters.week);
     let visible = 0;
     const items = actions.map(({action, problem}, index) => {
       const week = actionDueWeek(action);
-      const status = actionFilterStatus(action);
-      const matches = matchesActionFilters(week, status);
+      const plannedWeeks = actionPlanningWeeks(action, week).map(w => w || 'unscheduled');
+      for (const planned of plannedWeeks) weeks.add(planned);
+      const status = planningStatus(action);
+      const matches = matchesActionFilters(plannedWeeks, status);
       if (matches) visible++;
       const assigned = actionActors(action).map(name => {
         const labels = roles.filter(([key]) => personKey(project[key]) === personKey(name)).map(([, label]) => label);
@@ -2748,11 +2775,11 @@
       });
       const comment = action.comment?.trim() || actionCommentPhotos(action).length;
       const mine = assignedMember(project, action);
-      return `<li value="${index + 1}" data-weekly-action-week="${escape(week)}" data-weekly-action-status="${status}"${matches ? '' : ' hidden'}><div class="weekly-action-line"><div><strong>${escape(action.text || 'Action à préciser')}</strong><span class="sub weekly-actor-role">Acteurs : ${escape(assigned.join(', ') || 'Non attribué')}</span>
+      return `<li value="${index + 1}" data-weekly-action-week="${escape(week)}" data-weekly-action-weeks="${plannedWeeks.join(' ')}" data-weekly-action-status="${status}"${matches ? '' : ' hidden'}><div class="weekly-action-line"><div>${actionState(status)}<strong>${escape(action.text || 'Action à préciser')}</strong><span class="sub weekly-actor-role">Acteurs : ${escape(assigned.join(', ') || 'Non attribué')}</span>
         <span class="sub">Point de discussion : ${problem ? `<button type="button" class="weekly-timeline-problem-link" data-weekly-jump-problem="${problems.indexOf(problem)}">${escape(problem.issues || 'Sans intitulé')}</button>` : 'Non associé'}</span>
         <div class="weekly-action-period"><span class="weekly-action-week"${action.startWeek ? '' : ' data-unset'}>Début prévu : ${escape(action.startWeek || 'Non défini')}</span><span class="weekly-action-week"${action.targetWeek ? '' : ' data-unset'}>Fin prévue : ${escape(action.targetWeek || 'Non définie')}</span>
-          ${action.postponedToWeek ? `<span class="weekly-action-week">Décalée à : ${escape(action.postponedToWeek)}</span>` : ''}</div>${actionState(action)}
-        ${action.delayReason ? `<p class="sub">Motif : ${escape(action.delayReason)}</p>` : ''}</div>
+          ${action.postponedToWeek ? `<span class="weekly-action-week">Décalée à : ${escape(action.postponedToWeek)}</span>` : ''}</div>
+        ${action.delayReason ? `<p class="weekly-action-reason"><b>Motif :</b> ${escape(action.delayReason)}</p>` : ''}</div>
         ${comment || editable || mine ? `<div class="weekly-action-side"><div class="weekly-action-comment">${actionCommentMarkup(action, index, editable)}</div>
           ${mine ? `<button type="button" class="relation-link weekly-problem-edit" data-weekly-progress="${index}">État et commentaire</button>` : ''}
           ${editable ? `<div class="weekly-action-controls"><button type="button" class="relation-link weekly-problem-edit" data-weekly-edit-action="${index}">Modifier</button><button type="button" class="relation-link weekly-problem-delete" data-weekly-delete-action="${index}">Supprimer</button></div>` : ''}</div>` : ''}</div></li>`;
@@ -4072,7 +4099,7 @@
       const list = section.querySelector('.weekly-action-list');
       let visible = 0;
       for (const row of list.children) {
-        row.hidden = !matchesActionFilters(row.dataset.weeklyActionWeek, row.dataset.weeklyActionStatus);
+        row.hidden = !matchesActionFilters(row.dataset.weeklyActionWeeks.split(' '), row.dataset.weeklyActionStatus);
         if (!row.hidden) visible++;
       }
       list.hidden = !visible;
