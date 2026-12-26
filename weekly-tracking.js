@@ -326,7 +326,10 @@
     .weekly-global-planning h4 {margin:0;font-size:18px}
     .weekly-global-planning > .sub {margin:8px 0 12px}
     .weekly-global-filters {display:flex;flex-wrap:wrap;gap:8px 12px}
-    .weekly-global-types {display:inline-flex;gap:3px;margin-top:8px;padding:3px;border:1px solid #d9e5de;border-radius:8px;background:#e8f1ec}
+    .weekly-plan-toolbar {display:flex;align-items:center;flex-wrap:wrap;gap:8px 18px;margin-top:8px}
+    .weekly-plan-legend {display:flex;align-items:center;flex-wrap:wrap;gap:6px;min-width:0;margin:0;padding:0;list-style:none;font-size:12px;font-weight:700;line-height:1.4}
+    .weekly-plan-legend li {padding:5px 10px;border-radius:5px;overflow-wrap:anywhere}
+    .weekly-global-types {display:inline-flex;gap:3px;padding:3px;border:1px solid #d9e5de;border-radius:8px;background:#e8f1ec}
     .weekly-global-types label {position:relative;padding:6px 12px;border-radius:5px;color:#194e3c;font-size:13px;font-weight:700;cursor:pointer}
     .weekly-global-types label:has(input:checked) {background:#155740;color:#fff}
     .weekly-global-types label:has(input:focus-visible) {outline:2px solid #155740;outline-offset:2px}
@@ -341,7 +344,7 @@
     .weekly-global-calendar th:first-child {width:clamp(74px,10vw,112px);background:#f4f8f6;color:#123e2f;border-inline-end:1px solid #d9e5de}
     .weekly-global-calendar thead th {background:#e8f1ec;color:#123e2f}
     .weekly-global-calendar tbody tr:last-child > * {border-block-end:0}
-    .weekly-global-calendar th[aria-current] {background:#155740;color:#fff}
+    .weekly-global-calendar th[aria-current], [data-plan-key="current"] {background:#155740;color:#fff}
     .weekly-global-calendar tbody th {padding:0}
     .weekly-global-calendar [data-plan-week] {display:flex;align-items:center;gap:4px;width:100%;min-height:44px;padding:6px;border:0;background:transparent;color:inherit;font:inherit;cursor:pointer;flex-wrap:wrap}
     .weekly-global-calendar [data-plan-week]::before {content:'▸'}
@@ -353,13 +356,12 @@
     .weekly-global-items {list-style:none;padding:0;margin:0;display:grid;grid-template-columns:repeat(auto-fit,minmax(min(175px,100%),1fr));gap:5px}
     .weekly-global-items li {min-width:0}
     .weekly-global-item {display:grid;gap:2px;width:100%;padding:5px 7px;border:0;border-radius:5px;background:#fbe5e3;color:#8b2b24;font:inherit;text-align:left;cursor:pointer;overflow-wrap:anywhere}
-    .weekly-global-item[data-done] {background:#e2f2e7;color:#165636}
-    .weekly-global-item[data-plan-status="todo"] {background:#e3efff;color:#164e89}
+    .weekly-global-item[data-done], [data-plan-key="done"] {background:#e2f2e7;color:#165636}
+    .weekly-global-item[data-plan-status="todo"], [data-plan-key="todo"] {background:#e3efff;color:#164e89}
     .weekly-global-item[data-plan-status="late"] {background:#ffe8c7;color:#853900}
-    .weekly-global-item[data-plan-status="postponed"] {background:#ede2ff;color:#56338a}
-    .weekly-global-item[data-weekly-moved-in] {background:var(--status-bg);color:#803300;box-shadow:inset 4px 0 #e67712}
-    .weekly-global-item[data-plan-status="unfinished"] {background:#b42324;color:#fff}
-    .weekly-global-item[data-plan-status="moved-out"] {background:#f4efff;color:#56338a;outline:1px dashed #8461b5;outline-offset:-1px}
+    .weekly-global-item[data-weekly-moved-in], [data-plan-key="moved-in"] {background:var(--status-bg,#ffe8c7);color:#803300;box-shadow:inset 4px 0 #e67712}
+    .weekly-global-item[data-plan-status="unfinished"], [data-plan-key="unfinished"] {background:#b42324;color:#fff}
+    .weekly-global-item[data-plan-status="moved-out"], [data-plan-key="moved-out"] {background:#f4efff;color:#56338a;outline:1px dashed #8461b5;outline-offset:-1px}
     .weekly-global-item .plan-transfer {font-size:11px;font-weight:700;line-height:1.4}
     .weekly-global-item[data-resolution]:not([data-done],[data-overdue]) {background:#fff0d7;color:#76420c}
     .weekly-global-item[data-overdue] {box-shadow:inset 3px 0 #b54035}
@@ -1012,6 +1014,11 @@
   }
 
   const planningStatusLabels = {done:'Terminée', unfinished:'Non réalisée', late:'Action retardée', postponed:'Reportée', todo:'À faire'};
+  const planningLegend = `<ul class="weekly-plan-legend" aria-label="Légende des couleurs du planning">${[
+    ['current','Cette semaine'], ['todo',planningStatusLabels.todo], ['done',planningStatusLabels.done],
+    ['unfinished',planningStatusLabels.unfinished], ['moved-out','Reportée vers une autre semaine'],
+    ['moved-in','Nouvelle échéance après report']
+  ].map(([key,label]) => `<li data-plan-key="${key}">${label}</li>`).join('')}</ul>`;
   function planningStatus(action) {
     if (action.completed === true) return 'done';
     if (action.notCompleted === true) return 'unfinished';
@@ -1029,7 +1036,9 @@
       if (type === 'subjects') {
         return `<li><button type="button" class="weekly-global-item" data-weekly-from-dashboard="${escape(project.id)}" data-weekly-dashboard-subject><strong>${escape(project.name)}</strong><small>${subjectStates.get('blocked')} · ${escape(duration)}</small></button></li>`;
       }
-      const status = movedTo ? 'moved-out' : action && planningStatus(action);
+      // Earlier working weeks remain planned; only the displaced and destination slots show a transfer.
+      const state = action && planningStatus(action);
+      const status = movedTo ? 'moved-out' : state === 'postponed' && !movedFrom ? 'todo' : state;
       const transfer = movedTo ? 'Reportée vers ' + movedTo : movedFrom ? 'Reportée depuis ' + movedFrom : '';
       const done = action ? status === 'done' : problemStateLabel(problem.problemState) === 'Terminé';
       const overdue = action ? status === 'late' : !done && week && week < currentWeek;
@@ -1287,8 +1296,11 @@
           <button type="button" class="link-btn" data-export-planning>Exporter les actions</button>
         </div>
       </div>
-      <div class="weekly-global-types" role="radiogroup" aria-label="Affichage">${[['list', 'Liste'], ['grid', 'Grille']].map(([key, label]) =>
-        `<label><input type="radio" name="weekly-global-layout" value="${key}" data-weekly-global-filter="layout"${key === layout ? ' checked' : ''}>${label}</label>`).join('')}</div>
+      <div class="weekly-plan-toolbar">
+        <div class="weekly-global-types" role="radiogroup" aria-label="Affichage">${[['list', 'Liste'], ['grid', 'Grille']].map(([key, label]) =>
+          `<label><input type="radio" name="weekly-global-layout" value="${key}" data-weekly-global-filter="layout"${key === layout ? ' checked' : ''}>${label}</label>`).join('')}</div>
+        ${type === 'actions' ? planningLegend : ''}
+      </div>
       <p class="sub">${grid ? 'Chaque semaine figure dans le mois de son jeudi.' : 'Cliquez sur une semaine pour afficher ou masquer ses actions.'}</p>
       ${calendarMarkup}
       ${unscheduled.length ? `<details class="weekly-global-unscheduled"><summary>${unscheduledLabel} (${unscheduled.length})</summary>${globalPlanningItemList(unscheduled)}</details>` : ''}
@@ -1343,73 +1355,22 @@
   const weeklyReportMeeting = (project, end) => sortedMeetings(project)
     .find(item => Number.isFinite(utcDay(item.date)) && item.date <= end);
 
-  function reportActions(meeting, week) {
-    if (!meeting) return [];
-    return meetingActions(meeting).flatMap(({action}) => {
-      const due = actionDueWeek(action);
-      let status;
-      if (action.completed) {
-        if (completedActionWeek(action, due).week !== week) return [];
-        status = 'done';
-      } else if (action.targetWeek === week && action.postponedToWeek && due > week) {
-        status = 'postponed';
-      } else if (due === week) {
-        status = action.delayed && !action.postponedToWeek && !action.notCompleted ? 'postponed' : 'unfinished';
-      } else return [];
-      const notes = [String(action.comment || '').trim()];
-      if (action.delayReason) notes.push('Motif : ' + action.delayReason);
-      return [{status, actor:actionActors(action).join(', ') || 'Non attribué',
-        text:action.text || 'Action à préciser', comment:notes.filter(Boolean).join('\n'),
-        postponedTo:status === 'postponed' ? action.postponedToWeek || '' : ''}];
-    });
-  }
-
-  async function reportProduction(project, cloud, userId) {
-    if (!isProduction(project)) return null;
-    const remote = cloud?.enabled && userId;
-    const [orders, readings] = remote ? await Promise.all([
+  async function reportProduction(project, perimeter, end, cloud, userId) {
+    const [orders, readings] = cloud?.enabled && userId ? await Promise.all([
       cloud.listWeeklyReferenceOrders(project.id), cloud.listWeeklyProductionReadings(project.id)
     ]).catch(() => { throw new Error(`Production indisponible pour « ${project.name} ». Relancez l’export.`); })
       : [referenceOrdersByProject.get(project.id)?.rows, actualProductionByProject.get(project.id)];
     if (!orders || !readings) throw new Error(`Production indisponible pour « ${project.name} ».`);
-    const latest = latestProductionQuantities(readings, orders);
-    const reminders = [];
-    const pilot = project.pilot?.trim() || 'Pilote production';
-    const lead = project.projectLead?.trim() || 'Chef de projet';
-    if (!orders.length) reminders.push(`${lead} et ${pilot} : merci de renseigner les objectifs de production (référence, quantité et délai).`);
-    if (!latest.size) reminders.push(`${pilot} : merci d’ajouter au moins un relevé de production.`);
-    const progress = orders.map(order => ({
-      reference:order.reference, target:Number(order.quantity),
-      deadline:order.delivery_date ? `${shortDate(order.delivery_date)} · ${weekLabel(order.delivery_date)}` : '',
-      produced:latest.get(productionReferenceKey(order.reference))?.quantity ?? null
+    const history = readings.filter(row => productionDateTime(row.recordedAt).date <= end);
+    return productionRows(history, orders).map(({reference, produced, target}) => ({
+      name:project.name, perimeter, reference, produced, target,
+      ratio:produced === null ? 'Sans relevé' : productionRatio(produced, target)
     }));
-    // Surplus on one reference cannot fulfil another reference's target.
-    const total = progress.length > 1 ? {
-      reference:'Avancement du projet',
-      target:progress.reduce((sum,row) => sum + row.target, 0),
-      produced:progress.some(row => row.produced !== null)
-        ? progress.reduce((sum,row) => sum + Math.min(row.target, row.produced ?? 0), 0) : null
-    } : null;
-    return {reminders, progress, total};
-  }
-
-  async function reportJournal(project, start, end, cloud, userId) {
-    const entries = cloud?.enabled && userId
-      ? await cloud.listWeeklyJournal(project.id).catch(() => {
-          throw new Error(`Journal indisponible pour « ${project.name} ». Relancez l’export.`);
-        })
-      : projectJournal(project);
-    return entries.filter(entry => entry.date >= start && entry.date <= end)
-      .sort((a,b) => a.date.localeCompare(b.date) || String(a.createdAt || '').localeCompare(String(b.createdAt || '')))
-      .map(entry => ({
-        date:shortDate(entry.date), author:entry.author || '—', text:entry.text || '',
-        photos:(entry.photos || []).filter(file => file?.path).length
-      }));
   }
 
   async function exportReport(perimeter, date, {subjects = projects()} = {}) {
     const week = weekLabel(date);
-    const [start, end] = weekBounds(date);
+    const [, end] = weekBounds(date);
     const monday = new Date(end + 'T00:00:00Z');
     monday.setUTCDate(monday.getUTCDate() + 1);
     const nextDate = monday.toISOString().slice(0,10);
@@ -1417,42 +1378,49 @@
     const nextPeriod = weekBounds(nextDate).map(shortDate).join(' au ');
     const groups = exportGroups.filter(([key]) => !perimeter || perimeter === key)
       .map(([key, label]) => ({key, label, subjects: []}));
+    const counts = {done:0, postponed:0};
     const cloud = window.MoldCloud;
     const userId = cloud?.getUserId?.();
-    const source = subjects.filter(project => !perimeter || project.perimeter === perimeter);
+    const nextActions = [];
     const projectNames = new Intl.Collator('fr', {numeric:true, sensitivity:'base', ignorePunctuation:true});
-    const scopeRank = project => perimeters.has(project.perimeter)
-      ? exportGroups.findIndex(([key]) => key === project.perimeter) : exportGroups.length;
-    const plannedProjects = [...source].sort((a,b) =>
-      scopeRank(a) - scopeRank(b) || projectNames.compare(a.name,b.name));
-    const nextActions = plannedProjects.flatMap(project => {
+    const rank = new Map(groups.map(({key},index) => [key,index]));
+    const groupIndex = project => rank.get(perimeters.has(project.perimeter) ? project.perimeter : '');
+    const sorted = subjects.filter(project => groupIndex(project) !== undefined).sort((a,b) =>
+      groupIndex(a) - groupIndex(b) || projectNames.compare(a.name,b.name));
+    for (const project of sorted) {
+      const group = groups[groupIndex(project)];
       const meeting = weeklyReportMeeting(project, end);
-      if (!meeting) return [];
-      return meetingActions(meeting)
-        .filter(({action}) => isActionPending(action) && actionDueWeek(action) === nextWeek)
-        .map(({action}) => ({
-          text:action.text || 'Action à préciser', subject:project.name,
-          perimeter:perimeters.get(project.perimeter) || 'À classer',
-          actor:actionActors(action).join(', ') || 'Non attribué',
-          postponed:action.postponedToWeek === nextWeek
-        }));
-    });
-    const selected = await Promise.all(source.map(async project => ({
-      perimeter:project.perimeter, name:project.name,
-      actions:reportActions(weeklyReportMeeting(project, end), week),
-      journal:await reportJournal(project, start, end, cloud, userId),
-      production:await reportProduction(project, cloud, userId)
-    })));
-    if (userId && cloud.getUserId() !== userId) throw new Error('Votre session a changé. Relancez l’export.');
-    const counts = {done:0, unfinished:0, postponed:0};
-    for (const subject of selected) {
-      for (const action of subject.actions) counts[action.status]++;
-      if (!subject.actions.length && !subject.journal.length && !subject.production) continue;
-      (groups.find(group => group.key === subject.perimeter) || groups.at(-1))?.subjects.push(subject);
+      if (!meeting) continue;
+      const actions = [];
+      for (const {action} of meetingActions(meeting)) {
+        const due = actionDueWeek(action);
+        const weeks = actionPlanningWeeks(action, due, true);
+        const item = {action, week:due};
+        const actor = actionActors(action).join(', ') || 'Non attribué';
+        const text = action.text || 'Action à préciser';
+        // Include ongoing work, but not a transfer notice for a later week.
+        if (isActionPending(action) && weeks.includes(nextWeek) && !planningSlot(item, nextWeek).movedTo) {
+          nextActions.push({text, actor, subject:project.name, perimeter:group.label,
+            postponed:action.postponedToWeek === nextWeek});
+        }
+        // Count a completion only once, in its actual Paris week (due week for legacy entries).
+        if (action.completed ? completedActionWeek(action, due).week !== week : !weeks.includes(week)) continue;
+        const slot = planningSlot(item, week);
+        const status = action.completed ? 'done' : action.notCompleted ? 'unfinished'
+          : slot.movedTo ? 'postponed' : showsActionDelay(action) ? 'late'
+          : slot.movedFrom ? 'incoming' : 'todo';
+        if (status === 'done' || status === 'postponed') counts[status]++;
+        actions.push({text, actor, status, comment:String(action.comment || '').trim(),
+          postponedTo:status === 'postponed' ? slot.movedTo : ''});
+      }
+      if (actions.length) group.subjects.push({name:project.name, actions});
     }
+    const production = await Promise.all(sorted.filter(project => isProduction(project) &&
+      (!project.createdOn || project.createdOn <= end)).map(project =>
+      reportProduction(project, groups[groupIndex(project)].label, end, cloud, userId)));
+    if (userId && cloud.getUserId() !== userId) throw new Error('Votre session a changé. Relancez l’export.');
     return {week, scope:perimeters.get(perimeter) || 'Tous les périmètres', counts,
-      nextWeek, nextPeriod, nextActions,
-      groups:groups.filter(group => group.subjects.length)};
+      production:production.flat(), nextWeek, nextPeriod, nextActions, groups:groups.filter(group => group.subjects.length)};
   }
 
   function canPrepareWeeklyMail() {
@@ -1525,8 +1493,8 @@
     const summary = chooser.querySelector('[data-weekly-mail-subject-count]');
     const updateSubjects = () => {
       const count = subjectList(scope.value).length;
-      summary.textContent = count > 1 ? `${count} sujets inclus dans le compte rendu.`
-        : count === 1 ? '1 sujet inclus dans le compte rendu.' : 'Aucun sujet dans ce périmètre.';
+      summary.textContent = count ? `${count} sujet${count > 1 ? 's' : ''} dans ce périmètre. Le PDF inclut l’avancement de la production par référence, les actions de cette semaine et le planning de la semaine prochaine.`
+        : 'Aucun sujet dans ce périmètre.';
     };
     scope.addEventListener('change', updateSubjects);
     updateSubjects();
@@ -1643,7 +1611,7 @@
     const perimeter = activePerimeter;
     const date = productionDateTime(new Date(), false).date;
     showForm('Exporter le compte rendu hebdomadaire',
-      `<p><strong>Périmètre :</strong> ${escape(perimeters.get(perimeter) || 'Tous les périmètres')}</p><p class="sub">Actions et journal de la semaine, suivi de production et planning de la semaine prochaine.</p>`,
+      `<p><strong>Périmètre :</strong> ${escape(perimeters.get(perimeter) || 'Tous les périmètres')}</p><p class="sub">Nombre d’actions terminées et reportées, avancement de la production par référence, état et commentaire de chaque action de la semaine, puis planning de la semaine prochaine.</p>`,
       async () => window.WeeklyReportPdf.download(await exportReport(perimeter, date)),
       {readOnly:true, submitLabel:'Télécharger le PDF', success:'PDF téléchargé', lockDuringSave:true});
   }
@@ -2045,12 +2013,9 @@
     if (!state.rows.length) return title + '<p class="sub">Aucun objectif de production défini.</p>';
     const readings = actualProductionByProject.get(project.id);
     if (!readings) return title + '<p class="sub">Relevés de production indisponibles.</p>';
-    const produced = latestProductionQuantities(readings, state.rows);
-    const progress = (name, amount, target, order) => {
-      const percent = target > 0 ? amount / target * 100 : null;
-      const ratio = percent === null ? 'Objectif non défini' :
-        (percent > 0 && percent < 0.1 ? '< 0,1' : percent > 99.9 && percent < 100 ? '> 99,9' :
-          percent.toLocaleString('fr-FR',{maximumFractionDigits:1})) + ' %';
+    const rows = productionRows(readings, state.rows).map(({reference:name, produced, target, order}) => {
+      const amount = produced ?? 0;
+      const ratio = productionRatio(amount, target);
       const label = amount.toLocaleString('fr-FR') + ' pièces';
       return `<div class="weekly-output">
         <div class="weekly-output-head"><strong>${escape(name)}</strong>
@@ -2062,15 +2027,30 @@
           ${order.requirements ? `<span class="weekly-order-requirements">${escape(order.requirements)}</span>` : ''}
           </div>` : ''}
       </div>`;
-    };
-    const rows = state.rows.map(order => {
+    });
+    return title + rows.join('');
+  }
+
+  function productionRatio(amount, target) {
+    if (!(target > 0)) return 'Objectif non défini';
+    const percent = amount / target * 100;
+    return (percent > 0 && percent < 0.1 ? '< 0,1' : percent > 99.9 && percent < 100 ? '> 99,9' :
+      percent.toLocaleString('fr-FR',{maximumFractionDigits:1})) + ' %';
+  }
+
+  function productionRows(readings, orders) {
+    const produced = latestProductionQuantities(readings, orders);
+    const rows = orders.map(order => {
       const key = productionReferenceKey(order.reference);
       const reading = produced.get(key);
       produced.delete(key);
-      return progress(order.reference,reading?.quantity ?? 0,order.quantity,order);
+      return {reference:order.reference, produced:reading?.quantity ?? null,
+        target:order.quantity > 0 ? Number(order.quantity) : null, order};
     });
-    for (const reading of produced.values()) rows.push(progress(reading.reference,reading.quantity));
-    return title + rows.join('');
+    for (const reading of produced.values()) {
+      rows.push({reference:reading.reference, produced:reading.quantity, target:null});
+    }
+    return rows;
   }
 
   const productionReferenceKey = value => String(value ?? '').trim().normalize('NFC').toLowerCase();

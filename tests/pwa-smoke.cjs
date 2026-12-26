@@ -40,7 +40,7 @@ const fixture = {
 };
 const types = {'.html':'text/html', '.css':'text/css', '.js':'text/javascript', '.json':'application/json', '.webmanifest':'application/manifest+json', '.png':'image/png'};
 const reportFixture = {...fixture, weeklyTrackingProjects:[
-  {id:'PDF-CREIL',name:'ST24 - Ligne de découpe',perimeter:'creil',projectLead:'Luc Test',operator:'Sans adresse',
+  {id:'PDF-CREIL',name:'ST24 - Ligne de découpe',perimeter:'creil',subjectState:'development',projectLead:'Luc Test',operator:'Sans adresse',
     operationFlow:['Découpe du tissu','Insertion','Aménage NR','Sertissage','Éjection','Contrôle final','Conditionnement'].map((name,index)=>({id:'step-'+index,name})),
     meetings:[
       {id:'pdf-old',date:'2026-12-01',issues:'Ancienne réunion',comment:'Conclusion obsolète'},
@@ -54,12 +54,16 @@ const reportFixture = {...fixture, weeklyTrackingProjects:[
           {text:'Action terminée la semaine précédente',actor:'Élodie Martin',targetWeek:'2026-W50',completed:true,completedAt:'2026-12-06T12:00:00Z'},
           {text:'Action terminée lundi à Paris',actor:'Élodie Martin',targetWeek:'2026-W50',completed:true,completedAt:'2026-12-13T23:15:00Z'},
           {text:'Valider les réglages de la semaine',actor:'Élodie Martin',targetWeek:'2026-W50'},
+          {text:'Essais sur plusieurs semaines',actor:'Luc Test',startWeek:'2026-W49',targetWeek:'2026-W52',comment:'Contrôle en cours.'},
+          {text:'Revoir le plan de montage',actor:'Luc Test',targetWeek:'2026-W49',postponedToWeek:'2026-W52'},
+          {text:'Essai replanifié',actor:'Luc Test',targetWeek:'2026-W49',postponedToWeek:'2026-W50'},
+          {text:'Inspection des pièces',actor:'Élodie Martin',targetWeek:'2026-W50',notCompleted:true,comment:'Échantillons non reçus.'},
           {text:'Reprendre les mesures en retard',actor:'Élodie Martin',targetWeek:'2026-W49'},
           {text:'Contrôle hors de la période du rapport',actor:'Élodie Martin',targetWeek:'2028-W51'},
           {text:'Planifier le contrôle de l’outil',actor:'Élodie Martin'}],
         additionalProblems:[{id:'pdf-empty',issues:'Titre sans conclusion',operationId:'step-1',comment:'   '}]}
     ]},
-  {id:'PDF-EMPTY',name:'Presse sans relevé',perimeter:'creil',projectLead:'Luc Test',pilot:'Sophie Test',meetings:[
+  {id:'PDF-EMPTY',name:'Presse sans relevé',perimeter:'creil',subjectState:'blocked',projectLead:'Luc Test',pilot:'Sophie Test',meetings:[
     {id:'pdf-empty-meeting',date:'2026-12-10',issues:'Vérification de la stabilité de la presse après le redémarrage de la ligne de production',problemState:'Bloqué',comment:'Consigne confirmée.'}
   ]},
   {id:'PDF-NEW',name:'Nouveau sujet sans compte rendu',perimeter:'creil',meetings:[]},
@@ -194,7 +198,13 @@ const server = http.createServer(async (req, res) => {
         {reference:'ST24-B',quantity:5000,delivery_date:'2027-01-27'}];
     }
     if (uri.pathname.endsWith('toolmanager_weekly_production_readings') && uri.searchParams.get('project_id') === 'eq.PDF-CREIL') {
-      response = [{id:1,reference:'ST24-A',quantity:0,recorded_at:'2026-12-11T09:30:00Z'},{id:2,reference:'st 24-B',quantity:2450,recorded_at:'2026-12-10'}];
+      response = [{id:1,reference:'ST24-A',quantity:0,recorded_at:'2026-12-11T09:30:00Z'},
+        {id:2,reference:'st 24-B',quantity:2450,recorded_at:'2026-12-10'},
+        {id:3,reference:'ST24-B',quantity:1200,recorded_at:'2026-12-04'},
+        {id:4,reference:'ST24-B',quantity:4000,recorded_at:'2026-12-13T23:15:00Z'}];
+    }
+    if (uri.pathname.endsWith('toolmanager_weekly_reference_orders') && uri.searchParams.get('project_id') === 'eq.PDF-EMPTY') {
+      response = [{reference:'P-01',quantity:400000}];
     }
     if (uri.pathname.endsWith('/rpc/toolmanager_save_production_plan')) {
       let payload = '';
@@ -492,6 +502,12 @@ async function checkRepeatedPostponement(browser) {
     const dashed = () => row.evaluate(el => getComputedStyle(el).borderTopStyle === 'dashed');
     const background = locator => locator.evaluate(el => getComputedStyle(el).backgroundColor);
     const orange = 'rgb(255, 232, 199)';
+    const legend = page.getByRole('list',{name:'Légende des couleurs du planning'});
+    assert.equal(await legend.locator('[data-plan-key="late"], [data-plan-key="postponed"]').count(),0);
+    const appearance = node => node.evaluate(el => {
+      const style = getComputedStyle(el);
+      return [style.backgroundColor,style.color,style.outlineStyle,style.boxShadow];
+    });
     const badge = row.locator('.weekly-action-state');
     const week = page.locator('[data-weekly-action-filter=week]');
     assert.equal(await background(card('2026-W52')),orange);
@@ -530,6 +546,8 @@ async function checkRepeatedPostponement(browser) {
     }
     assert.equal(await card('2026-W53').getAttribute('data-plan-status'),'postponed');
     assert.equal(await background(card('2026-W53')),orange);
+    assert.deepEqual(await appearance(legend.locator('[data-plan-key="moved-in"]')),await appearance(card('2026-W53')));
+    assert.deepEqual(await appearance(legend.locator('[data-plan-key="moved-out"]')),await appearance(card('2026-W52')));
     assert.equal(await card('2026-W53').locator('.plan-transfer').innerText(),'Reportée depuis 2026-W51');
     await card('2026-W52').click();
     assert.equal(await week.inputValue(),'2026-W52');
@@ -604,7 +622,7 @@ async function checkWeeklyExport(browser) {
       assert.equal(await original.getAttribute(attr),await shifted.getAttribute(attr));
     }
     await plan.locator('[data-plan-week="2026-W50"]').click();
-    assert.match(await plan.locator('#plan-2026-W50').evaluate(el => el.previousElementSibling.innerText),/1 report/);
+    assert.match(await plan.locator('#plan-2026-W50').evaluate(el => el.previousElementSibling.innerText),/2 reports/);
     await page.getByRole('button',{name:'Suivi hebdomadaire',exact:true}).click();
     assert.equal(await page.locator('[data-weekly-filter-week]').count(),0);
     await page.getByRole('button',{name:'Périmètre Creil',exact:true}).click();
@@ -622,29 +640,27 @@ async function checkWeeklyExport(browser) {
     if (process.env.TM_WEEKLY_REPORT_SAMPLE) await download.saveAs(process.env.TM_WEEKLY_REPORT_SAMPLE);
     const report = await page.evaluate(() => window.recordedWeeklyReport);
     assert.equal(report.scope,'Périmètre Creil');
-    assert.deepEqual(report.counts,{done:2,unfinished:1,postponed:1});
+    assert.deepEqual(report.counts,{done:2,postponed:2});
+    assert.deepEqual(report.production,[
+      {name:'Presse sans relevé',perimeter:'Périmètre Creil',reference:'P-01',produced:null,target:400000,ratio:'Sans relevé'},
+      {name:'ST24 - Ligne de découpe',perimeter:'Périmètre Creil',reference:'ST24-A',produced:0,target:2000,ratio:'0 %'},
+      {name:'ST24 - Ligne de découpe',perimeter:'Périmètre Creil',reference:'ST24-B',produced:2450,target:5000,ratio:'49 %'}
+    ]);
     assert.equal(report.nextWeek,'2026-W51');
     assert.equal(report.nextPeriod,'14/12/2026 au 20/12/2026');
-    assert.equal(report.nextActions.length,1);
+    assert.equal(report.nextActions.length,2);
     assert.equal(report.nextActions[0].postponed,true);
     assert.equal(report.nextActions[0].actor,'Élodie Martin');
+    assert.equal(report.nextActions[1].text,'Essais sur plusieurs semaines');
     assert.deepEqual(report.groups.map(group=>group.key),['creil']);
-    const [subject, withoutReadings] = report.groups[0].subjects;
-    assert.equal(subject.actions.length,4);
-    assert.deepEqual(subject.journal,[
-      {date:'07/12/2026',author:'Élodie Martin',text:'Essai de découpe.',photos:0},
-      {date:'13/12/2026',author:'Luc Test',text:'Contrôle du support.',photos:1}
-    ]);
+    assert.equal(report.groups[0].subjects.length,1);
+    const [subject] = report.groups[0].subjects;
+    assert.deepEqual(Object.keys(subject).sort(),['actions','name']);
+    assert.deepEqual(subject.actions.map(a=>a.status),['postponed','done','done','todo','todo','postponed','incoming','unfinished']);
     assert.equal(subject.actions[0].postponedTo,'2026-W51');
-    assert.match(subject.actions[0].comment,/Essai à reprendre lundi.*Motif : Pièce en attente/s);
+    assert.equal(subject.actions[0].comment,'Essai à reprendre lundi.');
     assert.equal(subject.actions[3].text,'Valider les réglages de la semaine');
-    assert.deepEqual(subject.production.progress.map(row=>row.produced),[0,2450]);
-    assert.deepEqual(subject.production.progress.map(row=>row.deadline),['01/01/2027 · 2026-W53','27/01/2027 · 2027-W04']);
-    assert.equal(subject.production.total.target,7000);
-    assert.equal(subject.production.total.produced,2450);
-    assert.deepEqual(subject.production.reminders,[]);
-    assert.match(withoutReadings.production.reminders[0],/Luc Test et Sophie Test/);
-    assert.match(withoutReadings.production.reminders[1],/Sophie Test.*relevé/);
+    assert.equal(subject.actions[5].postponedTo,'2026-W52');
 
     await page.getByRole('button',{name:'Préparer un e-mail',exact:true}).click();
     const chooser = page.getByRole('dialog',{name:'Préparer un e-mail'});
@@ -652,11 +668,11 @@ async function checkWeeklyExport(browser) {
     assert.deepEqual(await mailScope.locator('option').allTextContents(),['Tous les périmètres','Creil','Viry']);
     assert.equal(await mailScope.inputValue(),'creil');
     assert.equal(await chooser.getByRole('radio').count(),0);
-    await chooser.getByText('3 sujets inclus dans le compte rendu.',{exact:true}).waitFor();
+    await chooser.getByText(/^3 sujets dans ce périmètre/).waitFor();
     await mailScope.selectOption('');
-    await chooser.getByText('6 sujets inclus dans le compte rendu.',{exact:true}).waitFor();
+    await chooser.getByText(/^6 sujets dans ce périmètre/).waitFor();
     await mailScope.selectOption('viry');
-    await chooser.getByText('3 sujets inclus dans le compte rendu.',{exact:true}).waitFor();
+    await chooser.getByText(/^3 sujets dans ce périmètre/).waitFor();
     await mailScope.selectOption('creil');
     await chooser.getByRole('button',{name:'Continuer',exact:true}).click();
     const draft = page.getByRole('dialog',{name:'Brouillon du compte rendu'});
@@ -686,21 +702,23 @@ async function checkWeeklyExport(browser) {
     assert.match(parts[2],/filename="Note-atelier\.txt"/);
     assert.equal(decodePart(parts[2]).toString(),'Note ajoutée');
     const attached = await page.evaluate(() => window.attachedWeeklyReport);
-    assert.deepEqual(attached.groups.flatMap(group => group.subjects.map(item=>item.name)),['ST24 - Ligne de découpe','Presse sans relevé','Nouveau sujet sans compte rendu']);
+    assert.deepEqual(attached.groups.flatMap(group => group.subjects.map(item=>item.name)),['ST24 - Ligne de découpe']);
     assert.deepEqual(attached,report);
 
     await page.getByRole('button',{name:'Périmètre Viry',exact:true}).click();
     await page.getByRole('button',{name:/Exporter le compte rendu/}).click();
     const [withoutPending] = await Promise.all([page.waitForEvent('download'),exportDialog.getByRole('button',{name:'Télécharger le PDF'}).click()]);
     const viryReport = await page.evaluate(() => window.recordedWeeklyReport);
-    assert.equal(viryReport.groups[0].subjects[0].journal[0].text,'Journal seul');
-    assert.deepEqual(viryReport.counts,{done:0,unfinished:0,postponed:0});
+    assert.deepEqual(viryReport.groups,[]);
+    assert.deepEqual(viryReport.production,[]);
+    assert.deepEqual(viryReport.counts,{done:0,postponed:0});
     assert.equal(viryReport.nextActions[0].postponed,false);
     assert.deepEqual(viryReport.nextActions.map(item=>item.subject),['Ligne Viry confidentielle','OB 2','OB 2','OB 10','OB 10']);
     await page.getByRole('button',{name:'Tous les périmètres',exact:true}).click();
     await page.getByRole('button',{name:/Exporter le compte rendu/}).click();
     const [allPlans] = await Promise.all([page.waitForEvent('download'),exportDialog.getByRole('button',{name:'Télécharger le PDF'}).click()]);
     const allReport = await page.evaluate(() => window.recordedWeeklyReport);
+    assert.deepEqual(allReport.production,report.production);
     assert.deepEqual(allReport.nextActions,[...viryReport.nextActions,...report.nextActions]);
     assert.deepEqual([...new Set(allReport.nextActions.map(item=>item.perimeter))],['Périmètre Viry','Périmètre Creil']);
     if (process.env.TM_WEEKLY_REPORT_SAMPLE) {
@@ -822,6 +840,11 @@ async function checkUpdate(page, admin = false) {
     await deskFirstCard.getByRole('heading', {name:'Test Mobile', exact:true}).waitFor();
     const globalPlan = desk.page.getByRole('region',{name:'Planning global',exact:true});
     await globalPlan.getByRole('columnheader',{name:'Actions',exact:true}).waitFor();
+    const legend = globalPlan.getByRole('list',{name:'Légende des couleurs du planning'});
+    assert.deepEqual(await legend.getByRole('listitem').allTextContents(),[
+      'Cette semaine','À faire','Terminée','Non réalisée',
+      'Reportée vers une autre semaine','Nouvelle échéance après report'
+    ]);
     const checkPlanningJump = async (container, title, actionIndex) => {
       await container.getByText(title,{exact:true}).click();
       const row = desk.page.locator('.weekly-action-list > li').nth(actionIndex);
@@ -906,6 +929,8 @@ async function checkUpdate(page, admin = false) {
     assert(!await globalPlan.getByText('Vérifier le montage',{exact:true}).isVisible());
     await globalPlan.locator('[data-plan-week="2026-W49"]').click();
     await globalPlan.getByRole('radio',{name:'Grille'}).check();
+    assert(await legend.isVisible());
+    assert.equal(await legend.getByRole('listitem').count(),6);
     await globalPlan.getByRole('button',{name:'Agrandir la semaine 2026-W49'}).click();
     const weekDialog = desk.page.getByRole('dialog',{name:'Actions · 2026-W49'});
     await checkPlanningJump(weekDialog, 'Vérifier le montage', 0);
@@ -1779,6 +1804,10 @@ async function checkUpdate(page, admin = false) {
     assert(!(await p.locator('.sidebar').isVisible()));
     const overview = p.locator('.tm-personal-overview');
     await overview.getByRole('heading',{name:'Test Mobile',exact:true}).waitFor();
+    const phoneLegend = p.getByRole('list',{name:'Légende des couleurs du planning'});
+    await phoneLegend.waitFor();
+    assert(await phoneLegend.evaluate(list => [...list.children].every(item =>
+      item.getBoundingClientRect().right <= document.documentElement.clientWidth)));
     assert(await p.getByRole('link',{name:/Ouvrir le lien d’installation/}).isVisible());
     for (const title of ['Mes fabrications', 'Mes réparations', 'Mes achats', 'Mes mémos']) {
       assert(await p.getByRole('heading',{name:title,exact:true,includeHidden:true}).isHidden());

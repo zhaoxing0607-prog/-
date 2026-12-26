@@ -109,8 +109,8 @@
         y += step;
       }
     }
-    function table(headers, columns, rows, caption = '') {
-      const step = 14;
+    function table(headers, columns, rows, caption = '', captionSize = 11) {
+      const step = report.schedule ? 14 : 13;
       const end = height - 58;
       const wrapped = rows.map(row => row.map((cell, index) =>
         wrap(cell.label ?? cell, columns[index] - 14, 10, Boolean(cell.color))));
@@ -134,7 +134,7 @@
         rule(y);
       }
       function header() {
-        if (caption) lines(caption,11,true,green);
+        if (caption) lines(caption,captionSize,true,green);
         const cells = headers.map((value, index) => wrap(value, columns[index] - 14, 10, true));
         tableRow(cells, 0, Math.max(...cells.map(cell => cell.length)), '#e3efe7', true);
       }
@@ -159,11 +159,12 @@
     const states = {
       done:['Terminée', green, '#e3f3eb'],
       unfinished:['Non réalisée', '#b42318', '#fee4e2'],
-      postponed:['Reportée', '#a34300', '#ffe6c2']
+      postponed:report.schedule ? ['Reportée', '#a34300', '#ffe6c2'] : ['Reportée', '#56338a', '#f4efff'],
+      incoming:['Replanifiée', '#a34300', '#ffe6c2'],
+      late:['En retard', '#a34300', '#ffe6c2'],
+      todo:report.schedule ? ['À faire', ink, '#edf1f5'] : ['À faire', '#164e89', '#e3efff']
     };
     if (report.schedule) {
-      states.late = ['En retard', '#a34300', '#ffe6c2'];
-      states.todo = ['À faire', ink, '#edf1f5'];
       for (const {name, rows} of report.schedule) {
         if (y > 124) y += 12;
         table(['Début','Échéance','Projet','Action','État'], [70,73,108,area-334,83],
@@ -175,75 +176,44 @@
       sealPage();
       return encodePdf(pages);
     }
-    const size = (area - 16) / 3;
-    Object.entries(states).forEach(([key,[label,color,background]],index) => {
-      const x = margin + index * (size + 8);
+    const size = (area - 10) / 2;
+    ['done','postponed'].forEach((key,index) => {
+      const [,color,background] = states[key];
+      const count = report.counts[key];
+      const label = key === 'done' ? 'terminée' : 'reportée';
+      const x = margin + index * (size + 10);
       context.fillStyle = background;
-      context.fillRect(x,y-8,size,34);
-      text(report.counts[key],x+9,y+15,16,true,color);
-      text(label+'s',x+48,y+13,10,true,color);
+      context.fillRect(x,y-8,size,38);
+      text(count,x+12,y+17,19,true,color);
+      const offset = context.measureText(String(count)).width + 22;
+      text(count === 1 ? 'action '+label : 'actions '+label+'s',x+offset,y+15,12,true,color);
     });
-    y += 52;
+    y += 56;
+    if (report.production.length) {
+      const quantity = value => value == null ? '—' : value.toLocaleString('fr-FR');
+      table(['Projet','Référence','Pièces fabriquées','Pièces à produire','Avancement'],[126,85,101,99,area-411],
+        report.production.map(({name,perimeter,reference,produced,target,ratio}) => {
+          const project = report.scope === perimeter ? name : perimeter + '  ·  ' + name;
+          return [project,reference,quantity(produced),quantity(target),
+            target && produced !== null ? {label:ratio,color:green,background:'#e3f3eb'} : ratio];
+        }), 'Avancement de la production par référence',14);
+      y += 9;
+    }
+    ensure(report.groups.length ? 115 : 35);
+    lines('Actions de la semaine',14,true,green);
     if (!report.groups.length) lines('Aucune action cette semaine.',11,false,muted);
     for (const group of report.groups) {
-      if (report.groups.length > 1) {
-        ensure(150);
-        lines(group.label,15,true,green);
-        y += 6;
-      }
       for (const subject of group.subjects) {
-        ensure(subject.actions.length || subject.journal.length ? 125 : 76);
-        lines(subject.name,13,true,green);
-        if (subject.actions.length) {
-          lines('Actions de la semaine',11,true,ink);
-          table(['Action','Responsable','État','Commentaire'],[165,98,84,area-347],
-            subject.actions.map(item => {
-              const [name,color,background] = states[item.status];
-              const label = name + (item.postponedTo ? '\nà '+item.postponedTo : '');
-              return [item.text,item.actor,{label,color,background},item.comment || '—'];
-            }));
-        }
-        if (subject.journal.length) {
-          if (y + 98 > height - 58) { sealPage(); newPage(); lines(subject.name,13,true,green); }
-          lines('Journal de la semaine',11,true,ink);
-          table(['Date','Rédacteur','Événement'],[80,115,area-195],subject.journal.map(entry => [
-            entry.date,entry.author,[entry.text,entry.photos ? `${entry.photos} photo${entry.photos > 1 ? 's' : ''} dans le journal` : ''].filter(Boolean).join('\n')
-          ]));
-        }
-        if (subject.production) {
-          const {progress, reminders, total} = subject.production;
-          if (y + 60 > height - 58) { sealPage(); newPage(); lines(subject.name,13,true,green); }
-          lines('Production',11,true,ink);
-          for (const row of total ? [total, ...progress] : progress) {
-            const ratio = row.produced !== null && row.target > 0 ? row.produced / row.target : null;
-            const quantity = row.produced === null ? 'Sans relevé' : row.produced.toLocaleString('fr-FR');
-            const percent = ratio === null ? '' : '   ·   '+ratio.toLocaleString('fr-FR',{style:'percent',maximumFractionDigits:1});
-            const label = row.reference+'   ·   '+quantity+' / '+row.target.toLocaleString('fr-FR')+' pièces'+percent;
-            const deadline = row.deadline ? 'Délai : ' + row.deadline : '';
-            font(10,true);
-            const deadlineWidth = context.measureText(deadline).width;
-            const captions = wrap(label,deadline ? area - deadlineWidth - 14 : area,10,true);
-            ensure(captions.length * 15 + 18);
-            if (deadline) text(deadline,width-margin-deadlineWidth,y,10,true,'#24567c');
-            for (const caption of captions) {
-              text(caption,margin,y,10,true,ink);
-              y += 15;
-            }
-            context.fillStyle = '#e3efe7';
-            context.fillRect(margin,y-6,area,7);
-            if (ratio > 0) {
-              context.fillStyle = '#16835e';
-              context.fillRect(margin,y-6,area * Math.min(1,ratio),7);
-            }
-            y += 18;
-          }
-          for (const reminder of reminders) lines(reminder,10,true,'#894506');
-        }
-        y += 8;
-        rule(y-5);
-        y += 16;
+        const caption = report.scope === group.label ? subject.name : group.label + '  ·  ' + subject.name;
+        table(['Action','Responsable','État','Commentaire'],[148,88,89,area-325],
+          subject.actions.map(item => {
+            const [name,color,background] = states[item.status];
+            const label = name + (item.postponedTo ? '\nà '+item.postponedTo : '');
+            return [item.text,item.actor,{label,color,background},item.comment || '—'];
+          }),caption);
       }
     }
+    y += 8;
     ensure(report.nextActions.length ? 135 : 56);
     lines('Planning des actions de la semaine prochaine',14,true,green);
     lines(`${report.nextWeek}  ·  du ${report.nextPeriod}  ·  ${report.nextActions.length} action${report.nextActions.length > 1 ? 's' : ''}`,10,true,muted);
@@ -252,10 +222,10 @@
       for (const item of report.nextActions) {
         if (!byPerimeter.has(item.perimeter)) byPerimeter.set(item.perimeter, []);
         byPerimeter.get(item.perimeter).push([item.text,item.actor,item.subject,item.postponed
-          ? {label:'Reportée',color:states.postponed[1],background:states.postponed[2]} : 'À faire']);
+          ? {label:'Reportée',color:states.incoming[1],background:states.incoming[2]} : 'À faire']);
       }
       for (const [label, rows] of byPerimeter) {
-        table(['Action','Responsable','Projet','État'],[190,108,124,area-422],rows,label);
+        table(['Action','Responsable','Projet','État'],[190,108,124,area-422],rows,`Planning ${report.nextWeek}  ·  ${label}`);
       }
     } else lines('Aucune action prévue pour la semaine prochaine.',10,false,muted);
     sealPage();
